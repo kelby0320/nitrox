@@ -53,10 +53,22 @@ fn click_with(qmp: &mut Qmp, session: &mut Session, button: &str, x: i32, y: i32
     .into())
 }
 
+/// Let the guest read what QEMU's PS/2 queue holds, and send what did not fit in it: a press into a
+/// full queue waits for the next motion and travels with it.
+pub(crate) fn drain_walk(qmp: &mut Qmp) -> R<()> {
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        qmp.flush()?;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    Ok(())
+}
+
 /// Press the left button at `(x, y)` and wait until it lands: QEMU's USB mouse folds motion sent
 /// after a press into the press's own report, whose motion the press comes after.
 pub(crate) fn press_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i32) -> R<()> {
     move_pointer_to(qmp, x, y)?;
+    drain_walk(qmp)?;
     qmp.send_button("left", true)?;
     expect_after_pointer(qmp, session, &format!("compositor: press at x={x} y={y}"))
 }

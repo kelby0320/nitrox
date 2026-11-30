@@ -306,6 +306,22 @@ pub(crate) fn cmd_check_input(accel: Accel, no_ps2_irq: bool, usb: bool, size: D
                 .into());
         }
         println!("  ok: click_at's flush delivered the release QEMU held");
+
+        // A press QEMU holds travels with the next motion, 10 px along; behind a drained walk it
+        // goes out alone.
+        settle(&mut qmp, &mut session)?;
+        hold(&mut qmp)?;
+        for _ in 0..4 {
+            qmp.flush()?;
+        }
+        drain_walk(&mut qmp)?;
+        qmp.send_button("left", true)?;
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        qmp.send_motion(10, 5)?;
+        session.expect("compositor: press at x=200 y=200")?;
+        qmp.send_button("left", false)?;
+        expect_after_pointer(&mut qmp, &mut session, "compositor: release at x=210 y=205")?;
+        println!("  ok: a press behind a drained walk went out alone");
     }
 
     expect_probe_pass(&session)?;

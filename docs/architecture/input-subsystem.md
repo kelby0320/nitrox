@@ -1,15 +1,15 @@
 # Nitrox: Input Subsystem
 
-**Status: built — the device path in M3 (2026-08-10), the last two rows in M4 (2026-08-11),
-loss reworked so relative motion survives a slow consumer (2026-08-26), a key-press count for the
-hardware report (Phase 5 Part D, 2026-09-14), input routed only after the requests sent before
-it (2026-09-22), the input server's devices handed over by the device manager (administration
-Part B.3, 2026-09-24), each node's ring and read hand-off shared in `drivers::input` (Phase 6 Part
-B.1, 2026-10-05), USB keyboards and mice beside the i8042's (Phase 6 Parts B.2–B.4,
-2026-10-05), Caps Lock, Num Lock, the keypad and the keyboards' lights (Phase 6 Part B.5,
-2026-10-05), USB keyboards and mice that come and go after boot (Phase 6 Part C, 2026-10-05), and a
-report's motion applied before its buttons (2026-11-30) — and this document describes what exists.** The whole path from an interrupt to a keystroke
-arriving in a widget runs on every boot:
+**Status: built — the device path in M3 (2026-08-10), the last two rows in M4 (2026-08-11), loss
+reworked so relative motion survives a slow consumer (2026-08-26), a key-press count for the
+hardware report (Phase 5 Part D, 2026-09-14), input routed only after the requests sent before it
+(2026-09-22), the input server's devices handed over by the device manager (administration Part B.3,
+2026-09-24), each node's ring and read hand-off shared in `drivers::input` (Phase 6 Part B.1,
+2026-10-05), USB keyboards and mice beside the i8042's (Phase 6 Parts B.2–B.4, 2026-10-05), Caps
+Lock, Num Lock, the keypad and the keyboards' lights (Phase 6 Part B.5, 2026-10-05), USB keyboards
+and mice that come and go after boot (Phase 6 Part C, 2026-10-05), and a report's motion applied
+before its buttons (2026-11-30) — and this document describes what exists.** The whole path from an
+interrupt to a keystroke arriving in a widget runs on every boot:
 
 | Stage | Where |
 |---|---|
@@ -206,8 +206,9 @@ keycodes transfers.
 **A logical event is a group terminated by `EV_SYN`/`SYN_REPORT`.** A diagonal mouse move
 is `REL_X`, `REL_Y`, `SYN`. Consumers must accumulate until the `SYN` rather than acting on
 each record, and a batch delivered to a consumer never splits a group. `libinput` gives a group's
-motion first, with the buttons held before it, then its transitions, then the wheel: a press is
-where its own report's motion ends, and a drag's last motion precedes its release.
+motion first, with the buttons held before it, then its transitions in order, then the wheel, with
+the buttons held after them: a press is where its own report's motion ends, and a drag's last
+motion precedes its release.
 
 ### 3a. Loss, and why a fixed-size record needs `SYN_DROPPED`
 
@@ -242,6 +243,9 @@ takes both:
    distance no later record mentions. The driver's ring is not where that bites — it drops the
    oldest records under a flood the server is always draining — but the server→consumer
    direction is, and §7 says what happens there now.
+
+3. **A read ends on a group where one fits**, so a press arrives with its report's motion. Only a
+   group larger than the read is cut, and the server reads 32 records, more than any device's.
 
 §7's overflow question covers the server→consumer channel. This is the harder half —
 driver→server — and it is settled here rather than deferred, because it is a property of the

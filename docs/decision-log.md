@@ -39161,18 +39161,33 @@ lost: the pointer ends where it should.
   press that follows: motion first is right. Its USB mouse folds motion sent after a press into the
   press's queued report (`hid_pointer_sync`): buttons first is right. `check-login --usb` showed the
   second: dragging a title bar, the press landed 20 px along and the window ended 20 px short.
-- **So the gates wait for a press to land before they move it** (`press_at`), in the three steps that
-  did not: the editor's drag to the edge, the file drag, and on USB the terminal's title-bar drag.
-  That last one sends its motion before `StartMove` can arrive, as its assertion, which PS/2 still
-  holds; `an_interactive_move_offsets_by_where_the_press_landed…` holds it on both.
+- **So the gates drain a walk before they press, and wait for the press to land before they move
+  it** (`drain_walk`, `press_at`), in the three steps that did not: the editor's drag to the edge,
+  the file drag, and on USB the terminal's title-bar drag. That last one sends its motion before
+  `StartMove` can arrive, as its assertion, which PS/2 still holds behind a drained walk;
+  `an_interactive_move_offsets_by_where_the_press_landed…` holds it on both. Undrained, a press the
+  PS/2 queue had no room for travels with the drag's first motion, and lands 10 px along it, where
+  the old order put it right.
 
-**Held by** a host test of one report's motion and press, a drag, and one report's motion and
-release, which five mutations of the code each fail, or a neighbour, by name. `check-input` sends a
-press and 100 px of motion in one QMP event batch, over PS/2 and over USB, and requires the press
-at the motion's end: both fail with the old order, at the point the motion began. `check-login` with
-every click sent that way failed at the first on `main`, and passed whole with the fix.
+**Held by** a host test of one report's motion and press, a drag, one report's motion and release,
+and a loss. It, or a neighbour, fails when the motion takes the buttons after the group, when the
+mask is kept through a loss, is never updated or is updated before the motion, and when the
+transitions go out first. `check-input` sends a press and 100 px of motion in one QMP event batch,
+over PS/2 and over USB, and requires the press at the motion's end: both fail with the old order, at
+the point the motion began. With the old order `check-login` fails at its first click when
+`click_at` is made to send its press in one batch with the walk's last 20 px, and passes whole with
+the fix. `check-input` also fills QEMU's queue behind a held drain: without `drain_walk` its press
+lands 10 px along, with it alone.
+
+**A read of an input node ends on a group**, where a group fits. The kernel's ring cut one at the
+buffer's end, so a press could arrive without its report's motion, and the keyboard's `SYN` after it
+then flush it, short. Found by the review; a host test holds it at each room that cut one.
+
+**A keyboard group may hold twenty transitions** (`MAX_LOGICAL`), a report's eight modifiers, six
+keys up and six down. It held five, and a sixth was dropped, so a keyboard unplugged with six keys
+held could leave one down.
 
 **Not fixed by this:** motion held past one packet's 127 px still leaves a press short by the rest,
 as #448's 140 px did, and `click_at` still takes such a press for a miss.
 
-No kernel change; no ABI hash impact.
+No ABI hash impact: the ring's layout is the kernel's own.

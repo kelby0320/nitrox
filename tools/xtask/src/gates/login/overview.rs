@@ -268,6 +268,7 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
         press_at(qmp, session, pressed.0, pressed.1)?;
     } else {
         move_pointer_to(qmp, pressed.0, pressed.1)?;
+        drain_walk(qmp)?;
         qmp.send_button("left", true)?;
     }
     for _ in 0..DRAG_STEPS / 2 {

@@ -210,8 +210,9 @@ room for, until the next injected event — and to prove that the gates' flush d
 (`expect_after_pointer` in `tools/xtask`). Nothing else presses F9, and a kernel without the
 feature has no hold at all. `check-input --no-ps2-irq` does not run that step: with only the tick
 reading the controller, a click from an unknown position is not reliable enough to build on.
-For the same reason it does not run the step before it, a press sent in one report with its motion.
 `check-input --usb` does not either: it holds the i8042's drain, and that machine has no i8042.
+The step before it, a press sent in one report with its motion, runs on both the i8042 and USB, and
+not under `--no-ps2-irq`, for the same reason.
 
 **`--usb` boots a machine with no i8042** (Phase 6 Part B): q35 with `i8042=off`, the gates' xHCI
 controller, a `usb-kbd` and a `usb-mouse`, so a key or a click that arrives came through USB or not
