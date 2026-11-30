@@ -39140,3 +39140,39 @@ is detailed, in eight parts, on `main` at `7713078f`. The maintainer's calls:
 - **Ported programs speak bytes, and the shell adapts.** `std` marks each program it links with
   an ELF note; the shell reads it at launch and puts an adapter stage where a typed pipe meets a
   byte one, wrapping lines (invalid UTF-8 replaced) or rendering a table as `display` shows it.
+
+## 2026-11-30 — A press is where its report's motion ends
+
+**`libinput` gives a report's motion before its buttons.** It gave the buttons first, so a press
+was routed to where the pointer had been before the motion in that same report, and a drag's
+release came before the motion that ended it.
+
+**Found from CI.** #472's `check-login --kvm` clicked the taskbar at x=141 after a walk from 600, and
+the transcript read `press at x=200`, `release at x=141`: the walk's last 59 px had been held in
+QEMU's sixteen-byte PS/2 queue and travelled with the press. The press minimised the window, the
+gate's `click_at` counted it a miss, clicked again and restored the window
+(`TODO(click-near-miss)`). #385 (43 px short) and #448 (140 px) read the same way. No motion is
+lost: the pointer ends where it should.
+
+**A report does not say which came first**, its motion or its press, so either order is a choice.
+- **Motion first is the usual one.** ReactOS, after Windows, moves the cursor before it handles the
+  buttons of one report (`UserSendMouseInput`, `win32ss/user/ntuser/mouse.c`).
+- **QEMU's two mice differ.** Its PS/2 mouse holds motion it has no room for and sends it with the
+  press that follows: motion first is right. Its USB mouse folds motion sent after a press into the
+  press's queued report (`hid_pointer_sync`): buttons first is right. `check-login --usb` showed the
+  second: dragging a title bar, the press landed 20 px along and the window ended 20 px short.
+- **So the gates wait for a press to land before they move it** (`press_at`), in the three steps that
+  did not: the editor's drag to the edge, the file drag, and on USB the terminal's title-bar drag.
+  That last one sends its motion before `StartMove` can arrive, as its assertion, which PS/2 still
+  holds; `an_interactive_move_offsets_by_where_the_press_landed…` holds it on both.
+
+**Held by** a host test of one report's motion and press, a drag, and one report's motion and
+release, which five mutations of the code each fail, or a neighbour, by name. `check-input` sends a
+press and 100 px of motion in one QMP event batch, over PS/2 and over USB, and requires the press
+at the motion's end: both fail with the old order, at the point the motion began. `check-login` with
+every click sent that way failed at the first on `main`, and passed whole with the fix.
+
+**Not fixed by this:** motion held past one packet's 127 px still leaves a press short by the rest,
+as #448's 140 px did, and `click_at` still takes such a press for a miss.
+
+No kernel change; no ABI hash impact.

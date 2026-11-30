@@ -231,6 +231,18 @@ pub(crate) fn cmd_check_input(accel: Accel, no_ps2_irq: bool, usb: bool, size: D
 
     session.expect("input-testclient: PASSED")?;
 
+    // A press in one report with motion, as QEMU sends one while it holds motion, is where the motion
+    // ends. Not under `--no-ps2-irq`, whose walk to a known point overfills QEMU's queue.
+    if !no_ps2_irq {
+        qmp.pointer = None;
+        click_at(&mut qmp, &mut session, 200, 200)?;
+        qmp.send_motion_and_press(100, "left")?;
+        session.expect("compositor: press at x=300 y=200")?;
+        qmp.send_button("left", false)?;
+        expect_after_pointer(&mut qmp, &mut session, "compositor: release at x=300 y=200")?;
+        println!("  ok: a press carried by its own motion lands where the motion ends");
+    }
+
     // A release QEMU is holding is delivered (the `lost-release` fix's guard). At the natural rate,
     // two runs in a hundred, deleting either flush passes every gate, so this builds the condition:
     // F9 makes the kernel hold the i8042 drain for 300 ms (`ps2-hold-gate`), and inside the hold a

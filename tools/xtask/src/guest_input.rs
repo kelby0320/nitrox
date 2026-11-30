@@ -53,6 +53,14 @@ fn click_with(qmp: &mut Qmp, session: &mut Session, button: &str, x: i32, y: i32
     .into())
 }
 
+/// Press the left button at `(x, y)` and wait until it lands: QEMU's USB mouse folds motion sent
+/// after a press into the press's own report, whose motion the press comes after.
+pub(crate) fn press_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i32) -> R<()> {
+    move_pointer_to(qmp, x, y)?;
+    qmp.send_button("left", true)?;
+    expect_after_pointer(qmp, session, &format!("compositor: press at x={x} y={y}"))
+}
+
 /// Inject a burst of motion across a full-screen repaint and check that none of it was lost. The
 /// assertion is arithmetic: every delta is known, the start is pinned in a corner, and the
 /// compositor reports where a press landed. The burst is sent as fast as QMP accepts it, right

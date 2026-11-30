@@ -97,6 +97,10 @@ breaks the wire.
 `REL_Y`, `SYN`) is always delivered whole, so a consumer accumulating until `SYN_REPORT`
 never has to carry state across messages.
 
+**The order of a group's records carries no meaning**, though a driver writes a report's buttons
+before its motion. One report says what moved since the last and what is pressed now, so a consumer
+applies the motion first: a press or a release is where the report's motion ends.
+
 **A message carries at most 65 of a wakeup's records** — two devices' worth, so a keyboard and a
 mouse always fit one — plus, when one is owed, the loss marker and recovered motion group of
 [Loss](#loss) in front of them. A wakeup that harvested more, from more devices, is forwarded as

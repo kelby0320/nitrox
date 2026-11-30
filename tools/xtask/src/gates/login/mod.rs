@@ -136,7 +136,7 @@ pub(crate) fn cmd_check_login(accel: Accel, usb: bool, size: DisplaySize) -> R<(
     session.expect("Super+R names, Super+A opens applications")?;
     session.expect("desktop-shell: Super+H minimizes the focused window")?;
 
-    let mut st = LoginState { qmp_sock, shell_px, wallpaper_id, work, ..LoginState::default() };
+    let mut st = LoginState { qmp_sock, shell_px, usb, wallpaper_id, work, ..LoginState::default() };
     login_menus_and_buttons(&mut qmp, &mut session, size, &mut st)?;
     login_window_list_and_overview(&mut qmp, &mut session, size, &mut st)?;
     login_overview_drags(&mut qmp, &mut session, &mut st)?;
@@ -199,6 +199,7 @@ pub(crate) struct LoginState {
     pub(crate) term_w: u32,
     pub(crate) term_x: i32,
     pub(crate) term_y: i32,
+    pub(crate) usb: bool,
     pub(crate) wallpaper_id: u32,
     pub(crate) work: (i32, i32, u32, u32, u32, u32),
 }
@@ -442,7 +443,7 @@ pub(crate) fn select_papers(qmp: &mut Qmp, session: &mut Session) -> R<()> {
 /// **QEMU holds a packet it cannot fit rather than dropping it**: held buttons go out only at the
 /// next injected event, so a gate whose last event is a release can wait for ever
 /// (`hw/input/ps2.c`). Each second without `pat` sends [`Qmp::flush`]; forty-five seconds in all,
-/// as [`Session::expect`]. A press held together with walk motion still lands short.
+/// as [`Session::expect`]. A press held with over a packet's motion lands short.
 pub(crate) fn expect_after_pointer(qmp: &mut Qmp, session: &mut Session, pat: &str) -> R<()> {
     const SLICE: std::time::Duration = std::time::Duration::from_secs(1);
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);

@@ -24,7 +24,7 @@ pub mod keymap;
 pub const MAX_LOGICAL: usize = 5;
 
 /// How large an `out` slice [`Interpreter::feed`] needs to lose nothing: [`MAX_LOGICAL`] plus
-/// the accumulated motion and wheel, which are appended at flush time rather than queued.
+/// the accumulated motion and wheel, which are added at flush time rather than queued.
 pub const MAX_PER_GROUP: usize = MAX_LOGICAL + 2;
 
 /// One interpreted event — what happened, when, and the state that was true then.
@@ -188,6 +188,8 @@ pub struct Interpreter {
     /// clear `MOD_SHIFT` when one of two held shifts came up.
     held_mods: u8,
     buttons: u16,
+    /// The buttons held as the current group began.
+    buttons_before: u16,
     /// Motion accumulated within the current group.
     dx: i32,
     dy: i32,
@@ -222,6 +224,7 @@ impl Interpreter {
         Self {
             held_mods: 0,
             buttons: 0,
+            buttons_before: 0,
             dx: 0,
             dy: 0,
             dz: 0,
@@ -353,6 +356,7 @@ impl Interpreter {
                 // A guess now: reset, and report the loss at once rather than at the next `SYN`.
                 self.held_mods = 0;
                 self.buttons = 0;
+                self.buttons_before = 0;
                 // Not the locks: a lock is not a held key, and its light goes on showing it.
                 self.lock_keys_down = 0;
                 self.keypad_down = 0;
@@ -381,9 +385,21 @@ impl Interpreter {
     }
 
     /// Emit the current group and reset it; transitions keep their own stamps, the accumulated
-    /// motion and wheel take `time_ns`.
+    /// motion and wheel take `time_ns`. **The motion first**: one report carries what moved since
+    /// the last and what is pressed now, so a press or a release is where the motion ends.
     fn flush(&mut self, time_ns: u64, out: &mut [Logical]) -> usize {
         let mut n = 0;
+        if (self.dx != 0 || self.dy != 0) && n < out.len() {
+            out[n] = Logical::Motion {
+                dx: self.dx,
+                dy: self.dy,
+                buttons: self.buttons_before,
+                modifiers: self.modifiers(),
+                time_ns,
+            };
+            n += 1;
+        }
+        self.buttons_before = self.buttons;
         for slot in self.pending.iter_mut().take(self.pending_n) {
             if let Some(l) = slot.take()
                 && n < out.len()
@@ -393,16 +409,6 @@ impl Interpreter {
             }
         }
         self.pending_n = 0;
-        if (self.dx != 0 || self.dy != 0) && n < out.len() {
-            out[n] = Logical::Motion {
-                dx: self.dx,
-                dy: self.dy,
-                buttons: self.buttons,
-                modifiers: self.modifiers(),
-                time_ns,
-            };
-            n += 1;
-        }
         // After the motion: the cursor moves before the wheel's target is decided.
         if self.dz != 0 && n < out.len() {
             out[n] = Logical::Wheel { dz: self.dz, buttons: self.buttons, modifiers: self.modifiers(), time_ns };
@@ -469,6 +475,28 @@ mod tests {
             Logical::Motion { dx: 2, dy: 0, buttons: 1, modifiers: MOD_SHIFT, time_ns: T },
             "a shift-drag is expressible without the consumer tracking either"
         );
+    }
+
+    /// Each group records its button first, as a driver does.
+    #[test]
+    fn one_reports_motion_precedes_its_press_and_its_release() {
+        let mut i = Interpreter::new();
+        let button =
+            |pressed, buttons| Logical::Button { button: BTN_LEFT, pressed, buttons, modifiers: 0, time_ns: T };
+        let motion = |dx, buttons| Logical::Motion { dx, dy: 0, buttons, modifiers: 0, time_ns: T };
+        let (out, n) = group(&mut i, &[key(BTN_LEFT, true), rel(REL_X, 59), syn()]);
+        assert_eq!((n, out[0], out[1]), (2, motion(59, 0), button(true, 1)), "the press");
+        let (out, n) = group(&mut i, &[rel(REL_X, 8), syn()]);
+        assert_eq!((n, out[0]), (1, motion(8, 1)), "the drag");
+        let (out, n) = group(&mut i, &[key(BTN_LEFT, false), rel(REL_X, 5), syn()]);
+        assert_eq!((n, out[0], out[1]), (2, motion(5, 1), button(false, 0)), "the release");
+        let (out, n) = group(&mut i, &[rel(REL_X, 2), syn()]);
+        assert_eq!((n, out[0]), (1, motion(2, 0)), "and no button after it");
+
+        group(&mut i, &[key(BTN_LEFT, true), syn()]);
+        let mut lost = [Logical::Dropped { time_ns: T }; MAX_PER_GROUP];
+        i.feed(dropped(), &mut lost);
+        assert_eq!(group(&mut i, &[rel(REL_X, 1), syn()]).0[0], motion(1, 0), "a loss empties the buttons held");
     }
 
     #[test]
@@ -617,9 +645,9 @@ mod tests {
         let n = i.feed(syn(), &mut out);
         assert_eq!(n, MAX_PER_GROUP, "five transitions, the motion and the wheel");
         assert_eq!(
-            out[MAX_PER_GROUP - 2],
-            Logical::Motion { dx: 7, dy: 0, buttons: 7, modifiers: MOD_SHIFT | MOD_CTRL, time_ns: T },
-            "and it carries the state the same group established"
+            out[0],
+            Logical::Motion { dx: 7, dy: 0, buttons: 0, modifiers: MOD_SHIFT | MOD_CTRL, time_ns: T },
+            "with the buttons held before it and the modifiers of the group"
         );
         assert_eq!(
             out[MAX_PER_GROUP - 1],
@@ -632,8 +660,8 @@ mod tests {
             i.feed(e(), &mut small);
         }
         let n = i.feed(syn(), &mut small);
-        assert_eq!(n, MAX_LOGICAL, "and two short, the accumulated events fall off the end");
-        assert!(!small.iter().any(|l| matches!(l, Logical::Motion { .. } | Logical::Wheel { .. })));
+        assert_eq!(n, MAX_LOGICAL, "and two short, a transition and the wheel fall off the end");
+        assert!(!small.iter().any(|l| matches!(l, Logical::Wheel { .. } | Logical::Key { keycode: KEY_LEFTCTRL, .. })));
     }
 
     /// A wheel is its own event, not a third axis on the motion, even in one group.
@@ -704,13 +732,13 @@ mod tests {
         assert_eq!(n, 2);
         assert_eq!(
             out[0],
-            Logical::Button { button: BTN_LEFT, pressed: true, buttons: 1, modifiers: 0, time_ns: 100 },
-            "the button kept the moment it was pressed, not the moment the group closed"
+            Logical::Motion { dx: 3, dy: 0, buttons: 0, modifiers: 0, time_ns: 300 },
+            "the motion is the group's, so it takes the group's time"
         );
         assert_eq!(
             out[1],
-            Logical::Motion { dx: 3, dy: 0, buttons: 1, modifiers: 0, time_ns: 300 },
-            "the motion is the group's, so it takes the group's time"
+            Logical::Button { button: BTN_LEFT, pressed: true, buttons: 1, modifiers: 0, time_ns: 100 },
+            "the button kept the moment it was pressed, not the moment the group closed"
         );
 
         assert_eq!(i.feed(at(dropped(), 400), &mut out), 1);

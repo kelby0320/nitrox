@@ -7,8 +7,8 @@ it (2026-09-22), the input server's devices handed over by the device manager (a
 Part B.3, 2026-09-24), each node's ring and read hand-off shared in `drivers::input` (Phase 6 Part
 B.1, 2026-10-05), USB keyboards and mice beside the i8042's (Phase 6 Parts B.2–B.4,
 2026-10-05), Caps Lock, Num Lock, the keypad and the keyboards' lights (Phase 6 Part B.5,
-2026-10-05), and USB keyboards and mice that come and go after boot (Phase 6 Part C, 2026-10-05)
-— and this document describes what exists.** The whole path from an interrupt to a keystroke
+2026-10-05), USB keyboards and mice that come and go after boot (Phase 6 Part C, 2026-10-05), and a
+report's motion applied before its buttons (2026-11-30) — and this document describes what exists.** The whole path from an interrupt to a keystroke
 arriving in a widget runs on every boot:
 
 | Stage | Where |
@@ -205,7 +205,9 @@ keycodes transfers.
 
 **A logical event is a group terminated by `EV_SYN`/`SYN_REPORT`.** A diagonal mouse move
 is `REL_X`, `REL_Y`, `SYN`. Consumers must accumulate until the `SYN` rather than acting on
-each record, and a batch delivered to a consumer never splits a group.
+each record, and a batch delivered to a consumer never splits a group. `libinput` gives a group's
+motion first, with the buttons held before it, then its transitions, then the wheel: a press is
+where its own report's motion ends, and a drag's last motion precedes its release.
 
 ### 3a. Loss, and why a fixed-size record needs `SYN_DROPPED`
 

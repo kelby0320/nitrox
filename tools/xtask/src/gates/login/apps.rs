@@ -400,9 +400,7 @@ pub(crate) fn login_editor(qmp: &mut Qmp, session: &mut Session, size: DisplaySi
 
     let (edit_id, ex, ey, ew, _eh) = edit_win;
     let title_grab = (ex + ew as i32 / 2, ey + chrome::TITLE_Y);
-    move_pointer_to(qmp, title_grab.0, title_grab.1)?;
-    qmp.pointer = Some(title_grab);
-    qmp.send_button("left", true)?;
+    press_at(qmp, session, title_grab.0, title_grab.1)?;
     for _ in 0..6 {
         qmp.send_motion(120, 0)?;
     }
@@ -464,9 +462,7 @@ pub(crate) fn login_editor(qmp: &mut Qmp, session: &mut Session, size: DisplaySi
     println!("  ok: and hid it again, leaving the directory as the rest of this gate expects");
 
     let row1 = (fx + SIDEBAR_W + 120, fy + TITLE_BAR_H + MENU_BAR_H + PATH_H + browser::HEADER_H + ROW_H + ROW_H / 2);
-    move_pointer_to(qmp, row1.0, row1.1)?;
-    qmp.pointer = Some(row1);
-    qmp.send_button("left", true)?;
+    press_at(qmp, session, row1.0, row1.1)?;
     // **Past the slop, then across.** **The slop counts toward where the pointer is**: injection is
     // relative, and a walk starting from `row1` as though these motions had not happened ended
     // clamped against the screen's edge.

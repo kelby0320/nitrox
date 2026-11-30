@@ -258,15 +258,18 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     //     can arrive, and that is the assertion**: `StartMove` is a round trip after the press, and
     //     a compositor taking its offset from the pointer *at the request* would lose what the
     //     pointer did meanwhile. Every other step waits between injections; this one deliberately
-    //     does not. The race is won by a wide margin, not by construction;
+    //     does not, but on USB (`press_at`). The race is won by a wide margin, not by construction;
     //     `an_interactive_move_offsets_by_where_the_press_landed…` is the guard that cannot drift.
     const DRAG_STEPS: i32 = 4;
     const DRAG_DX: i32 = 10;
     const DRAG_DY: i32 = 5;
-    let press_at = (100, term_y + chrome::TITLE_Y);
-    move_pointer_to(qmp, press_at.0, press_at.1)?;
-    qmp.pointer = Some(press_at);
-    qmp.send_button("left", true)?;
+    let pressed = (100, term_y + chrome::TITLE_Y);
+    if st.usb {
+        press_at(qmp, session, pressed.0, pressed.1)?;
+    } else {
+        move_pointer_to(qmp, pressed.0, pressed.1)?;
+        qmp.send_button("left", true)?;
+    }
     for _ in 0..DRAG_STEPS / 2 {
         qmp.send_motion(DRAG_DX, DRAG_DY)?;
     }
@@ -277,7 +280,7 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
         qmp.send_motion(DRAG_DX, DRAG_DY)?;
     }
     qmp.send_button("left", false)?;
-    qmp.pointer = Some((press_at.0 + DRAG_STEPS * DRAG_DX, press_at.1 + DRAG_STEPS * DRAG_DY));
+    qmp.pointer = Some((pressed.0 + DRAG_STEPS * DRAG_DX, pressed.1 + DRAG_STEPS * DRAG_DY));
     expect_after_pointer(
         qmp,
         session,
