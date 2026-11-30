@@ -48,3 +48,21 @@ pub fn fault_thread(h: u64, regs: RegisterValues) {
 pub fn settled() -> Vec<(u64, u64)> {
     with(|m| m.settled.clone())
 }
+
+/// One past the last address a TLS base may be: the kernel's `USER_VIRT_END`.
+pub const TLS_BASE_END: u64 = 0x0000_8000_0000_0000;
+
+/// # Safety
+/// None in the model, which only records it; as the kernel's otherwise.
+pub unsafe fn thread_set_tls(base: u64) -> i64 {
+    if base >= TLS_BASE_END {
+        return e(KError::InvalidArgument);
+    }
+    with(|m| m.tls_base = base);
+    0
+}
+
+/// The TLS base last set.
+pub fn tls_base() -> u64 {
+    with(|m| m.tls_base)
+}

@@ -86,7 +86,7 @@ gives one out once.
 | `ns` | a namespace's `create`, `lookup`, `start_lookup`, `copy`, `bind`, `bind_server`, `unbind`, `bindings`, `flush`, `flush_by` (a deadline) and `held` |
 | `fs` | `create`, `grow`, `truncate`, `rename` and `flush`: a file by path |
 | `process` | `Spawn`, by image or by path, and `exit` |
-| `thread` | `Stack`, `start` and `start_on`, a mask of CPUs, the calling thread's `exit`, and a thread suspended on a fault: its `fault_registers`, and `settle`, to resume it or end it |
+| `thread` | `Stack`, `start` and `start_on`, a mask of CPUs, the calling thread's `exit` and `set_tls_base`, and a thread suspended on a fault: its `fault_registers`, and `settle`, to resume it or end it |
 | `time` | `now`, `wall`, `sleep`, `sleep_until`, `Deadline`, and a `Timer`'s `create`, `set` and `disarm` |
 | `log` | `write`, and `Line`, one write a line |
 | `entropy` | `Source::open(ns)` resolves `/dev/entropy` (`entropy::PATH`) in the namespace the caller passes, `Source::from_handle(node)` takes a node already held; `Source::fill` waits for the seeding and reads again as needed, `Source::try_fill` is refused `WouldBlock` before the seeding, for a caller that cannot wait; `entropy::fill(ns, buf)` and `entropy::try_fill(ns, buf)` open a source for the call. libos holds no namespace of its own |

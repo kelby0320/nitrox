@@ -52,6 +52,7 @@ mod setup;
 mod storage;
 mod storage_admin;
 mod surface;
+mod tls;
 mod tty;
 mod views;
 
@@ -73,6 +74,7 @@ use setup::*;
 use storage::*;
 use storage_admin::*;
 use surface::*;
+use tls::*;
 use tty::*;
 use views::*;
 
@@ -153,6 +155,9 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & exit_while_spawning_test(root)
         & thread_exit_under_load_test(root)
         & started_handles_are_kept_test(root)
+        & each_thread_keeps_its_tls_base_test(root)
+        & a_thread_that_loads_the_tls_segment_changes_no_other_test(root)
+        & tls_is_set_by_the_call_alone_test(root)
         & many_timers_test()
         & refused::deadlines::wait_on_nothing_test()
         & received_closes_what_was_not_taken_test()

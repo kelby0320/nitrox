@@ -60,7 +60,7 @@ pub(super) fn peer_gone_by<'a>(ch: impl Into<Ref<'a, Channel, Only>>, deadline: 
 }
 
 /// A page of memory, mapped here, for a child to count in.
-fn shared_page() -> Option<(Handle<Memory, MapReadWrite>, Mapping<MapReadWrite>)> {
+pub(super) fn shared_page() -> Option<(Handle<Memory, MapReadWrite>, Mapping<MapReadWrite>)> {
     let mem = Handle::<Memory, MapReadWrite>::create(PAGE as usize).ok()?;
     let page = mem.map(PAGE as usize).ok()?;
     Some((mem, page))

@@ -24,7 +24,7 @@ Syscalls take at most 6 arguments. Calls requiring more pass a pointer to a stru
 
 `RCX` and `R11` are clobbered by the `syscall` instruction (saved RIP and RFLAGS respectively). The kernel saves and restores **all** other general-purpose registers (including the argument registers `RDI`/`RSI`/`RDX`/`R10`/`R8`/`R9`), so apart from `RAX` (the return value) and the `syscall`-clobbered `RCX`/`R11`, every register a caller holds across a `syscall` is preserved. (Userspace syscall wrappers therefore need only declare `RCX`/`R11` clobbered and `RAX` as the result.)
 
-The kernel preserves the user thread's FS_BASE across syscall entry/exit. The kernel uses `swapgs` to swap GS_BASE for per-CPU kernel data.
+A thread's `FS_BASE` is its **TLS base**, 0 until [`sys_thread_set_tls`](#process-and-thread) sets it. The kernel never uses `FS`, keeps the base across a syscall and an interrupt, and loads the thread's own at every switch to it, so a base a program changes by loading a selector into `FS` lasts until its next switch. The instructions that read and write a segment base (`wrfsbase` and the rest) fault: `CR4.FSGSBASE` is clear, as it would let ring 3 set `GS_BASE`. The kernel uses `swapgs` to swap `GS_BASE` for per-CPU kernel data.
 
 ### aarch64 (deferred implementation)
 
@@ -70,9 +70,9 @@ Syscall numbers are not yet stabilized; stable assignments are made before the v
 Userspace code references syscalls by name through `libkern`, not by number, and both copies are
 held equal by `cargo xtask abi-sync-check`.
 
-**The numbers are `0` to `27`, dense and in family order**: the handles, memory, the clock and
-timers, waits and notifications, the channels, processes and threads, namespaces, and I/O.
-`SYSCALLS` (`28`) is how many there are, and **every other number below the debug calls'
+**The numbers are `0` to `28`, dense**, the first 28 in family order: the handles, memory, the clock
+and timers, waits and notifications, the channels, processes and threads, namespaces, and I/O.
+Those added since follow in the order they came. `SYSCALLS` (`29`) is how many there are, and **every other number below the debug calls'
 (§ *Debug syscalls*) answers `Unsupported`**, as one past the last does:
 
 | Number | Syscall |
@@ -105,6 +105,7 @@ timers, waits and notifications, the channels, processes and threads, namespaces
 | `25` | `sys_ns_unbind` |
 | `26` | `sys_ns_enumerate` |
 | `27` | `sys_io_submit` |
+| `28` | `sys_thread_set_tls` |
 
 A new syscall takes the next number, `SYSCALLS`, and `SYSCALLS` moves past it.
 
@@ -453,10 +454,13 @@ Exits the **calling process** with `status`: the kernel closes the process's han
 nothing changes them after (`TODO(thread-affinity)`).
 
 ```rust
-fn sys_thread_set_tls(tls_base: usize) -> isize
+fn sys_thread_set_tls(base: usize) -> isize
 ```
-Would set the calling thread's TLS base register (FS_BASE on x86_64, TPIDR_EL0 on aarch64).
-**Not built, and no number**: deferred with the `std` port (`deferred-decisions.md`).
+Sets the **calling thread's** TLS base, `FS_BASE` on x86_64 (`TPIDR_EL0` on aarch64): `0` for a new
+thread, a spawned process's first among them, until it calls this. A base at or past the end of the
+user half, `0x0000_8000_0000_0000`, is `InvalidArgument` and changes nothing. Any other is taken,
+mapped or not: a read through an unmapped one faults as any other does. Returns `0`. (Syscall
+number `28`.)
 
 ```rust
 fn sys_thread_get_registers(thread: RawHandle, out: UserMutPtr<RegisterValues>) -> isize

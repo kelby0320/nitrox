@@ -1,6 +1,8 @@
 //! The thread syscalls: one made, ended, and acted on while suspended on a fault.
 
 use super::*;
+use crate::arch::RegisterValues;
+use crate::arch::tls::TlsBase;
 
 /// `sys_thread_exit(status)` — terminate the **calling thread**; `ChildExited` fires only for
 /// the last. Never returns.
@@ -112,5 +114,13 @@ pub(super) fn sys_exception_resume(thread_h: u64, disposition: u64, code: u64) -
     if !crate::sched::resume_suspended(&ok, tag, code as i32) {
         return Err(KError::InvalidArgument);
     }
+    Ok(0)
+}
+
+/// `sys_thread_set_tls(base)` — set the **calling thread's** TLS base, 0 until it does. A base at or
+/// past `USER_VIRT_END` is `InvalidArgument`. Returns `0`.
+pub(super) fn sys_thread_set_tls(base: u64) -> SysResult {
+    let base = TlsBase::new(base).ok_or(KError::InvalidArgument)?;
+    crate::sched::set_tls_base(base);
     Ok(0)
 }

@@ -159,7 +159,7 @@ it as `current`, and calls `switch_into`. In order, the preparation:
 1. Waits out the incoming thread's `on_cpu` guard and reads its saved RSP
    (`Thread::parked_sp`, which answers `None` while the guard is raised), its
    **page-table root** (`resolve_root` → the process's CR3, or the boot root for
-   kernel threads) and its `kstack_top`.
+   kernel threads), its `kstack_top` and its **TLS base**.
 2. Records `last_cpu = me()` on the incoming thread (for cache-warm wakeups).
 3. **Raises the outgoing thread's `on_cpu` guard** (`Thread::raise_on_cpu`) — while
    still holding `SCHED` (§7, invariant I2) — and takes the addresses of its saved-RSP
@@ -173,7 +173,10 @@ Then `switch_into`:
    (`Cpu::set_kernel_stack`) and the **syscall entry stack** to the incoming thread's
    `kstack_top`, and re-asserts this core's **`KERNEL_GS_BASE`**
    (`arm_user_entry_cpu_base`). Nothing reads them before a ring-3 entry, after the switch.
-   This is what makes migration safe (§5).
+   This is what makes migration safe (§5). Beside it, still under the guard, the incoming
+   thread's **TLS base** is loaded (`arch::load_tls_base`: `FS_BASE`), 0 for one that has set
+   none. It is loaded on **every** switch, the same base again included: ring 3 changes `FS_BASE`
+   by loading a selector into `FS`, so nothing remembered stands for the register.
 5. **Releases `SCHED`** but keeps interrupts masked (`release_keeping_irqs_masked`).
 6. **Loads CR3** (`Paging::set_page_table(next_root)`) — before the stack swap, so
    a dying thread leaves CR3 on the incoming root before its own address space is
@@ -213,6 +216,7 @@ it happens on **every** switch-in, so migration needs no special path:
 | **TSS.RSP0** (ring3→ring0 trap stack) | `arm_kernel_stack`, every switch (+ `thread_enter` at first descent) | a trap/IRQ from ring 3 pushes onto the wrong core's stack → `#DF` |
 | **Syscall entry stack** | `arm_kernel_stack`, every switch | first `syscall` after migration lands on a stale stack |
 | **`KERNEL_GS_BASE`** | `arm_kernel_stack` (`arm_user_entry_cpu_base`) | `swapgs` in the syscall stub reads the wrong core's block |
+| **TLS base (`FS_BASE`)** | `release_for_switch`, every switch, and `sys_thread_set_tls` | a thread reads another's thread-locals |
 | **Syscall MSRs (`EFER.SCE`, `STAR`/`LSTAR`)** | re-armed at each ring-3 **descent** (`arm_user_entry_cpu_base`, cheap `rdmsr(EFER)` gate) | first `syscall` `#UD`s (Bug 1) |
 | **Dense index (`TSC_AUX`)** | set once at bring-up, never per-thread: the BSP's first thing in `kernel_main`, before anything reads it | see Bugs 2 & 5 |
 
