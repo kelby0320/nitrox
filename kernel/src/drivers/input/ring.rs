@@ -7,7 +7,7 @@
 //! by [`SYN_DROPPED`](crate::libkern::input::SYN_DROPPED) so the consumer discards accumulated
 //! state rather than carrying a phantom held key.
 
-use crate::libkern::input::{INPUT_EVENT_LEN, InputEvent};
+use crate::libkern::input::{EV_SYN, INPUT_EVENT_LEN, InputEvent, SYN_REPORT};
 
 /// Events held per device.
 ///
@@ -70,7 +70,19 @@ impl EventRing {
         }
     }
 
-    /// Drain whole records into `dst`, which is truncated to a whole number of records.
+    /// How many records a drain with `room` takes: all, or to the end of the last group that fits.
+    /// A group larger than `room` is cut: a reader with a smaller buffer is not stuck.
+    fn whole_groups(&self, room: usize) -> usize {
+        let room = room.min(self.len);
+        let ends = |i: &usize| {
+            let e = self.buf[(self.head + i) % RING_EVENTS];
+            e.kind == EV_SYN && e.code == SYN_REPORT
+        };
+        if room == self.len { room } else { (0..room).rfind(ends).map_or(room, |i| i + 1) }
+    }
+
+    /// Drain whole records, and whole groups while they fit, into `dst`, which is truncated to a
+    /// whole number of records.
     ///
     /// Returns bytes written. When a loss is owed, the **first** record written is `SYN_DROPPED`,
     /// so the consumer resynchronises before interpreting anything past the gap.
@@ -92,7 +104,7 @@ impl EventRing {
             put(InputEvent::dropped(self.lost as i32, now_ns), &mut written);
             self.lost = 0;
         }
-        while written < capacity && self.len > 0 {
+        for _ in 0..self.whole_groups(capacity - written) {
             let e = self.buf[self.head];
             self.head = (self.head + 1) % RING_EVENTS;
             self.len -= 1;
@@ -152,6 +164,46 @@ mod tests {
         let n = r.drain_into(&mut buf, 0);
         assert_eq!(n, INPUT_EVENT_LEN, "one whole record, the half discarded from the count");
         assert_eq!(r.len(), 1, "and the second event is still buffered");
+    }
+
+    /// **A drain ends on a group's `SYN`**, at each room that cuts one, and after a loss marker too.
+    #[test]
+    fn a_drain_cuts_no_group_it_could_have_ended() {
+        let group = |n: u16, len: u16| -> Vec<InputEvent> {
+            let syn = InputEvent::syn(n as u64);
+            (1..len).map(|i| ev(n * 10 + i)).chain([syn]).collect()
+        };
+        let filled = || {
+            let mut r = EventRing::new();
+            for n in 0..10 {
+                r.push_group(&group(n, 3));
+            }
+            r.push_group(&group(10, 4));
+            r
+        };
+        for (room, took) in [(30, 30), (31, 30), (32, 30), (33, 30), (34, 34), (64, 34), (2, 2)] {
+            let mut r = filled();
+            let mut out = [InputEvent::default(); 64];
+            let n = drain(&mut r, room, &mut out);
+            assert_eq!(n, took, "room for {room}");
+            let rest = drain(&mut r, 64, &mut out[n..]);
+            assert_eq!(n + rest, 34, "and the rest after it");
+            let groups: Vec<InputEvent> = (0..10).flat_map(|n| group(n, 3)).chain(group(10, 4)).collect();
+            assert_eq!(out[..34], groups[..], "room for {room}");
+        }
+        let mut r = filled();
+        let mut out = [InputEvent::default(); 64];
+        let n = drain(&mut r, 2, &mut out);
+        assert_eq!(out[n - 1].code, 2, "a group too long for the room is cut, not stuck");
+
+        let mut r = EventRing::new();
+        for n in 0..43 {
+            r.push_group(&group(n % 50, 3));
+        }
+        let n = drain(&mut r, 8, &mut out);
+        assert_eq!(out[0].code, SYN_DROPPED, "the loss first");
+        assert_eq!(out[n - 1].kind, EV_SYN, "and then whole groups");
+        assert!(n < 8, "not the first record of the next");
     }
 
     #[test]
