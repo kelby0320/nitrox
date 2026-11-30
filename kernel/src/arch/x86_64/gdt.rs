@@ -206,7 +206,7 @@ unsafe fn reload_segments() {
             "mov ss, {data:x}",
             code = in(reg) KERNEL_CODE_SELECTOR as u64,
             data = in(reg) KERNEL_DATA_SELECTOR as u64,
-            scratch = lateout(reg) _,
+            scratch = out(reg) _,
             options(preserves_flags),
         );
     }
