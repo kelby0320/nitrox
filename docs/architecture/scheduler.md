@@ -83,7 +83,7 @@ to today's behavior when every thread is TimeShared with equal weight.
 > **Status:** implemented, including the `REAL_TIME` gate. The gate was blocked on the
 > `SysCaps` capability system, which landed in Phase 3 slice 6 (2026-07-14); a user thread
 > requesting `RealTime` now goes through `require_syscap(SysCaps::REAL_TIME)` in
-> `kernel/src/syscall/table.rs`, and the user-facing `ThreadArgs` class/nice/affinity ABI
+> `kernel/src/syscall/table/thread.rs`, and the user-facing `ThreadArgs` class/nice/affinity ABI
 > is specified in [thread-args](../spec/thread-args.md). Kernel threads still enter
 > RealTime directly via `sched::spawn_with_class`. See the decision log (2026-06-29) for
 > the original sequencing.
