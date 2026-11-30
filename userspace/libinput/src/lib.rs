@@ -19,12 +19,13 @@ use librsproto::surface::{LOCK_CAPS, LOCK_NUM, MOD_ALT, MOD_CTRL, MOD_META, MOD_
 
 pub mod keymap;
 
-/// Transitions one group may hold before further ones are dropped: three buttons, a motion and a
-/// loss marker is the largest plausible group, and a device sending more is malfunctioning.
-pub const MAX_LOGICAL: usize = 5;
+/// Transitions one group may hold before further ones are dropped: a keyboard report's eight
+/// modifiers, six keys up and six down, and a device sending more is malfunctioning.
+pub const MAX_LOGICAL: usize = 8 + 6 + 6;
 
 /// How large an `out` slice [`Interpreter::feed`] needs to lose nothing: [`MAX_LOGICAL`] plus
-/// the accumulated motion and wheel, which are added at flush time rather than queued.
+/// the accumulated motion and wheel, which are added at flush time rather than queued. A shorter
+/// one loses the group's last transitions and its wheel.
 pub const MAX_PER_GROUP: usize = MAX_LOGICAL + 2;
 
 /// One interpreted event — what happened, when, and the state that was true then.
@@ -500,6 +501,13 @@ mod tests {
     }
 
     #[test]
+    fn a_move_straight_down_is_a_motion() {
+        let mut i = Interpreter::new();
+        let (out, n) = group(&mut i, &[rel(REL_Y, 5), syn()]);
+        assert_eq!((n, out[0]), (1, Logical::Motion { dx: 0, dy: 5, buttons: 0, modifiers: 0, time_ns: T }));
+    }
+
+    #[test]
     fn a_diagonal_move_is_one_motion_not_two() {
         let mut i = Interpreter::new();
         let (out, n) = group(&mut i, &[rel(REL_X, 5), rel(REL_Y, -3), syn()]);
@@ -625,43 +633,48 @@ mod tests {
         assert_eq!(i.buttons(), 0);
     }
 
-    /// Five transitions, a motion and a wheel: sized short, the accumulated events fall off.
+    /// A full group of transitions with a motion and a wheel, in the group's order: sized short, the
+    /// last transitions and the wheel fall off. The mask is the group's end for the wheel alone.
     #[test]
     fn a_full_group_plus_motion_and_a_wheel_needs_the_whole_max_per_group() {
-        const GROUP: [fn() -> InputEvent; 7] = [
-            || key(BTN_LEFT, true),
-            || key(BTN_RIGHT, true),
-            || key(BTN_MIDDLE, true),
-            || key(KEY_LEFTSHIFT, true),
-            || key(KEY_LEFTCTRL, true),
-            || rel(REL_X, 7),
-            || rel(REL_WHEEL, -2),
-        ];
+        let mut presses = std::vec![BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, KEY_LEFTSHIFT, KEY_LEFTCTRL];
+        presses.extend(30..45);
+        let mut records: std::vec::Vec<InputEvent> = presses.iter().map(|&code| key(code, true)).collect();
+        records.extend([rel(REL_X, 7), rel(REL_WHEEL, -2), syn()]);
         let mut i = Interpreter::new();
         let mut out = [Logical::Dropped { time_ns: T }; MAX_PER_GROUP];
-        for e in GROUP {
-            i.feed(e(), &mut out);
-        }
-        let n = i.feed(syn(), &mut out);
-        assert_eq!(n, MAX_PER_GROUP, "five transitions, the motion and the wheel");
-        assert_eq!(
-            out[0],
-            Logical::Motion { dx: 7, dy: 0, buttons: 0, modifiers: MOD_SHIFT | MOD_CTRL, time_ns: T },
-            "with the buttons held before it and the modifiers of the group"
-        );
-        assert_eq!(
-            out[MAX_PER_GROUP - 1],
-            Logical::Wheel { dz: -2, buttons: 7, modifiers: MOD_SHIFT | MOD_CTRL, time_ns: T },
-            "the wheel carries it too — Ctrl-scroll is a gesture, and it is one event"
-        );
+        let n = records.iter().fold(0, |_, &e| i.feed(e, &mut out));
+        assert_eq!((presses.len(), n), (MAX_LOGICAL, MAX_PER_GROUP), "twenty transitions, the motion and the wheel");
+        let mods = MOD_SHIFT | MOD_CTRL;
+        assert_eq!(out[0], Logical::Motion { dx: 7, dy: 0, buttons: 0, modifiers: mods, time_ns: T });
+        let code = |l: &Logical| match l {
+            Logical::Button { button, .. } => *button,
+            Logical::Key { keycode, .. } => *keycode,
+            other => panic!("not a transition: {other:?}"),
+        };
+        assert!(out[1..=MAX_LOGICAL].iter().map(code).eq(presses.iter().copied()), "in the group's order");
+        assert_eq!(out[MAX_PER_GROUP - 1], Logical::Wheel { dz: -2, buttons: 7, modifiers: mods, time_ns: T });
 
+        let mut i = Interpreter::new();
         let mut small = [Logical::Dropped { time_ns: T }; MAX_LOGICAL];
-        for e in GROUP {
-            i.feed(e(), &mut small);
-        }
-        let n = i.feed(syn(), &mut small);
-        assert_eq!(n, MAX_LOGICAL, "and two short, a transition and the wheel fall off the end");
-        assert!(!small.iter().any(|l| matches!(l, Logical::Wheel { .. } | Logical::Key { keycode: KEY_LEFTCTRL, .. })));
+        let n = records.iter().fold(0, |_, &e| i.feed(e, &mut small));
+        assert_eq!(n, MAX_LOGICAL);
+        assert!(matches!(small[0], Logical::Motion { .. }), "the motion stays");
+        assert!(small[1..].iter().map(code).eq(presses[..MAX_LOGICAL - 1].iter().copied()), "the last transition goes");
+    }
+
+    /// Shift held as `a` is pressed is an `A`, and Shift after it is not.
+    #[test]
+    fn a_groups_transitions_keep_their_order() {
+        let held = |codes: [u16; 2]| {
+            let mut i = Interpreter::new();
+            let (out, n) = group(&mut i, &[key(codes[0], true), key(codes[1], true), syn()]);
+            assert_eq!(n, 2);
+            out[..2].iter().find_map(|l| matches!(l, Logical::Key { keycode: 30, .. }).then_some(*l)).expect("the a")
+        };
+        let a = |modifiers| Logical::Key { keycode: 30, pressed: true, modifiers, locks: LOCK_NUM, time_ns: T };
+        assert_eq!(held([KEY_LEFTSHIFT, 30]), a(MOD_SHIFT));
+        assert_eq!(held([30, KEY_LEFTSHIFT]), a(0));
     }
 
     /// A wheel is its own event, not a third axis on the motion, even in one group.
