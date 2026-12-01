@@ -2660,7 +2660,10 @@ survive rather than merely diagnose.
 transcript and clicks again. A press a few pixels off, still on its target, has acted, and what
 it printed is lost: `check-login --kvm` once waited 45 s for `nxedit`'s line after a Discard
 landed at x=266 for 223 (gate-1 in [`bug-bash.md`](../planning/bug-bash.md)). Deferred past
-Phase 7, the maintainer's call (2026-11-24). Trigger: a gate failing on it again.
+Phase 7, the maintainer's call (2026-11-24). It failed again on 2026-11-30, and the cause of the
+misses was found to be the guest's: a press that QEMU sent in one packet with motion it had held
+was placed before that motion (the decision log, 2026-11-30). With that fixed, what is left is
+motion held past one packet's 127 px. Trigger: a gate failing on it once more.
 
 **CI's wall clock is past six minutes.** Measured 2026-11-24 over the last 59 green runs: a median
 of 7.6 minutes, and 6.8 on the 25 where the runners' install of QEMU took under two minutes (it

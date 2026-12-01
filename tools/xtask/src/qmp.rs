@@ -131,6 +131,16 @@ impl Qmp {
         Ok(())
     }
 
+    /// Motion and a press in one batch, so one report carries both.
+    pub(crate) fn send_motion_and_press(&mut self, dx: i32, button: &str) -> R<()> {
+        self.execute(&format!(
+            r#"{{"execute":"input-send-event","arguments":{{"events":[
+               {{"type":"rel","data":{{"axis":"x","value":{dx}}}}},
+               {{"type":"btn","data":{{"down":true,"button":"{button}"}}}}]}}}}"#
+        ))?;
+        Ok(())
+    }
+
     /// Make QEMU send what mouse state it is holding: an event that moves nothing, which syncs the
     /// device. **It cannot add input, only deliver it**, and no more than four packets, 508 px an
     /// axis. See [`expect_after_pointer`].

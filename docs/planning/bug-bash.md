@@ -130,6 +130,8 @@ A gate failed on a branch that changes only docs. It is the gate's own defect.
   - Demonstrated: the transcript of PR #385's CI, run 39291063887, job 118191523426. Tests.
     Medium: it fails CI on branches that touch none of it. **Fix.**
   - **Deferred** past Phase 7 to `TODO(click-near-miss)`, the maintainer's call (2026-11-24).
+  - Why a press missed its point was found on 2026-11-30 and fixed: `libinput` gave a report's
+    buttons before its motion. `click_at`'s reading of a miss is as it was.
 
 ### Found building Part C.1 — branch pre-phase-7/part-c1-paths at 2116dbcf, 2026-10-19
 
