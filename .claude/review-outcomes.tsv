@@ -1073,3 +1073,14 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-11-30	472	4de8efcf	8	rules-and-docs	optional	demonstrated	fixed	6642702f	the spec says a new call takes the next number whatever its family
 2026-11-30	472	4de8efcf	9	architecture	optional	demonstrated	fixed	6642702f	arch::tls listed beside percpu, with why it has no trait
 2026-11-30	472	4de8efcf	10	architecture	optional	demonstrated	fixed	6642702f	thread-args: only the name is deferred, and a refused handle starts no thread
+2026-12-01	474	e599038b	1	error-paths+logic	worth-fixing	demonstrated	fixed	ba75f673	any failed gate's transcript is saved and its end printed, from main; input.yml uploads it; shutdown's second boot has its own name
+2026-12-01	474	e599038b	2	error-paths+logic	worth-fixing	demonstrated	fixed	ba75f673	press_line ends at win=, in its five uses; the two callers that read the window compare it whole
+2026-12-01	474	e599038b	3	tests	worth-fixing	demonstrated	fixed	ba75f673	four host tests of settle and send_button over a fake QEMU that traces packets; five mutations fail by name
+2026-12-01	474	e599038b	4	error-paths+tests	optional	demonstrated	fixed	ba75f673	an unread packet line is an error, and connect asks QEMU trace-event-get-state for both events
+2026-12-01	474	e599038b	5	tests	optional	unverified	fixed	ba75f673	the message names the trace and either cause; a host test reaches it
+2026-12-01	474	e599038b	6	logic	optional	unverified	fixed	ba75f673	reproduced with three packets unread: 6g passed with its motion held; it waits for the queue and fails on held motion
+2026-12-01	474	e599038b	7	rules-and-docs	optional	unverified	fixed	ba75f673	reproduced by renaming the socket; readers ask Qmp::trace, an unreadable trace is an error, and the negative check asks that its event is traced
+2026-12-01	474	e599038b	8	architecture	optional	unverified	fixed	ba75f673	the refusal and the host-requirement table name the log trace backend; no QEMU without it was run
+2026-12-01	474	e599038b	9	architecture	optional	demonstrated	fixed	ba75f673	held-input steps; no other held-release in current text
+2026-12-01	474	e599038b	10	rules-and-docs	optional	unverified	fixed	ba75f673	three states, as the log and the convention say
+2026-12-01	474	e599038b	11	rules-and-docs	optional	demonstrated	fixed	ba75f673	rewrapped at 100 columns
