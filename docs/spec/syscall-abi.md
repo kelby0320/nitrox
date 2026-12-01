@@ -107,7 +107,7 @@ Those added since follow in the order they came. `SYSCALLS` (`29`) is how many t
 | `27` | `sys_io_submit` |
 | `28` | `sys_thread_set_tls` |
 
-A new syscall takes the next number, `SYSCALLS`, and `SYSCALLS` moves past it.
+A new syscall takes the next number, `SYSCALLS`, whatever its family, and `SYSCALLS` moves past it.
 
 Syscall numbers are **not** part of the kernel ABI version hash (`docs/spec/abi-version-hash.md`).
 

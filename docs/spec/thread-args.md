@@ -68,8 +68,8 @@ holding it, a sibling thread can read a faulted thread's registers
   holds the most threads it runs at once, 512 (`sched::MAX_THREADS`); `sys_process_spawn` is
   refused the same way.
 - A handle-table error (`OutOfHandles`, …) if the result handle cannot be
-  installed; the thread is already running and is left unreferenced by the caller.
+  installed. No thread is started: the handle is installed before the thread runs.
 
 ## Deferred (past Phase 1)
 
-- A richer attributes form (priority, name, CPU affinity at creation).
+- A thread's name. Its priority and CPU affinity are set here, at creation.
