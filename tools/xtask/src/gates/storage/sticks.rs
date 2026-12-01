@@ -150,7 +150,7 @@ pub(crate) fn run_stick_steps(s: &mut Session, qmp: &mut Qmp, work: &Path) -> R<
         &format!("test-pattern: a read of /dev/blk/{index}: refused: PeerClosed"),
     ])?;
     s.expect("/home>")?;
-    let log = fs::read_to_string(work.join("scsi.log")).unwrap_or_default();
+    let log = fs::read_to_string(trace_log(&work.join("qmp.sock"))).unwrap_or_default();
     let eject = crate::scsi_trace::eject_traced(&log, ejecting.1).ok_or("the stick's eject is no longer traced")?;
     if crate::scsi_trace::not_ready_after(&log, eject) {
         return Err("the read reached the ejected stick: the kernel let it through".into());

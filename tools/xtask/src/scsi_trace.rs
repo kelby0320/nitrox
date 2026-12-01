@@ -6,9 +6,10 @@ use std::process::Command;
 /// `START STOP UNIT` with LoEj set and Start clear.
 const EJECT_CDB: [u8; 6] = [0x1B, 0, 0, 0, 0x02, 0];
 
-/// Log every SCSI command QEMU's disks take, and every check condition they answer, to `log`.
-pub(crate) fn trace_args(cmd: &mut Command, log: &Path) {
-    cmd.arg("-trace").arg("scsi_disk_new_request").arg("-trace").arg("scsi_disk_check_condition").arg("-D").arg(log);
+/// Trace every SCSI command QEMU's disks take, and every check condition they answer, to the log
+/// [`qmp_args`](crate::qmp::qmp_args) names.
+pub(crate) fn trace_args(cmd: &mut Command) {
+    cmd.arg("-trace").arg("scsi_disk_new_request").arg("-trace").arg("scsi_disk_check_condition");
 }
 
 /// How long `log` is now, for [`eject_traced`] to look past: what an eject must come after.

@@ -570,7 +570,7 @@ supervises.
   `usb-mouse`, so a key or click that arrives came through USB:
   - `check-input --usb` asserts what `check-input` does — the stalled-consumer motion sum, a key, a
     click, the wheel in both directions, the chords and the routing — less the i8042's
-    held-release step; and that the keyboard acknowledged its lights (B.5), which an
+    held-input steps; and that the keyboard acknowledged its lights (B.5), which an
     `input-server` that writes none fails;
   - `check-login --usb` logs in at the greeter and runs the session;
   - `check-report --usb` turns the report's pages on USB key presses.

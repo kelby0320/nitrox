@@ -26,12 +26,11 @@ pub(crate) fn cmd_check_fbcon(accel: Accel, size: DisplaySize) -> R<()> {
     let ovmf = locate_ovmf()?;
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-drive")
         .arg(format!("format=raw,file={}", image_path().display()))
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", qmp_sock.display()))
         .arg("-serial")
         .arg("none")
         .arg("-smp")

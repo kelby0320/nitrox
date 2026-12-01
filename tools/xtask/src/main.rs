@@ -27,6 +27,7 @@ mod image;
 mod live_image;
 mod manual;
 mod miri;
+mod mouse_trace;
 mod preview;
 mod qemu;
 mod qmp;

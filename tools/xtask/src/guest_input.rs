@@ -2,11 +2,10 @@
 
 use crate::*;
 
-/// Position the pointer, click, and **confirm where the press landed**, retrying if it did not. The
-/// compositor already reports every press's position, so the retry needs no guest change. **A retry
-/// is not inert**: the bar's entries are *toggles*, so a near miss performs the gesture and the
-/// retry its inverse. The fix is fewer misses: `Qmp::pointer` remembers a confirmed press, so
-/// clicks walk instead of re-pinning with a burst that overruns the guest's input ring.
+/// Position the pointer, click, and **confirm where the press landed**, retrying if none did. **One
+/// that landed elsewhere is an error**: it has acted, and a click again would undo a *toggle*.
+/// `Qmp::pointer` remembers a confirmed press, so clicks walk instead of re-pinning with a burst
+/// that overruns the guest's input ring.
 pub(crate) fn click_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i32) -> R<String> {
     click_with(qmp, session, "left", x, y)
 }
@@ -20,15 +19,12 @@ fn click_with(qmp: &mut Qmp, session: &mut Session, button: &str, x: i32, y: i32
     const ATTEMPTS: u32 = 3;
     const PER_ATTEMPT: std::time::Duration = std::time::Duration::from_secs(10);
     for attempt in 1..=ATTEMPTS {
+        let from = session.transcript().len();
         move_pointer_to(qmp, x, y)?;
         qmp.send_button(button, true)?;
         qmp.send_button(button, false)?;
         if session.expect_within(&format!("compositor: press at x={x} y={y}"), PER_ATTEMPT)? {
             qmp.pointer = Some((x, y));
-            // Flush, so the release is certain to have been sent: QEMU holds a packet its
-            // sixteen-byte queue cannot fit until the next event, and a click's release is the last
-            // one.
-            qmp.flush()?;
             // The press line's tail ends with the `win=` the compositor routed to. This does not
             // wait for the release: that wait made the drag step below fail deterministically, one
             // serial line later.
@@ -36,7 +32,9 @@ fn click_with(qmp: &mut Qmp, session: &mut Session, button: &str, x: i32, y: i32
         }
         qmp.pointer = None;
         println!("  note: the press did not land at ({x}, {y}) on attempt {attempt}/{ATTEMPTS}");
-        // TODO(click-near-miss): a press off its point may have hit and acted, and this loses it.
+        if let Some(line) = session.transcript()[from..].lines().find(|l| l.contains("compositor: press at x=")) {
+            return Err(format!("a click at ({x}, {y}) landed elsewhere, and has acted: {line}").into());
+        }
         session.skip_to_end()?;
     }
     Err(format!(
@@ -45,32 +43,18 @@ fn click_with(qmp: &mut Qmp, session: &mut Session, button: &str, x: i32, y: i32
          2026-08-26 `input-server` carries the motion of an undeliverable batch forward instead \
          of discarding it, and `burst_holds_its_position` gates that — so a failure here is \
          more likely a mis-aimed click than lost movement. Check that gate's verdict first, \
-         then look for `input batch DROPPED (SYN_DROPPED)` in the transcript. Loss on the \
-         *host* side leaves no such line at all: QEMU's PS/2 queue holds a packet it cannot fit \
-         until the next injected event, which is why the pin is drained and flushed before the \
-         walk and why three attempts failing means something other than a held motion"
+         then look for `input batch DROPPED (SYN_DROPPED)` in the transcript. Not motion QEMU \
+         held: a press waits for it to be sent (`Qmp::settle`)"
     )
     .into())
-}
-
-/// Let the guest read what QEMU's PS/2 queue holds, and send what did not fit in it: a press into a
-/// full queue waits for the next motion and travels with it.
-pub(crate) fn drain_walk(qmp: &mut Qmp) -> R<()> {
-    for _ in 0..5 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        qmp.flush()?;
-    }
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    Ok(())
 }
 
 /// Press the left button at `(x, y)` and wait until it lands: QEMU's USB mouse folds motion sent
 /// after a press into the press's own report, whose motion the press comes after.
 pub(crate) fn press_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i32) -> R<()> {
     move_pointer_to(qmp, x, y)?;
-    drain_walk(qmp)?;
     qmp.send_button("left", true)?;
-    expect_after_pointer(qmp, session, &format!("compositor: press at x={x} y={y}"))
+    session.expect(&format!("compositor: press at x={x} y={y}"))
 }
 
 /// Inject a burst of motion across a full-screen repaint and check that none of it was lost. The
@@ -91,11 +75,9 @@ pub(crate) fn burst_holds_its_position(
     }
     qmp.pointer = Some(corner);
     // Let that drain: the chord below is a key, and an overflow may drop a key (`SYN_DROPPED`),
-    // where motion is recovered. Then flush as `move_pointer_to` does: QEMU holds what its
-    // sixteen-byte queue could not take and would add it to the burst's first motion, which the
-    // chord's key (syncing only the keyboard) cannot send.
+    // where motion is recovered. Settled too, or the burst's first motion takes what QEMU held.
     std::thread::sleep(std::time::Duration::from_millis(500));
-    qmp.flush()?;
+    qmp.settle()?;
 
     // Up and left, inside the screen all the way: a clamp would hide the loss this looks for.
     const K: i32 = 120;
@@ -123,7 +105,6 @@ pub(crate) fn burst_holds_its_position(
     let want_line = format!("compositor: press at x={} y={}", want.0, want.1);
     if session.expect_within(&want_line, std::time::Duration::from_secs(20))? {
         qmp.pointer = Some(want);
-        qmp.flush()?;
         println!("  ok: {K} motions across a full-screen repaint arrived to the pixel");
         return Ok(());
     }

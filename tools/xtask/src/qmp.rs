@@ -1,5 +1,6 @@
 //! The QMP connection: keys, buttons, the wheel and pointer motion injected, and screendumps.
 
+use crate::mouse_trace::MouseTrace;
 use crate::*;
 
 /// How many events [`Qmp::connect`] reads past before it must see QEMU's greeting.
@@ -17,6 +18,21 @@ pub(crate) struct Qmp {
     /// The size of the screen the guest was booted with, which is where the pointer's clamp is;
     /// [`move_pointer_to`] refuses to pin without it rather than assume a corner.
     pub(crate) screen: Option<DisplaySize>,
+    mouse: MouseTrace,
+}
+
+/// Where QEMU's trace goes when its QMP socket is `sock`: beside it. Its PS/2 and SCSI traces share
+/// it, as QEMU writes one log.
+pub(crate) fn trace_log(sock: &Path) -> PathBuf {
+    sock.with_extension("trace")
+}
+
+/// A QMP server at `sock`, and the mouse's trace that [`Qmp::settle`] reads.
+pub(crate) fn qmp_args(cmd: &mut Command, sock: &Path) {
+    let log = trace_log(sock);
+    let _ = fs::remove_file(&log);
+    cmd.arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display()));
+    cmd.arg("-trace").arg("ps2_mouse_send_packet").arg("-trace").arg("ps2_mouse_reset").arg("-D").arg(log);
 }
 
 impl Qmp {
@@ -36,7 +52,8 @@ impl Qmp {
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(30)))
             .map_err(|e| format!("qmp read timeout: {e}"))?;
-        let mut q = Qmp { stream, buf: Vec::new(), pointer: None, screen: None };
+        let mouse = MouseTrace::new(trace_log(path))?;
+        let mut q = Qmp { stream, buf: Vec::new(), pointer: None, screen: None, mouse };
         // An event can arrive before the greeting (QEMU starts the guest before greeting): skip a
         // few, so a socket that never greets still fails.
         let mut greeting = q.read_line()?;
@@ -106,12 +123,17 @@ impl Qmp {
         Ok(())
     }
 
+    /// Press or release a button, **with nothing held before it and it not held after**: a press
+    /// takes only 127 px of held motion with it, and one held with its release is no click at all.
     pub(crate) fn send_button(&mut self, button: &str, down: bool) -> R<()> {
-        self.execute(&format!(
-            r#"{{"execute":"input-send-event","arguments":{{"events":[{{"type":"btn",
-               "data":{{"down":{down},"button":"{button}"}}}}]}}}}"#
-        ))?;
-        Ok(())
+        self.settle()?;
+        self.send_button_now(button, down)?;
+        self.settle()
+    }
+
+    /// [`send_button`](Self::send_button), to be held if QEMU has no room for it.
+    pub(crate) fn send_button_now(&mut self, button: &str, down: bool) -> R<()> {
+        self.inject(&format!(r#"{{"type":"btn","data":{{"down":{down},"button":"{button}"}}}}"#))
     }
 
     /// Turn the wheel one detent: **a button, not an axis**, in QEMU's model, and only the *down*
@@ -123,29 +145,41 @@ impl Qmp {
     }
 
     pub(crate) fn send_motion(&mut self, dx: i32, dy: i32) -> R<()> {
-        self.execute(&format!(
-            r#"{{"execute":"input-send-event","arguments":{{"events":[
-               {{"type":"rel","data":{{"axis":"x","value":{dx}}}}},
-               {{"type":"rel","data":{{"axis":"y","value":{dy}}}}}]}}}}"#
-        ))?;
-        Ok(())
+        self.inject(&format!(
+            r#"{{"type":"rel","data":{{"axis":"x","value":{dx}}}}},
+               {{"type":"rel","data":{{"axis":"y","value":{dy}}}}}"#
+        ))
     }
 
     /// Motion and a press in one batch, so one report carries both.
     pub(crate) fn send_motion_and_press(&mut self, dx: i32, button: &str) -> R<()> {
-        self.execute(&format!(
-            r#"{{"execute":"input-send-event","arguments":{{"events":[
-               {{"type":"rel","data":{{"axis":"x","value":{dx}}}}},
-               {{"type":"btn","data":{{"down":true,"button":"{button}"}}}}]}}}}"#
-        ))?;
+        self.inject(&format!(
+            r#"{{"type":"rel","data":{{"axis":"x","value":{dx}}}}},
+               {{"type":"btn","data":{{"down":true,"button":"{button}"}}}}"#
+        ))
+    }
+
+    /// Inject pointer events as one batch.
+    fn inject(&mut self, events: &str) -> R<()> {
+        self.mouse.injecting()?;
+        self.execute(&format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{events}]}}}}"#))?;
         Ok(())
     }
 
-    /// Make QEMU send what mouse state it is holding: an event that moves nothing, which syncs the
-    /// device. **It cannot add input, only deliver it**, and no more than four packets, 508 px an
-    /// axis. See [`expect_after_pointer`].
-    pub(crate) fn flush(&mut self) -> R<()> {
-        self.send_motion(0, 0)
+    /// Wait until QEMU has sent the guest all the pointer input it was given, **which is not yet
+    /// the guest having read it**: the last four packets can be in the queue. What is held goes out
+    /// with an event that moves nothing, which cannot add input, as the guest makes room.
+    pub(crate) fn settle(&mut self) -> R<()> {
+        const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+        let start = std::time::Instant::now();
+        while !self.mouse.all_sent()? {
+            if start.elapsed() > TIMEOUT {
+                return Err("QEMU still holds pointer input after 10 s: the guest has stopped reading its mouse".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.send_motion(0, 0)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn screendump(&mut self, path: &Path) -> R<()> {

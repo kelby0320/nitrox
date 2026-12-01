@@ -204,20 +204,34 @@ that reason; the registry says what each one is. The two modes differ in:
 no emulator-exit backdoor in a shipping build, and it is not in the ABI hash.
 
 **It also implies `ps2-hold-gate`**, a gate hook rather than a mode: an F9 press makes the PS/2
-driver read nothing from the i8042 for 300 ms. `check-input` uses it to build, on purpose, the
-state behind the `lost-release` flake — QEMU holding a mouse release its sixteen-byte queue had no
-room for, until the next injected event — and to prove that the gates' flush delivers it
-(`expect_after_pointer` in `tools/xtask`). Nothing else presses F9, and a kernel without the
-feature has no hold at all. `check-input --no-ps2-irq` does not run that step: with only the tick
-reading the controller, a click from an unknown position is not reliable enough to build on.
-`check-input --usb` does not either: it holds the i8042's drain, and that machine has no i8042.
-The step before it, a press sent in one report with its motion, runs on both the i8042 and USB, and
-not under `--no-ps2-irq`, for the same reason.
+driver read nothing from the i8042 for 300 ms. Nothing else presses F9, and a kernel without the
+feature has no hold at all.
+
+**A button waits until QEMU holds no pointer input, before it and after** (`Qmp::settle` in
+`tools/xtask`). QEMU's PS/2 mouse queues sixteen bytes, four packets, and holds what does not fit
+until the next injected event. Held motion travels with a press, 127 px of it, and the rest after
+it, so the press lands short; a press and release held together are no click; a release held last
+never goes. QEMU cannot be asked what it holds, but it traces each packet it sends, and one under
+127 px on both axes carried all there was. So every gate with a QMP socket starts QEMU with
+`qmp_args`, which has the trace written beside the socket, and `Qmp::connect` refuses a QEMU that
+writes none. What is held goes out with events that move nothing. Where no packet has been sent
+since the machine's reset there is no PS/2 mouse to wait for, as under `--usb`, whose mouse sends
+its motion before a press. Being sent is not being read: four packets may still be queued.
+
+`check-input` builds three states on purpose with the hold, and requires each: a release held, a
+press short of its point by the motion past 127 px, and a click lost. Each then goes through
+`Qmp::send_button`, and must land, as must a drag's press into a full queue, ahead of its motion.
+`check-input --no-ps2-irq` does not run those steps, with only the tick reading the controller, nor
+does `--usb`, which has no i8042 to hold. The step before them, a press sent in one report with its motion, runs on both the
+i8042 and USB, and not under `--no-ps2-irq`.
+
+**A click that lands off its point is an error, not a miss to retry**: it has acted, and a click
+again would act twice, or undo it. Only a click that lands nowhere is tried again.
 
 **`--usb` boots a machine with no i8042** (Phase 6 Part B): q35 with `i8042=off`, the gates' xHCI
 controller, a `usb-kbd` and a `usb-mouse`, so a key or a click that arrives came through USB or not
 at all. `check-input`, `check-login` and `check-report` take it, each asserting what it does on the
-i8042 less what is the i8042's own: `check-input` the held-release step, and `check-report` the
+i8042 less what is the i8042's own: `check-input` the held-input steps, and `check-report` the
 FADT's 8042 and the first round's count, for which it asserts the machine's instead.
 `check-input --usb` adds what is USB's own: that the keyboard acknowledged its lights (Phase 6 Part
 B.5), and **keyboards that come and go** (Part C). Over QMP it unplugs the boot keyboard, plugs

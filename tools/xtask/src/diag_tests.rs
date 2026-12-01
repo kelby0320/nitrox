@@ -315,6 +315,7 @@ fn fake_qmp(opening: String) -> std::path::PathBuf {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("xtask-qmp-{}-{n}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
+    std::fs::write(crate::qmp::trace_log(&path), "").unwrap();
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     std::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();

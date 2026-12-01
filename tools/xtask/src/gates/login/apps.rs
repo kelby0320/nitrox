@@ -414,17 +414,13 @@ pub(crate) fn login_editor(qmp: &mut Qmp, session: &mut Session, size: DisplaySi
     }
     qmp.send_button("left", false)?;
     qmp.pointer = None;
-    expect_after_pointer(
-        qmp,
-        session,
-        &format!(
-            "desktop-shell: drop window {edit_id} to {},{} {}x{}",
-            work.0 + (work.2 / 2) as i32,
-            work.1,
-            work.2 / 2,
-            work.3
-        ),
-    )?;
+    session.expect(&format!(
+        "desktop-shell: drop window {edit_id} to {},{} {}x{}",
+        work.0 + (work.2 / 2) as i32,
+        work.1,
+        work.2 / 2,
+        work.3
+    ))?;
     session.expect(&format!("nxedit: resized to {}x{}", work.2 / 2, work.3))?;
     println!("  ok: the editor snapped to the right half, clear of the browser");
 
@@ -482,7 +478,7 @@ pub(crate) fn login_editor(qmp: &mut Qmp, session: &mut Session, size: DisplaySi
     }
     qmp.send_button("left", false)?;
     qmp.pointer = Some(onto);
-    expect_after_pointer(qmp, session, &format!("compositor: drop win={edit_id} on=document"))?;
+    session.expect(&format!("compositor: drop win={edit_id} on=document"))?;
     session.expect("nxedit: drop of other.txt on the document")?;
     session.expect("nxedit: opened /home/papers/other.txt - 0 bytes")?;
     println!("  ok: a file dragged from the browser opened in the editor");

@@ -20,17 +20,15 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
     let qmp_sock = work.join("qmp-terminal.sock");
     let _ = fs::remove_file(&qmp_sock);
     // QEMU's trace of the PS/2 keyboard's lights — see [`ps2_lights`].
-    let led_log = work.join("terminal-leds.log");
-    let _ = fs::remove_file(&led_log);
+    let led_log = trace_log(&qmp_sock);
 
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-drive")
         .arg(format!("format=raw,file={}", image_path().display()))
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", qmp_sock.display()))
         .arg("-chardev")
         .arg("stdio,id=hostserial,signal=off")
         .arg("-serial")
@@ -42,8 +40,6 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
         .arg("ps2_set_ledstate")
         .arg("-trace")
         .arg("ps2_reset_keyboard")
-        .arg("-D")
-        .arg(&led_log)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
@@ -100,9 +96,7 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
     // sentinel that wakes it into that window.
     session.expect("input-testclient: idle before the window phase")?;
 
-    // Aimed past the right edge of the 320-wide reference windows. `click_at` retries: QEMU's
-    // 16-byte PS/2 queue holds what it cannot take and adds it to the next event, so a misplaced
-    // press is a permanent offset (`expect_after_pointer`).
+    // Aimed past the right edge of the 320-wide reference windows.
     click_at(&mut qmp, &mut session, 397, 295)?;
 
     // Wait for the click to land before typing: the raise is not instantaneous, and a focus change

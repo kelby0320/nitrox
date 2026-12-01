@@ -18,7 +18,7 @@ fs-9 and fs-11 2026-11-20, and H.2 sup-3, 4, 8, 10, 11, 14, 15 and 16 the same d
 fixed theirs by 2026-11-23, sec-4 and sup-6 deferred past Phase 7 (the maintainer's call), and
 H.10 the filesystems' test gaps 2026-11-24. Checked against the Definition of done 2026-11-24:
 sup-1 and laptop-3 fixed, gate-2 and drv-17 found fixed since, and gate-1, laptop-1 and laptop-2
-deferred past Phase 7 (the maintainer's call).** Part D of
+deferred past Phase 7 (the maintainer's call); gate-1 fixed 2026-12-01.** Part D of
 [`pre-phase-7.md`](pre-phase-7.md) fills it: the bugs found on the laptop, what PR #365's two
 trial reviews found that `main` still has, and each `/bug-bash` run, a section a subsystem.
 
@@ -115,7 +115,7 @@ was demonstrated: each is read from the source, and is reproduced before it is f
 
 A gate failed on a branch that changes only docs. It is the gate's own defect.
 
-- [ ] **gate-1** `tools/xtask/src/guest_input.rs:30` — `click_at` counts a press that reached the
+- [x] **gate-1** `tools/xtask/src/guest_input.rs:30` — `click_at` counts a press that reached the
   guest off its exact coordinates as a miss, and discards the transcript, though that press may
   have hit its target and acted.
   - Scenario: `check-login --kvm`'s unsaved-buffer step (`gates/login/dialogs.rs:114`):
@@ -132,6 +132,8 @@ A gate failed on a branch that changes only docs. It is the gate's own defect.
   - **Deferred** past Phase 7 to `TODO(click-near-miss)`, the maintainer's call (2026-11-24).
   - Why a press missed its point was found on 2026-11-30 and fixed: `libinput` gave a report's
     buttons before its motion. `click_at`'s reading of a miss is as it was.
+  - **Fixed** 2026-12-01: a press waits until QEMU holds no motion, and one that lands off its
+    point is an error (the decision log's entry of that date).
 
 ### Found building Part C.1 — branch pre-phase-7/part-c1-paths at 2116dbcf, 2026-10-19
 

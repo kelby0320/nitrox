@@ -40,9 +40,8 @@ pub(crate) fn cmd_check_media(accel: Accel, size: DisplaySize) -> R<()> {
     let ovmf = locate_ovmf()?;
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
-    cmd.arg("-qmp")
-        .arg(format!("unix:{},server=on,wait=off", qmp_sock.display()))
-        .arg("-device")
+    qmp_args(&mut cmd, &qmp_sock);
+    cmd.arg("-device")
         .arg(XHCI_DEVICE)
         .arg("-drive")
         .arg(format!("if=none,id=boot,format=raw,file={}", live_image_path().display()))
@@ -64,7 +63,7 @@ pub(crate) fn cmd_check_media(accel: Accel, size: DisplaySize) -> R<()> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    crate::scsi_trace::trace_args(&mut cmd, &work.join("scsi.log"));
+    crate::scsi_trace::trace_args(&mut cmd);
     println!("xtask: media gate — booting the live image beside a copy of the release disk…\n");
     let mut session = Session::spawn(cmd, "check-media")?;
     let result = Qmp::connect(&qmp_sock).and_then(|mut qmp| {
@@ -320,14 +319,14 @@ fn run_media_steps(s: &mut Session, qmp: &mut Qmp, stick: &Path, work: &Path, si
 
 /// The transcript's length and the SCSI trace's, before an eject.
 pub(crate) fn before_eject(s: &Session, work: &Path) -> (usize, usize) {
-    (s.transcript().len(), crate::scsi_trace::log_len(&work.join("scsi.log")))
+    (s.transcript().len(), crate::scsi_trace::log_len(&trace_log(&work.join("qmp.sock"))))
 }
 
 /// **An ejected stick was stopped and asked nothing after**: since `from`, its eject traced, its
 /// tray open, no request refused, and no command answered as a missing medium after the eject.
 pub(crate) fn stopped_and_left_alone(s: &Session, qmp: &mut Qmp, work: &Path, id: &str, from: (usize, usize)) -> R<()> {
     let (from, log_from) = from;
-    let log = fs::read_to_string(work.join("scsi.log")).unwrap_or_default();
+    let log = fs::read_to_string(trace_log(&work.join("qmp.sock"))).unwrap_or_default();
     let at = crate::scsi_trace::eject_traced(&log, log_from)
         .ok_or("no START STOP UNIT with LoEj reached the stick: the kernel did not stop it")?;
     let blocks = qmp.execute(r#"{"execute":"query-block"}"#)?;

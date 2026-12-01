@@ -112,6 +112,7 @@ pub(crate) fn cmd_check_logout(accel: Accel, size: DisplaySize) -> R<()> {
     }
     logout_gate_stopped_in_time(&after)?;
     session.expect(BOOT_GREETER)?;
+    qmp.pointer = None; // a new boot's pointer is at its screen's centre
     println!("  ok: a restart from a terminal asked the windows, waited without a dialog, and a second boot came up");
 
     logout_gate_login(&mut qmp, &mut session, size)?;
@@ -136,6 +137,7 @@ pub(crate) fn cmd_check_logout(accel: Accel, size: DisplaySize) -> R<()> {
     }
     logout_gate_stopped_in_time(&after)?;
     session.expect(BOOT_GREETER)?;
+    qmp.pointer = None; // a new boot's pointer is at its screen's centre
     println!("  ok: Restart waited for the editor, ended it anyway, asked the broker, and a third boot came up");
 
     logout_gate_login(&mut qmp, &mut session, size)?;

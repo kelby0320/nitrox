@@ -54,6 +54,7 @@ pub(crate) fn cmd_check_install(accel: Accel, size: DisplaySize) -> R<()> {
 
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-device")
         .arg(XHCI_DEVICE)
         .arg("-drive")
@@ -66,8 +67,6 @@ pub(crate) fn cmd_check_install(accel: Accel, size: DisplaySize) -> R<()> {
         .arg(format!("ide-hd,drive=target,bus=ide.0,model={TARGET_MODEL},serial={TARGET_SERIAL}"))
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", qmp_sock.display()))
         .arg("-chardev")
         .arg("stdio,id=hostserial,signal=off")
         .arg("-serial")
@@ -112,12 +111,11 @@ pub(crate) fn cmd_check_install(accel: Accel, size: DisplaySize) -> R<()> {
     let _ = fs::remove_file(&boot_qmp);
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, &boot_qmp);
     cmd.arg("-drive")
         .arg(format!("format=raw,file={}", target.display()))
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", boot_qmp.display()))
         .arg("-chardev")
         .arg("stdio,id=hostserial,signal=off")
         .arg("-serial")
