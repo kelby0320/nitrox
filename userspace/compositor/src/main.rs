@@ -820,9 +820,6 @@ fn route_one_batch(
                     _ if meta_change == Some(false) => {
                         pl.s(b"compositor: Super up");
                     }
-                    // A press whose release never appears was QEMU holding it (its PS/2 queue
-                    // holds a packet until the next injected event); the gates flush with
-                    // `expect_after_pointer`.
                     libinput::Logical::Dropped { .. } => {
                         pl.s(b"compositor: input batch DROPPED (SYN_DROPPED)");
                     }

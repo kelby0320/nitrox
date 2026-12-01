@@ -17,12 +17,11 @@ pub(crate) fn cmd_check_display(accel: Accel, size: DisplaySize) -> R<()> {
 
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-drive")
         .arg(format!("format=raw,file={}", image_path().display()))
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", qmp_sock.display()))
         .arg("-chardev")
         .arg("stdio,id=hostserial,signal=off")
         .arg("-serial")

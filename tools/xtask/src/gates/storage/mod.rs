@@ -80,9 +80,8 @@ pub(crate) fn cmd_check_storage(accel: Accel, size: DisplaySize) -> R<()> {
     let ovmf = locate_ovmf()?;
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
-    cmd.arg("-qmp")
-        .arg(format!("unix:{},server=on,wait=off", qmp_sock.display()))
-        .arg("-device")
+    qmp_args(&mut cmd, &qmp_sock);
+    cmd.arg("-device")
         .arg(XHCI_DEVICE)
         .arg("-drive")
         .arg(format!("if=none,id=stick,format=raw,file={}", live_test_image_path().display()))
@@ -104,12 +103,12 @@ pub(crate) fn cmd_check_storage(accel: Accel, size: DisplaySize) -> R<()> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    crate::scsi_trace::trace_args(&mut cmd, &work.join("scsi.log"));
+    crate::scsi_trace::trace_args(&mut cmd);
     println!("xtask: storage gate — booting the test live image beside a copy of the release disk…\n");
     let mut session = Session::spawn(cmd, "check-storage")?;
     let result = run_storage_steps(&mut session, &disk, &work).and_then(|()| {
         let mut qmp = Qmp::connect(&qmp_sock)?;
-        run_stick_steps(&mut session, &mut qmp, &work)?;
+        run_stick_steps(&mut session, &mut qmp)?;
         run_format_steps(&mut session, &mut qmp, &work)
     });
     let transcript = session.finish();

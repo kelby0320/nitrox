@@ -44,14 +44,13 @@ pub(crate) fn cmd_check_shutdown(accel: Accel, size: DisplaySize) -> R<()> {
         let _ = fs::remove_file(&qmp_sock);
         let mut cmd = Command::new("qemu-system-x86_64");
         qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+        qmp_args(&mut cmd, &qmp_sock);
         cmd.arg("-drive")
             .arg(format!("if=none,id=disk,format=raw,file={}", disk.display()))
             .arg("-device")
             .arg("ide-hd,drive=disk,bus=ide.0")
             .arg("-display")
             .arg("none")
-            .arg("-qmp")
-            .arg(format!("unix:{},server=on,wait=off", qmp_sock.display()))
             .arg("-chardev")
             .arg("stdio,id=hostserial,signal=off")
             .arg("-serial")
@@ -102,7 +101,7 @@ pub(crate) fn cmd_check_shutdown(accel: Accel, size: DisplaySize) -> R<()> {
     println!("\nxtask: a fresh copy of the disk, to reboot…\n");
     let _ = fs::remove_file(&disk);
     fs::copy(image_path(), &disk)?;
-    let mut session = Session::spawn(boot(true)?, "check-shutdown")?;
+    let mut session = Session::spawn(boot(true)?, "check-shutdown-reboot")?;
     let result = run_shutdown_reboot(&mut session);
     let transcript = session.finish();
     let _ = fs::write(build_cache().join("guest-transcript-check-shutdown-reboot.log"), &transcript);

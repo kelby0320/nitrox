@@ -16,7 +16,7 @@ use crate::*;
 ///    write-back and the server's marking each come back at once, the dirty file let go, the server
 ///    gone, the label gone, and a command after it runs.
 /// 4. **The same stick plugged in again** is a new disk at a new index, mounted again.
-pub(crate) fn run_stick_steps(s: &mut Session, qmp: &mut Qmp, work: &Path) -> R<()> {
+pub(crate) fn run_stick_steps(s: &mut Session, qmp: &mut Qmp) -> R<()> {
     let secs = std::time::Duration::from_secs;
     let any = |_: &str| true;
     let line_of = |s: &mut Session, from: usize, pat: &str| -> R<String> {
@@ -135,14 +135,14 @@ pub(crate) fn run_stick_steps(s: &mut Session, qmp: &mut Qmp, work: &Path) -> R<
     s.expect("still-mounted=1")?;
     s.expect("/home>")?;
     println!("  ok: an eject of one partition while a file on the other is held is refused, and leaves both mounted");
-    let ejecting = crate::gates::media::before_eject(s, work);
+    let ejecting = crate::gates::media::before_eject(s, qmp)?;
     eject_stick(s, &[STICK_MBR_LABEL, STICK_MBR_LABEL_2])?;
     println!("  ok: written without a sync, and both partitions ejected by one `disk --eject`, no password asked");
     // **Listed to be removed, and read no more**: the table's read probes every unmounted device.
     s.send(&format!("disk --list | filter name == \"blk-{index}\" | map {{ |r| format(\"note-is={{}}\", r.note) }}"))?;
     s.expect("note-is=ejected; remove it")?;
     s.expect("/home>")?;
-    crate::gates::media::stopped_and_left_alone(s, qmp, work, "stickmbr", ejecting)?;
+    crate::gates::media::stopped_and_left_alone(s, qmp, "stickmbr", ejecting)?;
     // **And the kernel refuses what does ask**, as the service asks nothing.
     crate::gates::interactive::with_admin_asked(s, &format!("test-pattern --read-device /dev/blk/{index}"))?;
     s.expect_all(&[
@@ -150,7 +150,7 @@ pub(crate) fn run_stick_steps(s: &mut Session, qmp: &mut Qmp, work: &Path) -> R<
         &format!("test-pattern: a read of /dev/blk/{index}: refused: PeerClosed"),
     ])?;
     s.expect("/home>")?;
-    let log = fs::read_to_string(work.join("scsi.log")).unwrap_or_default();
+    let log = read_text(qmp.trace())?;
     let eject = crate::scsi_trace::eject_traced(&log, ejecting.1).ok_or("the stick's eject is no longer traced")?;
     if crate::scsi_trace::not_ready_after(&log, eject) {
         return Err("the read reached the ejected stick: the kernel let it through".into());
@@ -317,9 +317,9 @@ pub(crate) fn run_stick_steps(s: &mut Session, qmp: &mut Qmp, work: &Path) -> R<
     s.send(&format!("{root}/w"))?;
     s.expect("alice")?;
     s.expect("/home>")?;
-    let ejecting = crate::gates::media::before_eject(s, work);
+    let ejecting = crate::gates::media::before_eject(s, qmp)?;
     eject_stick(s, &[STICK_FAT_LABEL])?;
-    crate::gates::media::stopped_and_left_alone(s, qmp, work, "stickfat", ejecting)?;
+    crate::gates::media::stopped_and_left_alone(s, qmp, "stickfat", ejecting)?;
     let from = s.transcript().len();
     pull(qmp, "stickfat")?;
     s.line_since(from, &format!("storage-service: blk-{fat} departed"), any, secs(30))?;

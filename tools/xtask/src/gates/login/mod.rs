@@ -437,22 +437,3 @@ pub(crate) fn select_papers(qmp: &mut Qmp, session: &mut Session) -> R<()> {
     }
     Ok(())
 }
-
-/// Wait for `pat` after injecting pointer input, **flushing QEMU's mouse queue while waiting**.
-///
-/// **QEMU holds a packet it cannot fit rather than dropping it**: held buttons go out only at the
-/// next injected event, so a gate whose last event is a release can wait for ever
-/// (`hw/input/ps2.c`). Each second without `pat` sends [`Qmp::flush`]; forty-five seconds in all,
-/// as [`Session::expect`]. A press held with over a packet's motion lands short.
-pub(crate) fn expect_after_pointer(qmp: &mut Qmp, session: &mut Session, pat: &str) -> R<()> {
-    const SLICE: std::time::Duration = std::time::Duration::from_secs(1);
-    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
-    let start = std::time::Instant::now();
-    while start.elapsed() < TIMEOUT {
-        if session.expect_within(pat, SLICE)? {
-            return Ok(());
-        }
-        qmp.flush()?;
-    }
-    Err(session.timeout_report(&format!("{pat:?}"), TIMEOUT)?.into())
-}

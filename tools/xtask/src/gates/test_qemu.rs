@@ -100,7 +100,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
 
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, None)?;
-    cmd.arg("-qmp").arg(format!("unix:{},server,nowait", qmp_sock.display()));
+    qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-drive")
         .arg(format!("format=raw,file={}", image_path().display()))
         .arg("-device")

@@ -1,19 +1,14 @@
 //! QEMU's SCSI trace: a gate's window onto what reaches a USB stick, as the PS/2 one is onto a key.
 
-use std::path::Path;
 use std::process::Command;
 
 /// `START STOP UNIT` with LoEj set and Start clear.
 const EJECT_CDB: [u8; 6] = [0x1B, 0, 0, 0, 0x02, 0];
 
-/// Log every SCSI command QEMU's disks take, and every check condition they answer, to `log`.
-pub(crate) fn trace_args(cmd: &mut Command, log: &Path) {
-    cmd.arg("-trace").arg("scsi_disk_new_request").arg("-trace").arg("scsi_disk_check_condition").arg("-D").arg(log);
-}
-
-/// How long `log` is now, for [`eject_traced`] to look past: what an eject must come after.
-pub(crate) fn log_len(log: &Path) -> usize {
-    std::fs::metadata(log).map_or(0, |m| m.len() as usize)
+/// Trace every SCSI command QEMU's disks take, and every check condition they answer, to the log
+/// [`qmp_args`](crate::qmp::qmp_args) names.
+pub(crate) fn trace_args(cmd: &mut Command) {
+    cmd.arg("-trace").arg("scsi_disk_new_request").arg("-trace").arg("scsi_disk_check_condition");
 }
 
 /// Where in `text` the first eject at or after byte `from` is traced, as a byte offset.

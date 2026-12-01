@@ -19,12 +19,11 @@ pub(crate) fn cmd_check_input(accel: Accel, no_ps2_irq: bool, usb: bool, size: D
 
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-drive")
         .arg(format!("format=raw,file={}", image_path().display()))
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", qmp_sock.display()))
         .arg("-chardev")
         .arg("stdio,id=hostserial,signal=off")
         .arg("-serial")
@@ -239,89 +238,22 @@ pub(crate) fn cmd_check_input(accel: Accel, no_ps2_irq: bool, usb: bool, size: D
         qmp.send_motion_and_press(100, "left")?;
         session.expect("compositor: press at x=300 y=200")?;
         qmp.send_button("left", false)?;
-        expect_after_pointer(&mut qmp, &mut session, "compositor: release at x=300 y=200")?;
+        session.expect("compositor: release at x=300 y=200")?;
         println!("  ok: a press carried by its own motion lands where the motion ends");
     }
 
-    // A release QEMU is holding is delivered (the `lost-release` fix's guard). At the natural rate,
-    // two runs in a hundred, deleting either flush passes every gate, so this builds the condition:
-    // F9 makes the kernel hold the i8042 drain for 300 ms (`ps2-hold-gate`), and inside the hold a
-    // three-step walk and a click fill QEMU's sixteen-byte queue so the release waits for the next
-    // injected event. The condition is asserted first, then each flush that delivers it,
-    // `expect_after_pointer`'s and `click_at`'s; release lines are matched by position, so the
-    // clicks that set a round up cannot satisfy them. Each hold starts from an empty queue, which
-    // `settle` ensures. Not under `--no-ps2-irq`, where the guest reads only on the tick, nor
-    // `--usb`, which has no i8042.
+    // F9 makes the kernel leave the i8042 unread for 300 ms (`ps2-hold-gate`), and a walk inside the
+    // hold fills QEMU's queue. Each case is built first with `send_button_now`, which must show it,
+    // then with `send_button`; none goes through `click_at`, whose retry would hide it.
     if no_ps2_irq || usb {
-        println!("  note: the held-release guard runs only on the i8042, with its interrupts on");
+        println!("  note: the held-input steps run only on the i8042, with its interrupts on");
     } else {
-        let hold = |qmp: &mut Qmp| -> R<()> {
-            qmp.send_key("f9", true)?;
-            qmp.send_key("f9", false)?;
-            // The key must reach the driver before the walk does.
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            Ok(())
-        };
-        let settle = |qmp: &mut Qmp, session: &mut Session| -> R<()> {
-            move_pointer_to(qmp, 200, 200)?;
-            qmp.send_button("left", true)?;
-            expect_after_pointer(qmp, session, "compositor: press at x=200 y=200")?;
-            qmp.send_button("left", false)?;
-            expect_after_pointer(qmp, session, "compositor: release at x=200 y=200")?;
-            qmp.pointer = Some((200, 200));
-            Ok(())
-        };
-        const HELD: &str = "compositor: release at x=500 y=200";
-        // Somewhere known first, through `click_at`'s retry; `settle` then clicks in place, so its
-        // release receipt is the last thing queued.
+        // Somewhere known first, through `click_at`'s retry.
         qmp.pointer = None;
         click_at(&mut qmp, &mut session, 200, 200)?;
-        settle(&mut qmp, &mut session)?;
-        hold(&mut qmp)?;
-        for _ in 0..3 {
-            qmp.send_motion(100, 0)?;
-        }
-        qmp.send_button("left", true)?;
-        qmp.send_button("left", false)?;
-        session.expect("compositor: press at x=500 y=200")?;
-        if session.expect_within(HELD, std::time::Duration::from_secs(1))? {
-            return Err("input gate FAILED: with the i8042 drain held, a three-step walk and a click \
-                        should fill QEMU's sixteen-byte queue so that the release waits — and it \
-                        arrived anyway, so this guard built nothing and proves nothing. Check that \
-                        the mouse still answers the wheel knock: a three-byte packet leaves room"
-                .into());
-        }
-        println!("  ok: with the drain held, QEMU kept the release back — the condition is real");
-        expect_after_pointer(&mut qmp, &mut session, HELD)?;
-        println!("  ok: expect_after_pointer's flush delivered the release QEMU held");
-        qmp.pointer = Some((500, 200));
-
-        settle(&mut qmp, &mut session)?;
-        hold(&mut qmp)?;
-        click_at(&mut qmp, &mut session, 500, 200)?;
-        if !session.expect_within(HELD, std::time::Duration::from_secs(2))? {
-            return Err("input gate FAILED: `click_at` walked three steps and clicked inside a \
-                        held drain, and the release never arrived — its flush after the press \
-                        receipt is what sends a release QEMU held for want of room"
-                .into());
-        }
-        println!("  ok: click_at's flush delivered the release QEMU held");
-
-        // A press QEMU holds travels with the next motion, 10 px along; behind a drained walk it
-        // goes out alone.
-        settle(&mut qmp, &mut session)?;
-        hold(&mut qmp)?;
-        for _ in 0..4 {
-            qmp.flush()?;
-        }
-        drain_walk(&mut qmp)?;
-        qmp.send_button("left", true)?;
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        qmp.send_motion(10, 5)?;
-        session.expect("compositor: press at x=200 y=200")?;
-        qmp.send_button("left", false)?;
-        expect_after_pointer(&mut qmp, &mut session, "compositor: release at x=210 y=205")?;
-        println!("  ok: a press behind a drained walk went out alone");
+        held_release_is_sent(&mut qmp, &mut session)?;
+        held_motion_precedes_its_press(&mut qmp, &mut session)?;
+        held_press_goes_out_alone(&mut qmp, &mut session)?;
     }
 
     expect_probe_pass(&session)?;
@@ -360,5 +292,115 @@ pub(crate) fn cmd_check_input(accel: Accel, no_ps2_irq: bool, usb: bool, size: D
     }
 
     println!("\nxtask: input gate PASSED — an injected key and click reached userspace ✓");
+    Ok(())
+}
+
+/// Hold the drain from a queue that a click's receipts, at (200, 200), show empty.
+fn hold_from_200_200(qmp: &mut Qmp, session: &mut Session) -> R<()> {
+    move_pointer_to(qmp, 200, 200)?;
+    qmp.send_button("left", true)?;
+    session.expect("compositor: press at x=200 y=200")?;
+    qmp.send_button("left", false)?;
+    session.expect("compositor: release at x=200 y=200")?;
+    press(qmp, "f9")?;
+    // The key must reach the driver before the walk does.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    Ok(())
+}
+
+fn hold_over() {
+    std::thread::sleep(std::time::Duration::from_millis(500));
+}
+
+/// A three-step walk and a press fill the queue, so the click's release is held.
+fn held_release_is_sent(qmp: &mut Qmp, session: &mut Session) -> R<()> {
+    const RELEASE: &str = "compositor: release at x=500 y=200";
+    hold_from_200_200(qmp, session)?;
+    move_pointer_to(qmp, 500, 200)?;
+    qmp.send_button_now("left", true)?;
+    qmp.send_button_now("left", false)?;
+    session.expect("compositor: press at x=500 y=200")?;
+    if session.expect_within(RELEASE, std::time::Duration::from_secs(1))? {
+        return Err("input gate FAILED: with the i8042 drain held, a three-step walk and a click \
+                    should fill QEMU's sixteen-byte queue so that the release waits — and it \
+                    arrived anyway, so this guard built nothing and proves nothing. Check that \
+                    the mouse still answers the wheel knock: a three-byte packet leaves room"
+            .into());
+    }
+    println!("  ok: with the drain held, QEMU kept the release back — the condition is real");
+    qmp.settle()?;
+    session.expect(RELEASE)?;
+
+    hold_from_200_200(qmp, session)?;
+    move_pointer_to(qmp, 500, 200)?;
+    qmp.send_button("left", true)?;
+    qmp.send_button("left", false)?;
+    session.expect("compositor: press at x=500 y=200")?;
+    if !session.expect_within(RELEASE, std::time::Duration::from_secs(2))? {
+        return Err("input gate FAILED: a click inside a held drain, and QEMU kept its release".into());
+    }
+    println!("  ok: a click's release is sent, though QEMU had no room for it");
+    Ok(())
+}
+
+/// Six steps of 100 px, four of them in the queue: the press takes 127 px of the 200 held.
+fn held_motion_precedes_its_press(qmp: &mut Qmp, session: &mut Session) -> R<()> {
+    hold_from_200_200(qmp, session)?;
+    move_pointer_to(qmp, 800, 200)?;
+    hold_over();
+    qmp.send_button_now("left", true)?;
+    session.expect("compositor: press at x=727 y=200")?;
+    println!("  ok: a press sent while QEMU holds motion lands short — the condition is real");
+    qmp.send_button("left", false)?;
+    session.expect("compositor: release at x=800 y=200")?;
+
+    hold_from_200_200(qmp, session)?;
+    move_pointer_to(qmp, 800, 200)?;
+    hold_over();
+    qmp.send_button("left", true)?;
+    session.expect("compositor: press at x=")?;
+    let at = session.rest_of_line()?;
+    if !at.starts_with("800 y=200") {
+        return Err(format!("input gate FAILED: a press at (800, 200) behind held motion landed at x={at}").into());
+    }
+    qmp.send_button("left", false)?;
+    session.expect("compositor: release at x=800 y=200")?;
+    println!("  ok: and one that waits for the motion lands where it was aimed");
+    Ok(())
+}
+
+/// With the queue full, a press held meets its own release, and the click is lost.
+fn held_press_goes_out_alone(qmp: &mut Qmp, session: &mut Session) -> R<()> {
+    const PRESS: &str = "compositor: press at x=600 y=200";
+    hold_from_200_200(qmp, session)?;
+    move_pointer_to(qmp, 600, 200)?;
+    qmp.send_button_now("left", true)?;
+    qmp.send_button_now("left", false)?;
+    qmp.settle()?;
+    if session.expect_within(PRESS, std::time::Duration::from_secs(1))? {
+        return Err("input gate FAILED: a click into a full queue was not lost, so this built nothing".into());
+    }
+    println!("  ok: a click into a full queue is lost — the condition is real");
+
+    hold_from_200_200(qmp, session)?;
+    move_pointer_to(qmp, 600, 200)?;
+    qmp.send_button("left", true)?;
+    qmp.send_button("left", false)?;
+    session.expect(PRESS)?;
+    session.expect("compositor: release at x=600 y=200")?;
+    println!("  ok: and one that waits for room is not");
+
+    // Held, a press would travel with the drag's first motion.
+    hold_from_200_200(qmp, session)?;
+    for _ in 0..4 {
+        qmp.send_motion(0, 0)?;
+    }
+    qmp.send_button("left", true)?;
+    qmp.send_motion(10, 5)?;
+    session.expect("compositor: press at x=200 y=200")?;
+    qmp.send_button("left", false)?;
+    session.expect("compositor: release at x=210 y=205")?;
+    qmp.pointer = Some((210, 205));
+    println!("  ok: a press into a full queue goes out before the drag's motion");
     Ok(())
 }

@@ -40,9 +40,8 @@ pub(crate) fn cmd_check_media(accel: Accel, size: DisplaySize) -> R<()> {
     let ovmf = locate_ovmf()?;
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
-    cmd.arg("-qmp")
-        .arg(format!("unix:{},server=on,wait=off", qmp_sock.display()))
-        .arg("-device")
+    qmp_args(&mut cmd, &qmp_sock);
+    cmd.arg("-device")
         .arg(XHCI_DEVICE)
         .arg("-drive")
         .arg(format!("if=none,id=boot,format=raw,file={}", live_image_path().display()))
@@ -64,7 +63,7 @@ pub(crate) fn cmd_check_media(accel: Accel, size: DisplaySize) -> R<()> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    crate::scsi_trace::trace_args(&mut cmd, &work.join("scsi.log"));
+    crate::scsi_trace::trace_args(&mut cmd);
     println!("xtask: media gate — booting the live image beside a copy of the release disk…\n");
     let mut session = Session::spawn(cmd, "check-media")?;
     let result = Qmp::connect(&qmp_sock).and_then(|mut qmp| {
@@ -288,9 +287,9 @@ fn run_media_steps(s: &mut Session, qmp: &mut Qmp, stick: &Path, work: &Path, si
     let _ = settle_and_capture(qmp, &dump_at)?;
     println!("  ok: the editor saved onto the stick through Save As: Up to /, then storage/{MEDIA_LABEL}");
 
-    let from = before_eject(s, work);
+    let from = before_eject(s, qmp)?;
     let pressed = click_at(qmp, s, side_x + browser::SIDEBAR_W - button_w / 2, drive_top(1) + browser::ROW_H / 2)?;
-    if !pressed.contains(&format!("win={files_id}")) {
+    if pressed != files_id.to_string() {
         return Err(format!("the click on the eject button reached {pressed:?}, not Files' window {files_id}").into());
     }
     s.expect("fs-server: unmounted, and the filesystem recorded clean")?;
@@ -310,7 +309,7 @@ fn run_media_steps(s: &mut Session, qmp: &mut Qmp, stick: &Path, work: &Path, si
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     // **Stopped, and asked nothing after**, now that Files has read the table again without it.
-    stopped_and_left_alone(s, qmp, work, "media", from)?;
+    stopped_and_left_alone(s, qmp, "media", from)?;
     let from = s.transcript().len();
     qmp.execute(r#"{"execute":"device_del","arguments":{"id":"media"}}"#)?;
     s.line_since(from, "storage-service: blk-", |rest: &str| rest.ends_with(" departed"), secs(30))?;
@@ -319,15 +318,16 @@ fn run_media_steps(s: &mut Session, qmp: &mut Qmp, stick: &Path, work: &Path, si
 }
 
 /// The transcript's length and the SCSI trace's, before an eject.
-pub(crate) fn before_eject(s: &Session, work: &Path) -> (usize, usize) {
-    (s.transcript().len(), crate::scsi_trace::log_len(&work.join("scsi.log")))
+pub(crate) fn before_eject(s: &Session, qmp: &Qmp) -> R<(usize, usize)> {
+    Ok((s.transcript().len(), read_text(qmp.trace())?.len()))
 }
 
 /// **An ejected stick was stopped and asked nothing after**: since `from`, its eject traced, its
 /// tray open, no request refused, and no command answered as a missing medium after the eject.
-pub(crate) fn stopped_and_left_alone(s: &Session, qmp: &mut Qmp, work: &Path, id: &str, from: (usize, usize)) -> R<()> {
+pub(crate) fn stopped_and_left_alone(s: &Session, qmp: &mut Qmp, id: &str, from: (usize, usize)) -> R<()> {
     let (from, log_from) = from;
-    let log = fs::read_to_string(work.join("scsi.log")).unwrap_or_default();
+    qmp.require_traced("scsi_disk_check_condition")?;
+    let log = read_text(qmp.trace())?;
     let at = crate::scsi_trace::eject_traced(&log, log_from)
         .ok_or("no START STOP UNIT with LoEj reached the stick: the kernel did not stop it")?;
     let blocks = qmp.execute(r#"{"execute":"query-block"}"#)?;

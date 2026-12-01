@@ -27,6 +27,7 @@ mod image;
 mod live_image;
 mod manual;
 mod miri;
+mod mouse_trace;
 mod preview;
 mod qemu;
 mod qmp;
@@ -490,6 +491,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("xtask: {e}");
+            if let Some(report) = session::keep_transcript() {
+                eprintln!("\nxtask: {report}");
+            }
             ExitCode::FAILURE
         }
     }

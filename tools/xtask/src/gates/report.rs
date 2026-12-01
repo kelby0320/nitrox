@@ -35,6 +35,7 @@ pub(crate) fn cmd_check_report(accel: Accel, usb: bool, size: DisplaySize) -> R<
     let ovmf = locate_ovmf()?;
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-device")
         .arg(XHCI_DEVICE)
         .arg("-drive")
@@ -43,8 +44,6 @@ pub(crate) fn cmd_check_report(accel: Accel, usb: bool, size: DisplaySize) -> R<
         .arg("usb-storage,bus=xhci.0,drive=stick")
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", qmp_sock.display()))
         .arg("-serial")
         .arg("none")
         .arg("-smp")

@@ -39240,3 +39240,53 @@ one asked for after the let-go was refused too** (`WouldBlock` both). So the ser
 seen the probe's endpoint close when the next resolve came, as that entry thought likely. What held
 the close is still unknown. The other three passed, and nothing in A.1 touches the logging service,
 handles' closes or namespaces, so it is not fixed here.
+
+## 2026-12-01 — A gate's click waits until QEMU holds nothing
+
+**A press goes in only once QEMU holds no pointer input, and the next thing waits until it holds
+none again** (`Qmp::send_button`). **A click that lands off its point fails its gate.** The gates
+retried it, as a press that never came, though it had acted where it landed.
+
+**Found from CI**, on #472 again. `check-logout --kvm` read `press at x=62 y=12`, `release at x=60`
+for a click at 60. QEMU's PS/2 mouse queues sixteen bytes, four packets, and **holds** what does not
+fit until the next injected event. A press goes in one packet with up to 127 px of held motion an
+axis, and the rest goes after it: 129 px were held. A probe that leaves 129 px held fails that gate
+line for line as CI did, every run; 127 px passes. This is the half the 2026-11-30 entry left open,
+and it is QEMU's, not the guest's: the guest placed the press by the packets in the order they came.
+
+**QEMU's own trace is the receipt** (`ps2_mouse_send_packet`, `mouse_trace.rs`). QMP answers a motion
+before the guest has it, and nothing over QMP says what is held. But each packet sent is traced with
+its motion, and one under 127 on both axes carried all there was. So a gate sends no-motion events
+until such a packet comes after its last event, and fails by name after ten seconds. The line is the
+same in CI's QEMU 8.2 and in 11.0. A guest that has been sent no packet since its reset, one on USB
+or with no driver yet, has nothing to wait for: QEMU's USB mouse sends its motion before a press.
+**It fails closed** (found by the review): a QEMU that does not say it traces the mouse's events
+(`trace-event-get-state`), or that words a packet another way, is an error, where no line would read
+as no mouse to wait for.
+
+**It replaces three partial measures**: the empty flush after each release, `drain_walk` before the
+drags, and the login gate's waits that skipped a stray press (`expect_after_pointer`). Each covered
+one step or one half. The retry stays for a press that did not land at all.
+
+**Three states are built on purpose in `check-input`**, behind its F9 hold, without the wait and
+with it: a release held last, which never goes; motion past one packet before a press, which lands
+at 727 for 800; and a click into a full queue, which is lost. A drag's press into a full queue is
+sent with it. Without the wait before a press the second step fails at 727, and without the one
+after, the first says QEMU kept its release. A wait with no events to send fails after its ten
+seconds, and one after releases only leaves the drag's press held.
+
+**The error found a fault the retry had hidden.** After each machine reset `check-logout` still
+believed the pointer where it had left it, so the first click of the new boot walked nowhere and
+pressed the greeter's centre, then was clicked again. The gate now forgets the pointer at a reset.
+It takes 30 s where it took 50.
+
+**Found by the review, and fixed with it:**
+- **A gate that fails in any way keeps its guest's transcript.** A timed-out `expect` alone saved it,
+  and the new errors end a gate sooner; `input.yml` uploaded none.
+- **A press's receipt ends at its window** (`press_line`): ended at `y`, a press at (60, 120) was one
+  for (60, 12).
+- **Sent is not read.** Step 6g of `check-login` drags before the request can arrive, and with three
+  packets unread at its press QEMU held the drag's motion until after the request, and the step
+  passed. It waits for the queue to be read, and fails if QEMU holds the motion.
+
+Resolves `TODO(click-near-miss)` and gate-1. No ABI hash impact.

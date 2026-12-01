@@ -96,8 +96,7 @@ pub(crate) fn middle_click_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i
     click_at(qmp, session, x, y)?;
     qmp.send_button("middle", true)?;
     qmp.send_button("middle", false)?;
-    expect_after_pointer(qmp, session, &format!("compositor: press at x={x} y={y}"))?;
-    qmp.flush()
+    session.expect(&press_line(x, y))
 }
 
 /// Every `lines N->M, E evicted` `nxterm` reported, one per resize it accepted.
@@ -221,13 +220,9 @@ pub(crate) fn move_pointer_to(qmp: &mut Qmp, x: i32, y: i32) -> R<()> {
             for _ in 0..screen.pin_motions() {
                 qmp.send_motion(100, 100)?; // pin to the bottom-right corner
             }
-            // Let the pin drain, then flush what QEMU held of it: its PS/2 queue is sixteen bytes
-            // and a packet that will not fit is **held**, not dropped, and added to the next
-            // injected event, which would cancel the walk's first step (`check-terminal` once
-            // landed at (495, 351) aiming at (397, 295)). One flush sends at most four packets, 508
-            // px an axis; `click_at`'s retry absorbs the rest.
+            // Let the pin drain: what QEMU held of it would cancel the walk's first step.
             std::thread::sleep(std::time::Duration::from_millis(500));
-            qmp.flush()?;
+            qmp.settle()?;
             corner
         }
     };

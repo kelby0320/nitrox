@@ -264,10 +264,8 @@ pub(crate) fn login_buffers_and_clipboard(qmp: &mut Qmp, session: &mut Session, 
     // and that click's release once opened it again, held 20 ms or 100.
     move_pointer_to(qmp, file_menu.0, file_menu.1)?;
     qmp.send_button("left", true)?;
-    qmp.flush()?;
     std::thread::sleep(std::time::Duration::from_millis(100));
     qmp.send_button("left", false)?;
-    qmp.flush()?;
     session.expect("compositor: dismissed win=")?;
     if session.expect_within("nxfiles: menu popup ", std::time::Duration::from_secs(2))? {
         return Err("a click on the open File menu's own word opened it again".into());

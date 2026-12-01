@@ -106,7 +106,7 @@ pub(crate) fn cmd_shot(what: &str, accel: Accel, size: DisplaySize) -> R<()> {
     move_pointer_to(&mut qmp, overview_at.0, overview_at.1)?;
     qmp.send_button("left", true)?;
     qmp.send_button("left", false)?;
-    expect_after_pointer(&mut qmp, &mut session, "desktop-shell: overview open, window ")?;
+    session.expect("desktop-shell: overview open, window ")?;
     qmp.pointer = Some(overview_at);
     capture!("overview");
 
@@ -164,12 +164,11 @@ pub(crate) fn spawn_release_guest(
 
     let mut cmd = Command::new("qemu-system-x86_64");
     qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qmp_args(&mut cmd, qmp_sock);
     cmd.arg("-drive")
         .arg(format!("format=raw,file={}", image_path().display()))
         .arg("-display")
         .arg("none")
-        .arg("-qmp")
-        .arg(format!("unix:{},server,nowait", qmp_sock.display()))
         .arg("-chardev")
         .arg("stdio,id=hostserial,signal=off")
         .arg("-serial")

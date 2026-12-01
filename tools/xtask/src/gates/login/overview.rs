@@ -130,12 +130,12 @@ pub(crate) fn login_window_list_and_overview(
     move_pointer_to(qmp, thumb.0, thumb.1)?;
     qmp.pointer = Some(thumb);
     qmp.send_button("left", true)?;
-    expect_after_pointer(qmp, session, "desktop-shell: dragging window ")?;
+    session.expect("desktop-shell: dragging window ")?;
     let (dx, dy) = size.card_click(1, cards);
     move_pointer_to(qmp, dx, dy)?;
     qmp.pointer = Some((dx, dy));
     qmp.send_button("left", false)?;
-    expect_after_pointer(qmp, session, "desktop-shell: dropped window ")?;
+    session.expect("desktop-shell: dropped window ")?;
     session.expect("desktop-shell: overview closed")?;
 
     session.expect("desktop-shell: window list on work of 3 (empty)")?;
@@ -196,11 +196,10 @@ pub(crate) fn login_window_list_and_overview(
     session.expect("desktop-shell: switched to ")?;
     session.expect("(empty)")?;
     let hit = click_at(qmp, session, size.centre().0, size.centre().1)?;
-    if !hit.contains(&format!("win={wallpaper_id}")) {
+    if hit != wallpaper_id.to_string() {
         return Err(format!(
-            "a press on an empty desktop reported '{}' — the wallpaper (window {wallpaper_id}) \
-             is not sticky, so every desktop but the first shows the bare ground colour",
-            hit.trim()
+            "a press on an empty desktop reached window {hit} — the wallpaper (window {wallpaper_id}) \
+             is not sticky, so every desktop but the first shows the bare ground colour"
         )
         .into());
     }
@@ -268,11 +267,16 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
         press_at(qmp, session, pressed.0, pressed.1)?;
     } else {
         move_pointer_to(qmp, pressed.0, pressed.1)?;
-        drain_walk(qmp)?;
+        // Let the guest read it: an empty queue has room for the press and the motion.
+        qmp.settle()?;
+        std::thread::sleep(std::time::Duration::from_millis(500));
         qmp.send_button("left", true)?;
     }
     for _ in 0..DRAG_STEPS / 2 {
         qmp.send_motion(DRAG_DX, DRAG_DY)?;
+    }
+    if !qmp.all_sent()? {
+        return Err("QEMU held the drag's motion back, so it did not come before the request".into());
     }
     // **The button stays down until the drag is accepted**: a release landing first takes the grab
     // away.
@@ -282,15 +286,11 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     }
     qmp.send_button("left", false)?;
     qmp.pointer = Some((pressed.0 + DRAG_STEPS * DRAG_DX, pressed.1 + DRAG_STEPS * DRAG_DY));
-    expect_after_pointer(
-        qmp,
-        session,
-        &format!(
-            "desktop-shell: window {term_id} geometry {},{} ",
-            term_x + DRAG_STEPS * DRAG_DX,
-            term_y + DRAG_STEPS * DRAG_DY
-        ),
-    )?;
+    session.expect(&format!(
+        "desktop-shell: window {term_id} geometry {},{} ",
+        term_x + DRAG_STEPS * DRAG_DX,
+        term_y + DRAG_STEPS * DRAG_DY
+    ))?;
     println!("  ok: the terminal moved with its own title bar, offset by where it was grabbed");
 
     // **Maximising now *moves* it**: a maximise carrying only a size would hang the window off the
@@ -326,17 +326,16 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     move_pointer_to(qmp, grip_at.0, grip_at.1)?;
     qmp.pointer = Some(grip_at);
     qmp.send_button("left", true)?;
-    expect_after_pointer(qmp, session, &format!("compositor: interactive resize of window {term_id} edges 10"))?;
+    session.expect(&format!("compositor: interactive resize of window {term_id} edges 10"))?;
     for _ in 0..RESIZE_STEPS {
         qmp.send_motion(RESIZE_DX, RESIZE_DY)?;
     }
     qmp.send_button("left", false)?;
     qmp.pointer = Some((grip_at.0 + RESIZE_STEPS * RESIZE_DX, grip_at.1 + RESIZE_STEPS * RESIZE_DY));
-    expect_after_pointer(
-        qmp,
-        session,
-        &format!("compositor: gesture on window {term_id} ended at {},{} {resized_w}x{resized_h}", work.0, work.1),
-    )?;
+    session.expect(&format!(
+        "compositor: gesture on window {term_id} ended at {},{} {resized_w}x{resized_h}",
+        work.0, work.1
+    ))?;
     session
         .expect(&format!("desktop-shell: drop window {term_id} to {},{} {resized_w}x{resized_h}", work.0, work.1))?;
     session.expect(&format!("nxterm: resized to {resized_w}x{resized_h}, grid "))?;
@@ -368,7 +367,7 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     move_pointer_to(qmp, press_at.0, press_at.1)?;
     qmp.pointer = Some(press_at);
     qmp.send_button("left", true)?;
-    expect_after_pointer(qmp, session, "compositor: interactive move of window ")?;
+    session.expect("compositor: interactive move of window ")?;
     let mut walked = (0, 0);
     for (dx, dy) in [(-30, 60), (-30, 60), (-30, 60), (66, 0), (66, 0), (66, 0)] {
         qmp.send_motion(dx, dy)?;
@@ -378,17 +377,13 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     qmp.send_button("left", false)?;
     let passed_to = (press_at.0 + walked.0, press_at.1 + walked.1);
     qmp.pointer = Some(passed_to);
-    expect_after_pointer(
-        qmp,
-        session,
-        &format!(
-            "desktop-shell: window {term_id} geometry {},{} {}x{}",
-            work.0 + walked.0,
-            work.1 + walked.1,
-            resized_w,
-            resized_h
-        ),
-    )?;
+    session.expect(&format!(
+        "desktop-shell: window {term_id} geometry {},{} {}x{}",
+        work.0 + walked.0,
+        work.1 + walked.1,
+        resized_w,
+        resized_h
+    ))?;
     println!("  ok: a drag through the zone and out again moved the window and snapped nothing");
 
     // **The press is asserted to land on *that* window**, which makes the step above a control: a
@@ -397,11 +392,11 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     move_pointer_to(qmp, press_at.0, press_at.1)?;
     qmp.pointer = Some(press_at);
     qmp.send_button("left", true)?;
-    expect_after_pointer(
-        qmp,
-        session,
-        &format!("compositor: press at x={} y={} win={term_id}", press_at.0, press_at.1),
-    )?;
+    session.expect(&press_line(press_at.0, press_at.1))?;
+    let hit = session.rest_of_line()?;
+    if hit != term_id.to_string() {
+        return Err(format!("a press where the terminal was moved to reached window {hit}, not {term_id}").into());
+    }
     // **On its title bar specifically**: at the work area's origin the press would land on the
     // *grid* and no drag begins. In either order.
     session.expect_all(&["nxterm: dragging its own title bar", "compositor: interactive move of window "])?;
@@ -416,11 +411,13 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     }
     qmp.send_button("left", false)?;
     qmp.pointer = Some((press_at.0 + step * 6, press_at.1 + 180));
-    expect_after_pointer(
-        qmp,
-        session,
-        &format!("desktop-shell: drop window {term_id} to {},{} {}x{}", work.0, work.1, work.2 / 2, work.3),
-    )?;
+    session.expect(&format!(
+        "desktop-shell: drop window {term_id} to {},{} {}x{}",
+        work.0,
+        work.1,
+        work.2 / 2,
+        work.3
+    ))?;
     session.expect(&format!("nxterm: resized to {}x{}, grid ", work.2 / 2, work.3))?;
     session.expect(&format!(
         "desktop-shell: window {term_id} geometry {},{} {}x{}",
@@ -448,7 +445,7 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
         }
         qmp.send_button("left", false)?;
         qmp.pointer = Some((press_at.0 + 90, press_at.1 - 42));
-        expect_after_pointer(qmp, session, &format!("desktop-shell: drop window {term_id} to {full}"))?;
+        session.expect(&format!("desktop-shell: drop window {term_id} to {full}"))?;
         session.expect_all(&[
             &format!("desktop-shell: window {term_id} told state 2"),
             &format!("nxterm: resized to {}x{}, grid ", work.2, work.3),

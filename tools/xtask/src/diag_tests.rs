@@ -306,40 +306,6 @@ fn a_taskbar_slot_is_the_position_of_the_id_not_the_id() {
     assert_eq!(taskbar_slot("Desktop 1 of 1 (empty)", 20), None);
 }
 
-/// A QMP server stand-in on a fresh socket: it writes `opening`, then answers one command
-/// with an empty `return`, as QEMU answers `qmp_capabilities`.
-fn fake_qmp(opening: String) -> std::path::PathBuf {
-    use std::io::{BufRead as _, Write as _};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("xtask-qmp-{}-{n}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    std::thread::spawn(move || {
-        let (mut s, _) = listener.accept().unwrap();
-        s.write_all(opening.as_bytes()).unwrap();
-        let mut command = String::new();
-        let _ = std::io::BufReader::new(s.try_clone().unwrap()).read_line(&mut command);
-        let _ = s.write_all(b"{\"return\": {}}\n");
-    });
-    path
-}
-
-/// An event before the greeting is skipped, not taken for it; one past the bound fails as a
-/// socket that never greets.
-#[test]
-fn qmp_connect_reads_past_events_to_the_greeting() {
-    const GREETING: &str = "{\"QMP\": {\"version\": {}, \"capabilities\": []}}\n";
-    const RESUME: &str = "{\"timestamp\": {\"seconds\": 1, \"microseconds\": 2}, \"event\": \"RESUME\"}\n";
-    let connect = |events: usize| super::Qmp::connect(&fake_qmp(format!("{}{GREETING}", RESUME.repeat(events))));
-    assert!(connect(0).is_ok(), "the ordinary order");
-    assert!(connect(1).is_ok(), "an event first");
-    assert!(connect(super::MAX_EVENTS_BEFORE_GREETING).is_ok(), "as many as allowed");
-    let e = connect(super::MAX_EVENTS_BEFORE_GREETING + 1).err().expect("one too many");
-    assert!(e.to_string().contains("unexpected QMP greeting"), "{e}");
-}
-
 /// A character split across two reads arrives whole.
 #[test]
 fn a_character_split_across_reads_is_decoded_whole() {
