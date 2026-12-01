@@ -78,8 +78,7 @@ pub(super) fn a_thread_that_loads_the_tls_segment_changes_no_other_test(root: Ro
     tls_verdict(b"a thread that loads the TLS segment changes no other thread's base", words, zeroed)
 }
 
-/// **Ring 3 sets a base by the call alone**: the instructions that would also set `GS_BASE`, which
-/// the syscall entry rests on, are off, and one faults its thread.
+/// **Ring 3 sets a base by the call alone**: the instructions that would also set `GS_BASE` are off.
 pub(super) fn tls_is_set_by_the_call_alone_test(root: Root<'_>) -> bool {
     let words = tls_words(root, &[TLS_NO_INSTRUCTION]);
     tls_verdict(b"ring 3 has no segment-base instructions", words, |w| w[WORD_DONE] == 1 && w[WORD_RAN] == 0)

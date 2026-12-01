@@ -4,8 +4,9 @@
 use super::{start_thread, timer_nap_ms};
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
-use libos::thread::{self, Stack};
-use libos::{Handle, MapReadWrite, Memory, exit, time};
+use libkern::abi::KIND_ILLEGAL_INSN;
+use libos::thread::{self, Disposition, Stack};
+use libos::{Deadline, Handle, MapReadWrite, Memory, Notify, Only, WaitSet, exit, time};
 
 /// `arg0` of each child, which holds a copy of a page shared with `boot-probe` and a channel.
 pub(super) const TLS_OWN: u64 = 0x544c_0001;
@@ -13,13 +14,13 @@ pub(super) const TLS_LOADER: u64 = 0x544c_0002;
 pub(super) const TLS_SPINNER: u64 = 0x544c_0003;
 pub(super) const TLS_NO_INSTRUCTION: u64 = 0x544c_0004;
 
-/// The words of the shared page.
 const DONE: usize = 0;
 const WRONG: usize = 1;
 const FIRST_WRONG: usize = 2;
 const SPINNING: usize = 3;
 const ZEROED: usize = 4;
 const RAN: usize = 5;
+const TURNS: usize = 6;
 
 fn word(page: u64, i: usize) -> &'static AtomicU64 {
     // SAFETY: `page` is the page `mapped` mapped, kept for the life of the process, and the words
@@ -75,7 +76,7 @@ fn check(page: u64, wanted: u64) {
 }
 
 fn check_for(page: u64, wanted: u64, ms: u64) {
-    let until = now() + ms * 1_000_000;
+    let until = now().saturating_add(ms * 1_000_000);
     while now() < until {
         for _ in 0..10_000 {
             check(page, wanted);
@@ -94,7 +95,6 @@ fn mapped(mem: Option<Handle<Memory, MapReadWrite>>) -> u64 {
     }
 }
 
-/// The shared page's address, for the child's other threads.
 static PAGE: AtomicU64 = AtomicU64::new(0);
 
 fn start_on_cpu_2(entry: thread::Entry, page: u64) {
@@ -104,8 +104,10 @@ fn start_on_cpu_2(entry: thread::Entry, page: u64) {
     }
 }
 
+/// Exit once `count` are done, or after 15 s: the parent has given up, and a spinner would go on.
 fn wait_for_done(page: u64, count: u64) -> ! {
-    while word(page, DONE).load(Ordering::Acquire) < count {
+    let until = now().saturating_add(15_000_000_000);
+    while word(page, DONE).load(Ordering::Acquire) < count && now() < until {
         timer_nap_ms(5);
     }
     exit(0);
@@ -142,7 +144,6 @@ extern "C" fn own_worker(_: u64, _: u64, _: u64, mine: u64) -> ! {
     thread::exit(0)
 }
 
-/// The rung `TLS_LOADER` and `TLS_SPINNER` both stand on: equal bases, in two processes.
 const SHARED_RUNG: u64 = 5;
 
 /// `TLS_LOADER`: on CPU 2, loads `FS` itself, which zeroes the base, and sleeps, over and over.
@@ -159,12 +160,16 @@ extern "C" fn loading(_: u64, _: u64, _: u64, _: u64) -> ! {
         timer_nap_ms(1);
     }
     for _ in 0..ROUNDS {
-        // SAFETY: `ds` holds a selector ring 3 may load; the base it names is 0, a rung's.
-        unsafe { asm!("mov {sel:x}, ds", "mov fs, {sel:x}", sel = out(reg) _, options(nostack, preserves_flags)) };
+        // SAFETY: `ss` is the user data segment, which ring 3 may load, and its base is 0, a rung's.
+        unsafe { asm!("mov {sel:x}, ss", "mov fs, {sel:x}", sel = out(reg) _, options(nostack, preserves_flags)) };
         if rung() == 0 {
             word(page, ZEROED).fetch_add(1, Ordering::AcqRel);
         }
-        timer_nap_ms(1);
+        // A nap whose time has passed returns with no switch, so wait to see the spinner run since.
+        let turns = word(page, TURNS).load(Ordering::Acquire);
+        while word(page, TURNS).load(Ordering::Acquire) == turns {
+            timer_nap_ms(1);
+        }
         check(page, SHARED_RUNG);
     }
     word(page, DONE).fetch_add(1, Ordering::AcqRel);
@@ -184,28 +189,32 @@ extern "C" fn spinning(_: u64, _: u64, _: u64, _: u64) -> ! {
     word(page, SPINNING).store(1, Ordering::Release);
     while word(page, DONE).load(Ordering::Acquire) == 0 {
         check_for(page, SHARED_RUNG, 1);
+        word(page, TURNS).fetch_add(1, Ordering::AcqRel);
     }
     thread::exit(0)
 }
 
-/// `TLS_NO_INSTRUCTION`: a thread reads its base by the instruction, and must fault.
-pub(super) fn no_instruction(mem: Option<Handle<Memory, MapReadWrite>>) -> ! {
+/// `TLS_NO_INSTRUCTION`: a thread reads its base by the instruction, waited for, and must fault.
+pub(super) fn no_instruction(mem: Option<Handle<Memory, MapReadWrite>>, notify: Option<Handle<Notify, Only>>) -> ! {
     let page = mapped(mem);
+    let Some(notify) = notify else { exit(1) };
     PAGE.store(page, Ordering::Release);
-    let Ok(reader) = Stack::new(4 * 4096).and_then(|stack| thread::start(reads_by_instruction, stack, 0)) else {
-        exit(1);
-    };
-    for _ in 0..400 {
-        if reader.fault_registers().is_ok() || word(page, RAN).load(Ordering::Acquire) != 0 {
+    let mut set = WaitSet::<1>::new();
+    let reader = Stack::new(4 * 4096).and_then(|stack| thread::start(reads_by_instruction, stack, 0));
+    let (Ok(reader), Ok(_)) = (reader, set.add(&notify)) else { exit(1) };
+    let until = Deadline::at(now().saturating_add(2_000_000_000));
+    while set.wait(until).is_ok_and(|s| !s.is_empty()) {
+        if matches!(notify.recv(), Ok(Some(n)) if n.kind == KIND_ILLEGAL_INSN) && reader.fault_registers().is_ok() {
             word(page, DONE).fetch_add(1, Ordering::AcqRel);
+            let _ = reader.settle(Disposition::Terminate(0));
             break;
         }
-        timer_nap_ms(5);
     }
     exit(0)
 }
 
 extern "C" fn reads_by_instruction(_: u64, _: u64, _: u64, _: u64) -> ! {
+    timer_nap_ms(20);
     // SAFETY: it reads a register, or faults.
     unsafe { asm!("rdfsbase {}", out(reg) _, options(nomem, nostack, preserves_flags)) };
     word(PAGE.load(Ordering::Acquire), RAN).store(1, Ordering::Release);
