@@ -39222,9 +39222,13 @@ the register takes, and `arch::load_tls_base` is safe. `libos::thread::set_tls_b
 records and loads, and at the bound does neither. Boot-probe: six threads of one process on two
 CPUs, two of them moving between, each reading its own base through `fs:` for 30 rounds of ticks and
 sleeps, after reading 0 before it set one; a thread that loads `FS`, switched straight to a thread of
-another process whose base is equal; and `rdfsbase` faulting. Every base indexes one static, so a
-wrong one reads which it was and nothing faults. Each guard taken out fails one of them by name:
-twelve host controls, and six boots of broken kernels.
+another process whose base is equal, its own checked once the spinner has run since; and `rdfsbase`
+faulting. A test build sets `CR4.FSGSBASE` before it is cleared, as a bootloader may leave it, so the
+fault is the clear's. Every base indexes one static, so a wrong one reads which it was and nothing
+faults. Twelve host mutations and six boots of broken kernels each fail one of them by name: no
+load, a load skipped for an unchanged base or for 0, a call that only records or only loads, and the
+clear removed with the bit left on. **The null `FS` has no test**: removing its line changes nothing
+a machine here can see, as said above.
 
 No ABI hash impact: syscall numbers are not in it.
 

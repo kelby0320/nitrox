@@ -129,7 +129,7 @@ impl ArchSmp for X86Smp {
 ///
 /// [`adopt_dense_index`] must already have set this CPU's index, so `CpuIndex::current` is
 /// correct for the per-CPU GDT/TSS and syscall block. Loads the GDT/TSS and shared IDT, enables
-/// NX/WP/SMEP/SMAP, enters x2APIC, and arms the syscall MSRs. Leaves interrupts masked.
+/// NX/WP/SMEP/SMAP, clears FSGSBASE, enters x2APIC, arms the syscall MSRs. Interrupts stay masked.
 pub fn ap_cpu_init(pin: &CpuPin<'_>) {
     use crate::arch::cpu::ArchCpu;
     super::gdt::init(pin);

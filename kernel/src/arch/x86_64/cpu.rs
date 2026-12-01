@@ -23,6 +23,8 @@ const CR4_SMEP: u64 = 1 << 20;
 /// CR4.SMAP: ring-0 data accesses to user pages `#PF` unless EFLAGS.AC is set (`stac`).
 const CR4_SMAP: u64 = 1 << 21;
 
+#[cfg(feature = "test-harness")]
+const CPUID_7_0_EBX_FSGSBASE: u32 = 1 << 0;
 const CPUID_7_0_EBX_SMEP: u32 = 1 << 7;
 const CPUID_7_0_EBX_SMAP: u32 = 1 << 20;
 
@@ -41,6 +43,8 @@ impl ArchCpu for X86Cpu {
         ensure_nxe();
         ensure_write_protect();
         ensure_smap_smep();
+        #[cfg(feature = "test-harness")]
+        leave_user_segment_bases_on();
         ensure_no_user_segment_bases();
     }
 
@@ -207,6 +211,16 @@ fn ensure_smap_smep() {
     unsafe {
         let cr4 = regs::read_cr4();
         regs::write_cr4(cr4 | CR4_SMEP | CR4_SMAP);
+    }
+}
+
+/// As a bootloader may leave it, so that `boot-probe`'s `rdfsbase` faults because it was cleared.
+#[cfg(feature = "test-harness")]
+fn leave_user_segment_bases_on() {
+    let (_, ebx, _, _) = regs::cpuid(7, 0);
+    if ebx & CPUID_7_0_EBX_FSGSBASE != 0 {
+        // SAFETY: the CPU has the bit, and ring 0 uses none of the instructions it enables.
+        unsafe { regs::write_cr4(regs::read_cr4() | CR4_FSGSBASE) };
     }
 }
 

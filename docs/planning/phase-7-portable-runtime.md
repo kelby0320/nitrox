@@ -108,7 +108,8 @@ move with them.
 - **The field is `tls_base`**, a `TlsBase` no larger than the user half, so the register's load is
   a safe call and the bound is checked once, where a base is made.
 - **`CR4.FSGSBASE` is cleared**, where it was left as the firmware and Limine had it, and a
-  boot-probe check runs `rdfsbase` in ring 3 and requires the fault.
+  boot-probe check runs `rdfsbase` in ring 3 and requires the fault; a test build sets the bit
+  first, so the fault is the clear's.
 - **`FS` is left null at bring-up**: an `iretq` to ring 3 nulls a kernel selector, and a CPU that
   clears the base with it would lose a thread's TLS. The Intel machine tested keeps the base, under
   KVM; no AMD one was tested.
