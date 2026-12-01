@@ -332,6 +332,9 @@ pub const IO_OPCODE_EJECT: u32 = 4;
 /// **`IoOp::flags`: let the window's pages go once the op completes**, written back first if dirty:
 /// a file's `Read` or `Write`, and a copy's source too. A hint: they stay while anything uses them.
 pub const IO_NOCACHE: u32 = 1 << 0;
+/// The end of the user half: an address at or past it is never a program's, nor its TLS base.
+pub const USER_VIRT_END: u64 = 0x0000_8000_0000_0000;
+
 /// **The most one `Read` or `Write` of a file moves**, a copy's window.
 pub const MAX_USER_COPY_SIZE: u64 = 16 << 20;
 

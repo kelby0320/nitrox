@@ -113,6 +113,7 @@ pub unsafe fn thread_create(args: &ThreadArgs) -> Result<Handle<Thread, Only>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libkern::abi::USER_VIRT_END;
 
     extern "C" fn worker(_: u64, _: u64, _: u64, _arg0: u64) -> ! {
         unreachable!("the mock starts no thread")
@@ -192,9 +193,9 @@ mod tests {
         sys::reset();
         // SAFETY: the model only records a base, and nothing here reads TLS through one.
         let set = |base| unsafe { set_tls_base(base) }.map_err(|e| e.code());
-        assert_eq!((set(sys::TLS_BASE_END - 1), sys::tls_base()), (Ok(()), sys::TLS_BASE_END - 1));
-        assert_eq!(set(sys::TLS_BASE_END), Err(KError::InvalidArgument));
-        assert_eq!(sys::tls_base(), sys::TLS_BASE_END - 1, "the refused one is not set");
+        assert_eq!((set(USER_VIRT_END - 1), sys::tls_base()), (Ok(()), USER_VIRT_END - 1));
+        assert_eq!(set(USER_VIRT_END), Err(KError::InvalidArgument));
+        assert_eq!(sys::tls_base(), USER_VIRT_END - 1, "the refused one is not set");
         assert_eq!((set(0), sys::tls_base()), (Ok(()), 0));
     }
 
