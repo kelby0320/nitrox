@@ -1052,3 +1052,14 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-11-24	471	88c95ff3	20	tests	optional	unverified	fixed	9fae812f	A.3: a joiner unmapping at once while a probe holds the ended thread's last kernel steps
 2026-11-24	471	88c95ff3	21	rules-and-docs	optional	demonstrated	fixed	9fae812f	the reference points at the Goal section
 2026-11-24	471	88c95ff3	22	tests	optional	unverified	fixed	9fae812f	the DoD names C's and D's checks and contention counted
+2026-11-30	473	5b11088d	1	logic+error-paths+architecture	blocking	demonstrated	fixed	eb005ca8	the spec says a group's transitions keep their order and only its motion's place is free; a libinput test holds Shift then a
+2026-11-30	473	5b11088d	2	error-paths+logic	worth-fixing	demonstrated	fixed	eb005ca8	drain_walk before the PS/2 title-bar press and in press_at; check-input's held-drain step lands at x=210 without it
+2026-11-30	473	5b11088d	3	logic+architecture	worth-fixing	demonstrated	fixed	eb005ca8	the sentence moved after the --usb one, and says the step runs on both
+2026-11-30	473	5b11088d	4	logic	optional	demonstrated	fixed	bfe42ee5	a straight-down motion test, which the dy mutation fails
+2026-11-30	473	5b11088d	5	logic	optional	demonstrated	fixed	bfe42ee5	MAX_LOGICAL is 20, a keyboard report's eight modifiers and twelve keys; the old 5 and 19 fail the full-group test
+2026-11-30	473	5b11088d	6	error-paths+architecture	optional	demonstrated	fixed	3fe0afed	EventRing::drain_into ends on a group's SYN where one fits; five mutations fail its test
+2026-11-30	473	5b11088d	7	tests	optional	unverified	refuted	eb005ca8	the wheel given the earlier mask fails a_full_group_plus_motion_and_a_wheel; the doc now says the wheel carries the buttons after the transitions
+2026-11-30	473	5b11088d	8	rules-and-docs	optional	demonstrated	fixed	bfe42ee5	the test's doc comment says the last transitions and the wheel fall off
+2026-11-30	473	5b11088d	9	rules-and-docs	optional	unverified	fixed	bfe42ee5	MAX_PER_GROUP says what a shorter slice loses; the full-group test holds it
+2026-11-30	473	5b11088d	10	rules-and-docs	optional	demonstrated	fixed	eb005ca8	the Status paragraph rewrapped at 100 columns
+2026-11-30	473	5b11088d	11	rules-and-docs	optional	unverified	fixed	eb005ca8	the entry names the five mutations and how the check-login clicks were sent
