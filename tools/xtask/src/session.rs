@@ -2,10 +2,36 @@
 
 use crate::*;
 
-pub(crate) struct Session {
-    pub(crate) child: std::process::Child,
+/// The guest last started, which outlives its [`Session`] so that a failed gate's is kept.
+static LAST: std::sync::Mutex<Option<Transcript>> = std::sync::Mutex::new(None);
+
+struct Transcript {
     /// Which gate this is, so one gate's failing transcript does not overwrite another's.
     gate: &'static str,
+    out: std::sync::Arc<std::sync::Mutex<String>>,
+}
+
+/// Save what the last guest said, for a gate that failed **in any way**, and report its end and
+/// where the rest is: these gates fail *between* two things the guest said. Nothing where no guest
+/// has spoken.
+pub(crate) fn keep_transcript() -> Option<String> {
+    let last = LAST.lock().ok()?;
+    let Transcript { gate, out } = last.as_ref()?;
+    let g = out.lock().ok()?;
+    if g.trim().is_empty() {
+        return None;
+    }
+    let tail: String = g.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
+    let path = build_cache().join(format!("guest-transcript-{gate}.log"));
+    let at = match fs::write(&path, g.as_str()) {
+        Ok(()) => format!("the full transcript is at {}", path.display()),
+        Err(e) => format!("the full transcript was not saved at {}: {e}", path.display()),
+    };
+    Some(format!("the guest's last output was:\n{tail}\n\n{at}"))
+}
+
+pub(crate) struct Session {
+    pub(crate) child: std::process::Child,
     out: std::sync::Arc<std::sync::Mutex<String>>,
     /// When each chunk of `out` arrived: `(end offset, instant)`. Two lines arriving in one burst
     /// are both buffered by the time `expect` sees either, so only this can time the guest.
@@ -26,7 +52,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        // **Kept on request, pass or fail**, for `check-resolutions`; otherwise only a timeout
+        // **Kept on request, pass or fail**, for `check-resolutions`; otherwise only a failure
         // keeps it.
         if let Ok(path) = env::var("NITROX_KEEP_TRANSCRIPT")
             && let Ok(g) = self.out.lock()
@@ -88,7 +114,10 @@ impl Session {
                 }
             }
         });
-        Ok(Session { child, out, arrivals, cursor: 0, gate, sent_since_match: Vec::new() })
+        if let Ok(mut last) = LAST.lock() {
+            *last = Some(Transcript { gate, out: out.clone() });
+        }
+        Ok(Session { child, out, arrivals, cursor: 0, sent_since_match: Vec::new() })
     }
 
     /// The rest of the line the last [`expect`](Self::expect) matched on, for a *value* the guest
@@ -318,12 +347,10 @@ impl Session {
         }
     }
 
-    /// What a timed-out wait reports, and the transcript it saves. It **distinguishes "the guest
-    /// said nothing" from "the guest stopped early"**: no output usually means QEMU never got as
-    /// far as the guest (a disk held by an orphaned instance, a missing image), while partial
-    /// output is a real hang. **The whole transcript goes to a file**: these gates fail *between*
-    /// two things the guest said.
-    pub(crate) fn timeout_report(&self, waiting_for: &str, timeout: std::time::Duration) -> R<String> {
+    /// What a timed-out wait reports. It **distinguishes "the guest said nothing" from "the guest
+    /// stopped early"**: no output usually means QEMU never got as far as the guest (a disk held by
+    /// an orphaned instance, a missing image), while partial output is a real hang.
+    fn timeout_report(&self, waiting_for: &str, timeout: std::time::Duration) -> R<String> {
         let g = self.out.lock().map_err(|_| "transcript lock")?;
         if g.trim().is_empty() {
             return Ok(format!(
@@ -333,11 +360,7 @@ impl Session {
                  build-cache/nitrox.hdd will do it; check with `pgrep -a qemu`)"
             ));
         }
-        let tail: String = g.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
-        let path = build_cache().join(format!("guest-transcript-{}.log", self.gate));
-        let saved = fs::write(&path, g.as_str()).is_ok();
-        let where_ = if saved { format!("\n\nthe full transcript is at {}", path.display()) } else { String::new() };
-        Ok(format!("timed out after {timeout:?} waiting for {waiting_for}; last output was:\n{tail}{where_}"))
+        Ok(format!("timed out after {timeout:?} waiting for {waiting_for}"))
     }
 
     /// Send bytes with **no trailing newline**, for keys that are not a line (`Ctrl-C`).
@@ -380,5 +403,42 @@ impl Session {
         let _ = self.child.kill();
         let _ = self.child.wait();
         self.out.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Held while a test's guest is the last started.
+    static STARTED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A guest that is a shell script, and the only one until the guard goes.
+    pub(crate) fn scripted(script: &str, gate: &'static str) -> (std::sync::MutexGuard<'static, ()>, Session) {
+        let alone = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(script).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+        (alone, Session::spawn(cmd, gate).unwrap())
+    }
+
+    #[test]
+    fn a_failed_gates_transcript_is_kept_after_its_guest_is_gone() {
+        fs::create_dir_all(build_cache()).unwrap();
+        let path = build_cache().join("guest-transcript-kept-by-a-test.log");
+        let _ = fs::remove_file(&path);
+        let (_alone, mut session) = scripted("echo first; exec sleep 30", "kept-by-a-test");
+        session.expect("first").unwrap();
+        drop(session);
+        let report = keep_transcript().expect("a guest spoke");
+        assert!(report.contains("first") && report.contains(path.to_str().unwrap()), "{report}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first\n");
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_guest_that_said_nothing_leaves_no_transcript() {
+        let (_alone, session) = scripted("exec sleep 30", "silent-in-a-test");
+        drop(session);
+        assert_eq!(keep_transcript(), None);
     }
 }

@@ -214,7 +214,8 @@ it, so the press lands short; a press and release held together are no click; a 
 never goes. QEMU cannot be asked what it holds, but it traces each packet it sends, and one under
 127 px on both axes carried all there was. So every gate with a QMP socket starts QEMU with
 `qmp_args`, which has the trace written beside the socket, and `Qmp::connect` refuses a QEMU that
-writes none. What is held goes out with events that move nothing. Where no packet has been sent
+writes none, or that says it does not trace the mouse's two events; a packet's line it cannot read
+is an error too. What is held goes out with events that move nothing. Where no packet has been sent
 since the machine's reset there is no PS/2 mouse to wait for, as under `--usb`, whose mouse sends
 its motion before a press. Being sent is not being read: four packets may still be queued.
 
@@ -222,11 +223,13 @@ its motion before a press. Being sent is not being read: four packets may still 
 press short of its point by the motion past 127 px, and a click lost. Each then goes through
 `Qmp::send_button`, and must land, as must a drag's press into a full queue, ahead of its motion.
 `check-input --no-ps2-irq` does not run those steps, with only the tick reading the controller, nor
-does `--usb`, which has no i8042 to hold. The step before them, a press sent in one report with its motion, runs on both the
-i8042 and USB, and not under `--no-ps2-irq`.
+does `--usb`, which has no i8042 to hold. The step before them, a press sent in one report with its
+motion, runs on both the i8042 and USB, and not under `--no-ps2-irq`.
 
 **A click that lands off its point is an error, not a miss to retry**: it has acted, and a click
-again would act twice, or undo it. Only a click that lands nowhere is tried again.
+again would act twice, or undo it. Only a click that lands nowhere is tried again. **A gate that
+drives a `Session` and fails, in whatever way, has its guest's transcript saved**
+(`session::keep_transcript`) as `tools/build-cache/guest-transcript-<gate>.log`, which CI uploads.
 
 **`--usb` boots a machine with no i8042** (Phase 6 Part B): q35 with `i8042=off`, the gates' xHCI
 controller, a `usb-kbd` and a `usb-mouse`, so a key or a click that arrives came through USB or not
@@ -403,6 +406,7 @@ guarantees it, so no xAPIC fallback is carried), which puts a floor on the host:
 |---|---|
 | TCG (default) | **QEMU ≥ 9.0** — TCG only emulates x2APIC from 9.0 |
 | KVM (`--kvm`) | `/dev/kvm`; any QEMU, since KVM's in-kernel APIC has long supported x2APIC |
+| A gate with a QMP socket | QEMU's `log` trace backend, its default build's: `Qmp::connect` refuses one without |
 
 On an older QEMU under TCG the guest panics with `CPU lacks x2APIC`, which reads
 like a kernel bug and is not one. `xtask` **preflights** this: it checks the QEMU

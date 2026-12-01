@@ -491,6 +491,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("xtask: {e}");
+            if let Some(report) = session::keep_transcript() {
+                eprintln!("\nxtask: {report}");
+            }
             ExitCode::FAILURE
         }
     }

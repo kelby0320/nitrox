@@ -27,7 +27,10 @@ impl MouseTrace {
     /// The trace QEMU was told to write to `log`, which it makes as it starts.
     pub(crate) fn new(log: PathBuf) -> R<MouseTrace> {
         if !log.exists() {
-            return Err(format!("QEMU traces nothing to {}: start it with `qmp_args`", log.display()).into());
+            let at = log.display();
+            return Err(
+                format!("QEMU writes no trace to {at}: it needs `qmp_args`, and the `log` trace backend").into()
+            );
         }
         Ok(MouseTrace { log, read: 0, state: State { in_use: false, sent: true } })
     }
@@ -45,6 +48,10 @@ impl MouseTrace {
         Ok(!self.state.in_use || self.state.sent)
     }
 
+    pub(crate) fn log(&self) -> &Path {
+        &self.log
+    }
+
     fn catch_up(&mut self) -> R<()> {
         use std::io::{Read as _, Seek as _};
         let mut f = fs::File::open(&self.log)?;
@@ -55,20 +62,23 @@ impl MouseTrace {
         let whole = new.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         self.read += whole as u64;
         for line in String::from_utf8_lossy(&new[..whole]).lines() {
-            self.state.line(line);
+            self.state.line(line)?;
         }
         Ok(())
     }
 }
 
 impl State {
-    fn line(&mut self, line: &str) {
+    fn line(&mut self, line: &str) -> R<()> {
         if line.contains("ps2_mouse_reset ") {
             self.in_use = false;
-        } else if let Some((x, y)) = packet(line) {
+        } else if line.contains("ps2_mouse_send_packet") {
+            // Skipped, it would read as no mouse to wait for.
+            let (x, y) = packet(line).ok_or_else(|| format!("QEMU's mouse trace is worded another way: {line:?}"))?;
             self.in_use = true;
             self.sent = x.abs() < CLAMP && y.abs() < CLAMP;
         }
+        Ok(())
     }
 }
 
@@ -156,6 +166,19 @@ mod tests {
     #[test]
     fn a_trace_qemu_does_not_write_is_refused() {
         let gone = { Log::holding("").0.clone() };
-        assert!(MouseTrace::new(gone).err().expect("refused").to_string().contains("qmp_args"));
+        let e = MouseTrace::new(gone).err().expect("refused").to_string();
+        assert!(e.contains("qmp_args") && e.contains("`log` trace backend"), "{e}");
+    }
+
+    #[test]
+    fn a_packet_worded_another_way_is_an_error() {
+        for line in
+            [" 0x5f dx 127 dy 0 dz 0 bs 0x8", " 0x5f x 127 dy 0", " 0x5f x 127", " 0x5f x many y 0", ": x 127 y 0"]
+        {
+            let log = Log::holding(&format!("{RESET}\nps2_mouse_send_packet{line}\n"));
+            let mut t = MouseTrace::new(log.0.clone()).unwrap();
+            let e = t.all_sent().err().unwrap_or_else(|| panic!("{line:?} was passed over")).to_string();
+            assert!(e.contains(line), "{e}");
+        }
     }
 }

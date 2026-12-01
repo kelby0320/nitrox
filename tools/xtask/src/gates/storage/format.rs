@@ -163,9 +163,9 @@ pub(crate) fn run_format_steps(s: &mut Session, qmp: &mut Qmp, work: &Path) -> R
         return Err(format!("`disk --format blk-{part}` wrote while it was mounted").into());
     }
     println!("  ok: the same command, while it is mounted, is refused before anything is written");
-    let ejecting = crate::gates::media::before_eject(s, work);
+    let ejecting = crate::gates::media::before_eject(s, qmp)?;
     eject_stick(s, &["NITROX"])?;
-    crate::gates::media::stopped_and_left_alone(s, qmp, work, "stickblank", ejecting)?;
+    crate::gates::media::stopped_and_left_alone(s, qmp, "stickblank", ejecting)?;
     let from = s.transcript().len();
     qmp.execute(r#"{"execute":"device_del","arguments":{"id":"stickblank"}}"#)?;
     s.line_since(from, &format!("storage-service: blk-{part} departed"), any, secs(30))?;

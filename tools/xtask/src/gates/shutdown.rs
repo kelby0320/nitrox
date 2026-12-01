@@ -101,7 +101,7 @@ pub(crate) fn cmd_check_shutdown(accel: Accel, size: DisplaySize) -> R<()> {
     println!("\nxtask: a fresh copy of the disk, to reboot…\n");
     let _ = fs::remove_file(&disk);
     fs::copy(image_path(), &disk)?;
-    let mut session = Session::spawn(boot(true)?, "check-shutdown")?;
+    let mut session = Session::spawn(boot(true)?, "check-shutdown-reboot")?;
     let result = run_shutdown_reboot(&mut session);
     let transcript = session.finish();
     let _ = fs::write(build_cache().join("guest-transcript-check-shutdown-reboot.log"), &transcript);

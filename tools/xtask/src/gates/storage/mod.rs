@@ -108,7 +108,7 @@ pub(crate) fn cmd_check_storage(accel: Accel, size: DisplaySize) -> R<()> {
     let mut session = Session::spawn(cmd, "check-storage")?;
     let result = run_storage_steps(&mut session, &disk, &work).and_then(|()| {
         let mut qmp = Qmp::connect(&qmp_sock)?;
-        run_stick_steps(&mut session, &mut qmp, &work)?;
+        run_stick_steps(&mut session, &mut qmp)?;
         run_format_steps(&mut session, &mut qmp, &work)
     });
     let transcript = session.finish();

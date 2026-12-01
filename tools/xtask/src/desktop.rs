@@ -96,7 +96,7 @@ pub(crate) fn middle_click_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i
     click_at(qmp, session, x, y)?;
     qmp.send_button("middle", true)?;
     qmp.send_button("middle", false)?;
-    session.expect(&format!("compositor: press at x={x} y={y}"))
+    session.expect(&press_line(x, y))
 }
 
 /// Every `lines N->M, E evicted` `nxterm` reported, one per resize it accepted.

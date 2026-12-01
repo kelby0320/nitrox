@@ -196,11 +196,10 @@ pub(crate) fn login_window_list_and_overview(
     session.expect("desktop-shell: switched to ")?;
     session.expect("(empty)")?;
     let hit = click_at(qmp, session, size.centre().0, size.centre().1)?;
-    if !hit.contains(&format!("win={wallpaper_id}")) {
+    if hit != wallpaper_id.to_string() {
         return Err(format!(
-            "a press on an empty desktop reported '{}' — the wallpaper (window {wallpaper_id}) \
-             is not sticky, so every desktop but the first shows the bare ground colour",
-            hit.trim()
+            "a press on an empty desktop reached window {hit} — the wallpaper (window {wallpaper_id}) \
+             is not sticky, so every desktop but the first shows the bare ground colour"
         )
         .into());
     }
@@ -268,10 +267,16 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
         press_at(qmp, session, pressed.0, pressed.1)?;
     } else {
         move_pointer_to(qmp, pressed.0, pressed.1)?;
+        // Let the guest read it: an empty queue has room for the press and the motion.
+        qmp.settle()?;
+        std::thread::sleep(std::time::Duration::from_millis(500));
         qmp.send_button("left", true)?;
     }
     for _ in 0..DRAG_STEPS / 2 {
         qmp.send_motion(DRAG_DX, DRAG_DY)?;
+    }
+    if !qmp.all_sent()? {
+        return Err("QEMU held the drag's motion back, so it did not come before the request".into());
     }
     // **The button stays down until the drag is accepted**: a release landing first takes the grab
     // away.
@@ -387,7 +392,11 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     move_pointer_to(qmp, press_at.0, press_at.1)?;
     qmp.pointer = Some(press_at);
     qmp.send_button("left", true)?;
-    session.expect(&format!("compositor: press at x={} y={} win={term_id}", press_at.0, press_at.1))?;
+    session.expect(&press_line(press_at.0, press_at.1))?;
+    let hit = session.rest_of_line()?;
+    if hit != term_id.to_string() {
+        return Err(format!("a press where the terminal was moved to reached window {hit}, not {term_id}").into());
+    }
     // **On its title bar specifically**: at the work area's origin the press would land on the
     // *grid* and no drag begins. In either order.
     session.expect_all(&["nxterm: dragging its own title bar", "compositor: interactive move of window "])?;

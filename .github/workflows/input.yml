@@ -153,6 +153,14 @@ jobs:
       # **A machine with no i8042** (Phase 6 Part B): the same assertions with the only keyboard
       # and mouse a USB one, so every key, click and wheel turn came through the xHCI driver's HID
       # binding or not at all — the wheel through the mouse's report descriptor. The PS/2-only
-      # held-release step is skipped.
+      # held-input steps are skipped.
       - name: cargo xtask check-input --usb
         run: cargo xtask check-input --usb --kvm
+
+      - name: Upload the guest's transcript on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: input-transcript
+          path: tools/build-cache/guest-transcript-*.log
+          if-no-files-found: ignore

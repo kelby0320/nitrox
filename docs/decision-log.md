@@ -39260,6 +39260,9 @@ its motion, and one under 127 on both axes carried all there was. So a gate send
 until such a packet comes after its last event, and fails by name after ten seconds. The line is the
 same in CI's QEMU 8.2 and in 11.0. A guest that has been sent no packet since its reset, one on USB
 or with no driver yet, has nothing to wait for: QEMU's USB mouse sends its motion before a press.
+**It fails closed** (found by the review): a QEMU that does not say it traces the mouse's events
+(`trace-event-get-state`), or that words a packet another way, is an error, where no line would read
+as no mouse to wait for.
 
 **It replaces three partial measures**: the empty flush after each release, `drain_walk` before the
 drags, and the login gate's waits that skipped a stray press (`expect_after_pointer`). Each covered
@@ -39276,5 +39279,14 @@ seconds, and one after releases only leaves the drag's press held.
 believed the pointer where it had left it, so the first click of the new boot walked nowhere and
 pressed the greeter's centre, then was clicked again. The gate now forgets the pointer at a reset.
 It takes 30 s where it took 50.
+
+**Found by the review, and fixed with it:**
+- **A gate that fails in any way keeps its guest's transcript.** A timed-out `expect` alone saved it,
+  and the new errors end a gate sooner; `input.yml` uploaded none.
+- **A press's receipt ends at its window** (`press_line`): ended at `y`, a press at (60, 120) was one
+  for (60, 12).
+- **Sent is not read.** Step 6g of `check-login` drags before the request can arrive, and with three
+  packets unread at its press QEMU held the drag's motion until after the request, and the step
+  passed. It waits for the queue to be read, and fails if QEMU holds the motion.
 
 Resolves `TODO(click-near-miss)` and gate-1. No ABI hash impact.

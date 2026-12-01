@@ -2,32 +2,44 @@
 
 use crate::*;
 
+/// The compositor's line for a press at `(x, y)`, up to the window it went to: **a receipt that
+/// ended in `y` would be met by every `y` it starts**.
+pub(crate) fn press_line(x: i32, y: i32) -> String {
+    format!("compositor: press at x={x} y={y} win=")
+}
+
 /// Position the pointer, click, and **confirm where the press landed**, retrying if none did. **One
 /// that landed elsewhere is an error**: it has acted, and a click again would undo a *toggle*.
 /// `Qmp::pointer` remembers a confirmed press, so clicks walk instead of re-pinning with a burst
-/// that overruns the guest's input ring.
+/// that overruns the guest's input ring. Answers the window pressed: an id, or `none`.
 pub(crate) fn click_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i32) -> R<String> {
-    click_with(qmp, session, "left", x, y)
+    click_with(qmp, session, "left", (x, y), PER_ATTEMPT)
 }
 
 /// [`click_at`] with the right button: a context menu's gesture, confirmed as a click is.
 pub(crate) fn right_click_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i32) -> R<String> {
-    click_with(qmp, session, "right", x, y)
+    click_with(qmp, session, "right", (x, y), PER_ATTEMPT)
 }
 
-fn click_with(qmp: &mut Qmp, session: &mut Session, button: &str, x: i32, y: i32) -> R<String> {
+const PER_ATTEMPT: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn click_with(
+    qmp: &mut Qmp,
+    session: &mut Session,
+    button: &str,
+    (x, y): (i32, i32),
+    per_attempt: std::time::Duration,
+) -> R<String> {
     const ATTEMPTS: u32 = 3;
-    const PER_ATTEMPT: std::time::Duration = std::time::Duration::from_secs(10);
     for attempt in 1..=ATTEMPTS {
         let from = session.transcript().len();
         move_pointer_to(qmp, x, y)?;
         qmp.send_button(button, true)?;
         qmp.send_button(button, false)?;
-        if session.expect_within(&format!("compositor: press at x={x} y={y}"), PER_ATTEMPT)? {
+        if session.expect_within(&press_line(x, y), per_attempt)? {
             qmp.pointer = Some((x, y));
-            // The press line's tail ends with the `win=` the compositor routed to. This does not
-            // wait for the release: that wait made the drag step below fail deterministically, one
-            // serial line later.
+            // This does not wait for the release: that wait made the drag step below fail
+            // deterministically, one serial line later.
             return session.rest_of_line();
         }
         qmp.pointer = None;
@@ -54,7 +66,7 @@ fn click_with(qmp: &mut Qmp, session: &mut Session, button: &str, x: i32, y: i32
 pub(crate) fn press_at(qmp: &mut Qmp, session: &mut Session, x: i32, y: i32) -> R<()> {
     move_pointer_to(qmp, x, y)?;
     qmp.send_button("left", true)?;
-    session.expect(&format!("compositor: press at x={x} y={y}"))
+    session.expect(&press_line(x, y))
 }
 
 /// Inject a burst of motion across a full-screen repaint and check that none of it was lost. The
@@ -102,8 +114,7 @@ pub(crate) fn burst_holds_its_position(
     // Not `click_at`, whose retry would correct for the bug under test.
     qmp.send_button("left", true)?;
     qmp.send_button("left", false)?;
-    let want_line = format!("compositor: press at x={} y={}", want.0, want.1);
-    if session.expect_within(&want_line, std::time::Duration::from_secs(20))? {
+    if session.expect_within(&press_line(want.0, want.1), std::time::Duration::from_secs(20))? {
         qmp.pointer = Some(want);
         println!("  ok: {K} motions across a full-screen repaint arrived to the pixel");
         return Ok(());
@@ -317,4 +328,44 @@ pub(crate) fn type_at_greeter(qmp: &mut Qmp, session: &mut Session, text: &str) 
         session.expect("desktop-session-mgr: greeter redraw ")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::qmp::tests::FakeQemu;
+    use crate::session::tests::scripted;
+    use std::time::Duration;
+
+    /// A click at (60, 12), its guest saying `line` over and over, and how many buttons were sent.
+    fn click_answered_by(line: &str) -> (R<String>, usize) {
+        let (q, mut qmp) = FakeQemu::sending(&[]);
+        qmp.pointer = Some((60, 12));
+        let script = format!("while :; do echo '{line}'; sleep 0.05; done");
+        let (_alone, mut session) = scripted(&script, "click-in-a-test");
+        let hit = click_with(&mut qmp, &mut session, "left", (60, 12), Duration::from_millis(500));
+        (hit, q.seen().iter().filter(|e| **e == "button").count())
+    }
+
+    #[test]
+    fn a_click_answers_the_window_it_pressed() {
+        for (line, window) in [
+            ("compositor: press at x=60 y=12 win=3", "3"),
+            ("compositor: press at x=60 y=12 win=24", "24"),
+            ("compositor: press at x=60 y=12 win=none", "none"),
+        ] {
+            let (hit, buttons) = click_answered_by(line);
+            assert_eq!((hit.unwrap().as_str(), buttons), (window, 2));
+        }
+    }
+
+    #[test]
+    fn a_click_that_lands_off_its_point_fails_and_is_not_tried_again() {
+        for at in ["x=62 y=12", "x=60 y=120", "x=60 y=1", "x=160 y=12"] {
+            let (hit, buttons) = click_answered_by(&format!("compositor: press at {at} win=3"));
+            let e = hit.expect_err(at).to_string();
+            assert!(e.contains("landed elsewhere") && e.contains(at), "{e}");
+            assert_eq!(buttons, 2, "{at}: one click");
+        }
+    }
 }
