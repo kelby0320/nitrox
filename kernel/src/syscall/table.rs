@@ -164,8 +164,10 @@ pub const SYS_NS_ENUMERATE: u64 = 26;
 pub const SYS_IO_SUBMIT: u64 = 27;
 /// `sys_thread_set_tls` — set the calling thread's TLS base.
 pub const SYS_THREAD_SET_TLS: u64 = 28;
+/// `sys_wake` — wake the threads waiting on a word.
+pub const SYS_WAKE: u64 = 29;
 /// How many calls are numbered, `0` to `SYSCALLS - 1`; past them only the debug calls answer.
-pub const SYSCALLS: u64 = 29;
+pub const SYSCALLS: u64 = 30;
 
 /// Debug: write a user byte buffer to the kernel serial log. Not ABI-stable.
 pub const SYS_DEBUG_KPRINT: u64 = 0xFFFF_0000;
@@ -195,7 +197,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_CLOCK_READ => encode(sys_clock_read(a0, a1)),
         SYS_TIMER_CREATE => encode(sys_timer_create(a0)),
         SYS_TIMER_SET => encode(sys_timer_set(a0, a1, a2)),
-        SYS_WAIT => encode(sys_wait(a0, a1 as usize, a2, a3)),
+        SYS_WAIT => encode(sys_wait(a0, a1 as usize, a2, a3, a4, a5)),
         SYS_NOTIF_RECV => encode(sys_notif_recv(a0, a1)),
         SYS_CHANNEL_CREATE => encode(sys_channel_create(a0, a1, a2)),
         SYS_CHANNEL_SEND => encode(sys_channel_send(a0, a1, a2, a3, a4, a5)),
@@ -212,6 +214,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_NS_ENUMERATE => encode(sys_ns_enumerate(a0, a1, a2, a3)),
         SYS_IO_SUBMIT => encode(sys_io_submit(a0, a1)),
         SYS_THREAD_SET_TLS => encode(sys_thread_set_tls(a0)),
+        SYS_WAKE => encode(sys_wake(a0, a1)),
         SYS_DEBUG_KPRINT => encode(sys_kprint(a0, a1 as usize)),
         // Test build only: end the QEMU run with the caller's verdict. Without `isa-debug-exit`
         // the write is ignored and this **returns `Unsupported`**; parking the CPU instead

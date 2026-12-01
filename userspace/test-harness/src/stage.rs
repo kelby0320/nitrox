@@ -25,7 +25,9 @@ use libos::{
 use libstream::setup::{StageSetup, receive_setup};
 
 mod tls_children;
+mod word_children;
 use tls_children::{TLS_LOADER, TLS_NO_INSTRUCTION, TLS_OWN, TLS_SPINNER};
+use word_children::{WORD_APART, WORD_FOREVER};
 
 #[global_allocator]
 static ALLOC: libheap::Heap = libheap::Heap;
@@ -584,6 +586,8 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
         TLS_LOADER => tls_children::loader(start.take_handle0()),
         TLS_SPINNER => tls_children::spinner(start.take_handle0()),
         TLS_NO_INSTRUCTION => tls_children::no_instruction(start.take_handle0(), start.notify.take()),
+        WORD_FOREVER => word_children::forever(start.take_handle0()),
+        WORD_APART => word_children::apart(start.take_handle0()),
         _ => exit(0),
     }
 }

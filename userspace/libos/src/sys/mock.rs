@@ -221,6 +221,9 @@ struct Mock {
     settled: Vec<(u64, u64)>,
     /// The TLS base the model's one thread last set.
     tls_base: u64,
+    /// The word the next wait on it finds woken, and each wake asked for, as `(word, count)`.
+    wake_next: Option<u64>,
+    woken: Vec<(u64, u64)>,
     /// Each test verdict reported, as its code.
     verdicts: Vec<u64>,
     /// Notifications for queues, delivered once the next wait has returned.

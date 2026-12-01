@@ -5,7 +5,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
-eight parts, A–H, a PR each; A.1 built 2026-11-30.**
+eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01.**
 
 ---
 
@@ -142,6 +142,21 @@ move with them.
   is caught; a mismatch returning at once; a misaligned word; a timed wait ending at its
   deadline, and a wake meeting a deadline; a wake of `n` of `m`; a process exit ending its
   threads' waits.
+
+**Built 2026-12-01.** Where it adds to the above:
+- **What `sys_wait` returns** has `WAIT_WORD` (bit 32) set where the word ended it, by a wake or by
+  not holding what was expected, beside the count of handles, which may be 0. A count alone could
+  not say that a wake met a signal, and the wake would be lost to the thread it was counted for.
+- **A wake claims only a thread still blocked.** One its deadline, a signal or its process's exit
+  claimed first is skipped, so a wake meeting a deadline goes to the next waiter.
+- **The table is a list in `SchedState`**, a place a thread, not a hash: a wake reads 24 bytes a
+  waiter, of any process.
+- **The load's exception-table entry says it is never served**, a third word each entry gained, and
+  what serves a fault moved from the `#PF` handler to `Process::page_in`, which the wait calls with
+  the lock let go.
+- **A file's page not resident is waited for**, as the thread's own access would be, and neither the
+  deadline nor a handle ends that.
+- **libos has `word::wait` and `word::wake`**, over an `AtomicU32`.
 
 ### A.3 A thread's end, waitable
 

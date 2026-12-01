@@ -10,6 +10,9 @@
 //! can hold; `result` sits past `status`/`reserved` so the earlier offsets are unchanged.
 //! Edge-style waitables (Timer, channel, notification) report `result = 0`.
 
+/// Set in what `sys_wait` returns, beside the count of handles signaled, where its word ended it.
+pub const WAIT_WORD: u64 = 0x1_0000_0000;
+
 /// One completion record written by `sys_wait` per signaled handle. `#[repr(C)]`, 24 bytes,
 /// 8-byte aligned, no interior padding.
 #[repr(C)]

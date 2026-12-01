@@ -46,12 +46,17 @@ fbcon-gate = []
 # runs in a hundred, deleting it passes everything. Implied by `test-harness`, since `check-input`
 # boots that kernel; never in a production kernel.
 ps2-hold-gate = []
+# **Wait a millisecond between a word's read and its wait's registration**, in a `sys_wait` whose
+# expected value asks for it (`sched/words.rs`), for `boot-probe`. The two are one hold of `SCHED`,
+# which keeps a wake out of the window; at its natural width, only chance puts one there. Implied
+# by `test-harness`; never in a production kernel.
+wait-word-gate = []
 # Integration-test build (`cargo xtask test-qemu`): everything `selftest` runs,
 # plus the `isa-debug-exit` primitive + `SYS_DEBUG_EXIT` gated syscall, and boot
 # failures/panics terminate QEMU with a fail verdict instead of dropping to eshell
 # or halting. Never in a production kernel. See
 # `docs/conventions/qemu-integration-tests.md`.
-test-harness = ["selftest", "ps2-hold-gate"]
+test-harness = ["selftest", "ps2-hold-gate", "wait-word-gate"]
 # **Count each process's syscalls**, and write every count to the console at each spawn and exit,
 # for `cargo xtask syscall-counts`. Never in a shipped kernel.
 syscall-counts = []

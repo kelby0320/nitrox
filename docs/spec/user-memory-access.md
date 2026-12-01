@@ -55,6 +55,10 @@ Every primitive runs three steps in order:
 
 The boundary between steps is enforced by inline assembly. The window-opening / -closing instructions and the `.user_access_table` section emission live nowhere outside the arch's user-access module (`kernel/src/arch/<arch>/user_access.rs`).
 
+### The word load
+
+`load_user_word(src: UserPtr<u32>) -> Option<u32>` reads one aligned 32-bit word, or answers `None` where its page is not present. **It is the one access made with a lock held**: `sys_wait` reads the word a thread waits on under the scheduler's lock, so its fault is recovered at once, never served, and takes no lock and allocates nothing. The caller drops the lock, pages the word in (`Process::page_in`) and starts again.
+
 ### Error variants
 
 ```rust
@@ -80,13 +84,14 @@ pub enum UserAccessError {
 
 ### Layout
 
-A linker-bracketed section `.user_access_table` holds 16-byte entries:
+A linker-bracketed section `.user_access_table` holds 24-byte entries:
 
 ```rust
 #[repr(C)]
 struct ExtableEntry {
     fault_pc: u64,
     recovery_pc: u64,
+    serve: u64,   // 1: a page not present may be paged in; 0: recovered at once
 }
 ```
 
@@ -94,7 +99,7 @@ The section is in the kernel's rodata segment. Linker symbols `__start_user_acce
 
 ### Encoding
 
-Each entry holds two absolute 64-bit kernel-text PCs. No relative offsets — Nitrox has no KASLR, so the per-entry cost difference (16 vs 8 bytes) is not worth the relocation-arithmetic complexity. If KASLR is ever added the encoding becomes 32-bit relative offsets, matching Linux's `_ASM_EXTABLE_UA` layout.
+Each entry holds two absolute 64-bit kernel-text PCs, and whether a fault there may be served. No relative offsets — Nitrox has no KASLR, so the per-entry cost difference is not worth the relocation-arithmetic complexity. If KASLR is ever added the encoding becomes 32-bit relative offsets, matching Linux's `_ASM_EXTABLE_UA` layout.
 
 ### Registration
 
@@ -105,21 +110,22 @@ Inline asm inside the copy primitives emits each entry via:
 .balign 8
 .quad <fault_pc>
 .quad <recovery_pc>
+.quad <serve>
 .popsection
 ```
 
-The `<fault_pc>` is a local numeric label inside the same `asm!` block, sitting on the single instruction that can fault on user memory (`rep movsb`, or `lodsb` in the cstr variant on x86_64). The `<recovery_pc>` is a local label that closes the user-access window and returns a failure result. Registration is a build-time concern only; nothing in the kernel runtime modifies the table.
+The `<fault_pc>` is a local numeric label inside the same `asm!` block, sitting on the single instruction that can fault on user memory (`rep movsb`, `lodsb` in the cstr variant, or the word load's `mov`, on x86_64). The `<recovery_pc>` is a local label that closes the user-access window and returns a failure result. Registration is a build-time concern only; nothing in the kernel runtime modifies the table.
 
 ### Lookup
 
 The `#PF` handler (`kernel/src/arch/x86_64/idt.rs::pf_dispatch`) walks the bracketed slice linearly, comparing `frame.rip` against each `fault_pc`. A match whose faulting address (`CR2`) is below `USER_VIRT_END` ends one of two ways:
 
-- **Served, and the copy resumes**: a not-present page the handler can back with nothing to wait for. An anonymous page is zeroed, and a file's page the page cache holds is mapped; the handler returns to the faulting instruction.
+- **Served, and the copy resumes**: at an entry that says it may be, a not-present page the handler can back with nothing to wait for. An anonymous page is zeroed, and a file's page the page cache holds is mapped; the handler returns to the faulting instruction.
 - **Recovered**: any other fault on the user side, which is no mapping, a protection the access breaks, a file's page not resident, or no memory to back the page. The handler writes `entry.recovery_pc` into `frame.rip` and returns, and the naked stub `iretq`s to the recovery PC.
 
-No match, or a fault on the copy's kernel-side pointer, falls through to `dump_and_halt`: a kernel bug, not a recoverable condition. **No copy runs with a lock held**, as serving its fault takes the address space's lock and may allocate: `lockrank` asserts it at each in a debug build.
+No match, or a fault on the copy's kernel-side pointer, falls through to `dump_and_halt`: a kernel bug, not a recoverable condition. **No copy runs with a lock held**, as serving its fault takes the address space's lock and may allocate: `lockrank` asserts it at each in a debug build. The word load may, as its entry is never served.
 
-The lookup is linear over the table. The table holds one entry per raw copy routine (two today, `copy_bytes_raw` and `copy_cstr_raw`), easily fits in a single cacheline, and runs only on the rare faulting path. A sorted table + binary search would be theoretical work; revisit if Phase 2 ever pushes the entry count past a few dozen.
+The lookup is linear over the table. The table holds one entry per raw routine (three today, `copy_bytes_raw`, `copy_cstr_raw` and `load_u32_raw`), fits in two cachelines, and runs only on the rare faulting path. A sorted table + binary search would be theoretical work; revisit if Phase 2 ever pushes the entry count past a few dozen.
 
 ### Recovery contract
 

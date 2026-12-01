@@ -12,6 +12,7 @@ mod installs;
 mod numbers;
 mod object_casts;
 mod tls;
+mod words;
 
 /// **A block map the page cache cannot use is refused**, each bound at the values either
 /// side of it: block sizes 256..8192 (and 0, and a non-power of two), and a run whose file
@@ -118,15 +119,15 @@ fn timer_create_rejects_unknown_flags() {
 
 #[test]
 fn wait_rejects_bad_count() {
-    assert_eq!(sys_wait(0xDEAD, 0, 0xBEEF, 0), Err(KError::InvalidArgument));
-    assert_eq!(sys_wait(0xDEAD, MAX_WAIT_HANDLES + 1, 0xBEEF, 0), Err(KError::TooLarge),);
+    assert_eq!(sys_wait(0xDEAD, 0, 0xBEEF, 0, 0, 0), Err(KError::InvalidArgument));
+    assert_eq!(sys_wait(0xDEAD, MAX_WAIT_HANDLES + 1, 0xBEEF, 0, 0, 0), Err(KError::TooLarge),);
 }
 
 #[test]
 fn wait_rejects_bad_pointers() {
     let bad = USER_VIRT_END;
-    assert_eq!(sys_wait(bad, 1, 0x1000, 1000), Err(KError::FaultFromUser));
-    assert_eq!(sys_wait(0x1000, 1, bad, 1000), Err(KError::FaultFromUser));
+    assert_eq!(sys_wait(bad, 1, 0x1000, 1000, 0, 0), Err(KError::FaultFromUser));
+    assert_eq!(sys_wait(0x1000, 1, bad, 1000, 0, 0), Err(KError::FaultFromUser));
 }
 
 #[test]

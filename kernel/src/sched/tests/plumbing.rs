@@ -302,7 +302,7 @@ fn a_wait_on_one_object_more_than_it_holds_is_refused() {
     let objs: std::vec::Vec<&ObjectRef> = pos.iter().map(Ref::as_object).collect();
     with_current(Ref::new(Thread::try_new(0, 0).unwrap()), || {
         let held = wait_on(&objs[..MAX_WAIT_HANDLES], 0, 0);
-        assert!(matches!(held, WaitResult::Signaled(b) if b[MAX_WAIT_HANDLES - 1]), "its last slot read");
+        assert!(matches!(held, WaitResult::Signaled(f) if f.objs[MAX_WAIT_HANDLES - 1]), "its last slot read");
         assert!(matches!(wait_on(&objs, 0, 0), WaitResult::OutOfMemory), "one more");
     });
 }

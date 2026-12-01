@@ -269,12 +269,12 @@ fn pf_dispatch(f: &mut ExceptionFrame) {
 
     if let Some(recovery) = crate::mm::user_access::lookup_recovery(f.rip, cr2) {
         // A kernel copy met a page not yet faulted in: served where nothing waits, and the copy
-        // retried. No copy holds a lock (`user_access`). TODO(copy-fault-oom): one with no memory
-        // to back it is recovered as a bad address.
-        if !present && try_fault_in(cr2, f.error_code, false) {
+        // retried. No copy holds a lock (`user_access`), and a site that may is not served.
+        // TODO(copy-fault-oom): one with no memory to back it is recovered as a bad address.
+        if recovery.serve && !present && try_fault_in(cr2, f.error_code, false) {
             return;
         }
-        f.rip = recovery;
+        f.rip = recovery.pc;
         return;
     }
 
@@ -297,10 +297,9 @@ fn pf_dispatch(f: &mut ExceptionFrame) {
 }
 }
 
-/// Whether the page at `cr2`, which is not present, was paged into the running process, taking only
-/// the access *kind* from `error_code`: the faulting instruction may then be retried. **A file's page
-/// not resident is filled only if `may_wait`**: a kernel copy fails rather than stop on a device
-/// inside a syscall, `TODO(copy-from-unread-file)`.
+/// Whether the page at `cr2`, which is not present, was paged into the running process, so the access
+/// may be retried, taking only its *kind* from `error_code`. A kernel copy passes no `may_wait`: it
+/// fails rather than stop on a device inside a syscall, `TODO(copy-from-unread-file)`.
 fn try_fault_in(cr2: u64, error_code: u64, may_wait: bool) -> bool {
     use crate::mm::vmm::FaultAccess;
 

@@ -1,20 +1,37 @@
 //! Waiting, and the notifications a wait is for.
 
 use super::*;
+use crate::libkern::io_result::WAIT_WORD;
+use crate::mm::vmm::FaultAccess;
+use crate::sched::Word;
 
-/// `sys_wait(handles, count, results, deadline)` — block until ≥1 of `handles[0..count]`
-/// signals or `deadline` (absolute monotonic ns; `0` = poll, `u64::MAX` = no timeout) elapses.
-/// Each handle needs `WAIT` and must be a `Timer`, `NotificationChannel`, `IpcChannel`,
-/// `PendingOperation` or `InterruptObject` (else `Unsupported`). Writes one [`IoResult`] per
-/// signaled handle to `results` and returns the count signaled (≥1), or `TimedOut` /
-/// `WouldBlock`. On no handles it sleeps until a finite `deadline` ([`crate::sched::sleep_until`]).
-pub(super) fn sys_wait(handles_ptr: u64, count: usize, results_ptr: u64, deadline_ns: u64) -> SysResult {
-    if count == 0 {
+/// `sys_wait(handles, count, results, deadline, word, expected)` — block until ≥1 of
+/// `handles[0..count]` signals or `deadline` (absolute monotonic ns; `0` = poll, `u64::MAX` = no
+/// timeout) elapses. Each handle needs `WAIT` and must be a `Timer`, `NotificationChannel`,
+/// `IpcChannel`, `PendingOperation` or `InterruptObject` (else `Unsupported`). Writes one
+/// [`IoResult`] per signaled handle to `results` and returns the count signaled (≥1), or `TimedOut`
+/// / `WouldBlock`. On no handles and no word it sleeps until a finite `deadline`
+/// ([`crate::sched::sleep_until`]).
+///
+/// **With a `word`**, a 4-aligned `u32`, it also ends once `sys_wake` wakes it, or at once if it does
+/// not hold `expected`, [`WAIT_WORD`] set beside the count, which may be 0.
+pub(super) fn sys_wait(
+    handles_ptr: u64,
+    count: usize,
+    results_ptr: u64,
+    deadline_ns: u64,
+    word_ptr: u64,
+    expected: u64,
+) -> SysResult {
+    let word = word_waited_on(word_ptr, expected)?;
+    if count == 0 && word.is_none() {
         return crate::sched::sleep_until(deadline_ns, Timer::read_ns());
     }
     if count > MAX_WAIT_HANDLES {
         return Err(KError::TooLarge);
     }
+    // On no handles the arrays are not looked at.
+    let (handles_ptr, results_ptr) = if count == 0 { (0, 0) } else { (handles_ptr, results_ptr) };
     let hptr = UserPtr::<u8>::new(handles_ptr).map_err(from_user_access)?;
     let rptr = UserMutPtr::<u8>::new(results_ptr).map_err(from_user_access)?;
 
@@ -42,15 +59,17 @@ pub(super) fn sys_wait(handles_ptr: u64, count: usize, results_ptr: u64, deadlin
         let _ = waiting.try_push(r);
     }
 
-    let now = Timer::read_ns();
-    let result = crate::sched::wait_on(&waiting[..count], deadline_ns, now);
+    let result = match &word {
+        Some(word) => wait_on_paged_word(&waiting[..count], word, deadline_ns)?,
+        None => crate::sched::wait_on(&waiting[..count], deadline_ns, Timer::read_ns()),
+    };
 
     match result {
-        crate::sched::WaitResult::Signaled(bits) => {
+        crate::sched::WaitResult::Signaled(fired) => {
             let mut out = [IoResult::ready(0); MAX_WAIT_HANDLES];
             let mut k = 0usize;
             for i in 0..count {
-                if bits[i] {
+                if fired.objs[i] {
                     let obj = waiting[i];
                     out[k] = if let Some(po) = obj.downcast_ref::<PendingOperation>() {
                         let (status, result) = read_completion(po, pid);
@@ -65,7 +84,7 @@ pub(super) fn sys_wait(handles_ptr: u64, count: usize, results_ptr: u64, deadlin
                 }
             }
             copy_array_to_user(rptr, &out[..k]).map_err(from_user_access)?;
-            Ok(k as isize)
+            Ok(k as isize | if fired.word { WAIT_WORD as isize } else { 0 })
         }
         crate::sched::WaitResult::TimedOut => {
             if deadline_ns == 0 {
@@ -77,7 +96,44 @@ pub(super) fn sys_wait(handles_ptr: u64, count: usize, results_ptr: u64, deadlin
         crate::sched::WaitResult::OutOfMemory => Err(KError::OutOfMemory),
         // Never seen: the thread ends on its way back to ring 3.
         crate::sched::WaitResult::Ended => Err(KError::TimedOut),
+        crate::sched::WaitResult::WordAbsent => Err(KError::FaultFromUser),
     }
+}
+
+/// The word a wait names, none if null, as `expected` then is.
+fn word_waited_on(word_ptr: u64, expected: u64) -> Result<Option<Word>, KError> {
+    let expected = u32::try_from(expected).map_err(|_| KError::InvalidArgument)?;
+    if word_ptr == 0 {
+        return if expected == 0 { Ok(None) } else { Err(KError::InvalidArgument) };
+    }
+    let at = UserPtr::new(word_ptr).map_err(from_user_access)?;
+    Ok(Some(Word::new(at, expected)))
+}
+
+/// Wait on `word` beside `objs`, paging it in as often as it is not there: a file's page waits for
+/// its fill, as the thread's own access would. `FaultFromUser` where nothing pages it in.
+fn wait_on_paged_word(objs: &[&ObjectRef], word: &Word, deadline_ns: u64) -> Result<crate::sched::WaitResult, KError> {
+    loop {
+        let result = crate::sched::wait_on_word(objs, word, deadline_ns, Timer::read_ns());
+        if !matches!(result, crate::sched::WaitResult::WordAbsent) {
+            return Ok(result);
+        }
+        let process = crate::sched::current_process().ok_or(KError::FaultFromUser)?;
+        if !process.page_in(word.page(), FaultAccess::Read, true) {
+            return Err(KError::FaultFromUser);
+        }
+    }
+}
+
+/// `sys_wake(word, count)` — wake up to `count` of the calling process's threads waiting on the
+/// 4-aligned `word` in `sys_wait`, the longest waiting first, and return how many. Nothing is read
+/// at `word`, which need not be mapped. A null or misaligned word is `InvalidArgument`.
+pub(super) fn sys_wake(word_ptr: u64, count: u64) -> SysResult {
+    if word_ptr == 0 {
+        return Err(KError::InvalidArgument);
+    }
+    let word = UserPtr::<u32>::new(word_ptr).map_err(from_user_access)?;
+    Ok(crate::sched::wake_word(word, count) as isize)
 }
 
 /// `sys_notif_recv(channel, out)` — copy the oldest notification on `channel` to the 64-byte

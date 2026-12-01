@@ -2516,7 +2516,7 @@ is `MAX_CPUS`, which dense indices never reach, not this. Found cutting the arch
 (2026-10-17). Trigger: the first caller that needs the count — a per-CPU structure sized by it, or
 a report of the machine's CPUs.
 
-**Priority inheritance for userspace synchronization.** Userspace mutex/condvar implementations built on `sys_wait` don't initially address priority inversion. Trigger: a real-time workload where priority inversion is a problem.
+**Priority inheritance for userspace synchronization.** Userspace mutex/condvar implementations built on `sys_wait` don't initially address priority inversion: a wait on a word names no owner, and a wake takes the longest waiting, whatever its class. Trigger: a real-time workload where priority inversion is a problem.
 
 **Deadline scheduling (EDF) as a fourth scheduler class.** RealTime class uses fixed priority, not EDF. Adding EDF is possible without architectural changes — fourth scheduler class. Trigger: a workload that benefits.
 

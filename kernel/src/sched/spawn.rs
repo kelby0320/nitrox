@@ -24,6 +24,7 @@ pub fn init() -> Result<(), AllocError> {
     // Build the pre-reserved queues and heap OUTSIDE the lock (the only growth); blocking and
     // timer arming stay within these reserves.
     let (ready, blocked, suspended, reap) = (thread_list()?, thread_list()?, thread_list()?, thread_list()?);
+    let words = words::WordWaiters::reserved()?;
     let deadlines = Reserved::with_capacity(deadline::HEAP_RESERVE)?;
     let deferred_drops = Reserved::with_capacity(DEFERRED_DROP_RESERVE)?;
     let boot_ref = Ref::new(Thread::try_new_boot(0, 0)?);
@@ -45,6 +46,7 @@ pub fn init() -> Result<(), AllocError> {
     g.cpu_online[0] = true; // the BSP; each AP sets its own bit in `ap_init`.
     online_set::add(0); // lock-free mirror (BSP = bit 0)
     g.blocked = blocked;
+    g.words = words;
     g.suspended = suspended;
     g.reap[0] = reap;
     g.deadlines = deadlines;

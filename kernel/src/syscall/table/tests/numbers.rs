@@ -90,6 +90,7 @@ fn the_numbers_are_dense_and_in_the_specs_order() {
         SYS_NS_ENUMERATE,
         SYS_IO_SUBMIT,
         SYS_THREAD_SET_TLS,
+        SYS_WAKE,
     ];
     assert!(order.iter().copied().eq(0..SYSCALLS));
 }

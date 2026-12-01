@@ -73,6 +73,7 @@ mod preempt;
 mod spawn;
 mod timers;
 mod wait;
+mod words;
 
 pub use cell::{SchedCell, SchedToken, follow};
 pub use current::*;
@@ -87,6 +88,7 @@ pub use preempt::*;
 pub use spawn::*;
 pub use timers::*;
 pub use wait::*;
+pub use words::{Word, wake_word};
 
 // `Timer` above is the kernel object; the hardware monotonic clock is
 // `crate::arch::Timer::read_ns()` (the `ArchTimer` trait provides `read_ns`).
@@ -258,6 +260,8 @@ struct SchedState {
     /// Threads blocked in `sys_wait`, off the run queue, each holding one refcount on its
     /// `Thread`. Pre-reserved (see [`MAX_THREADS`]).
     blocked: Reserved<Ref<Thread>>,
+    /// The threads blocked on a word of memory, each also in `blocked` until it is claimed.
+    words: words::WordWaiters,
     /// The deadline min-heap, drained on each tick. Never fuller than its promised slots.
     deadlines: Reserved<deadline::Entry>,
     /// The heap slots promised, by [`deadline::DeadlineKind`]: the threads' at [`init`], each
@@ -302,6 +306,7 @@ static SCHED: IrqSpinLock<SchedState> = IrqSpinLock::new(
         idle: [const { None }; MAX_CPUS],
         idle_addr: [0; MAX_CPUS],
         blocked: Reserved::unreserved(),
+        words: words::WordWaiters::unreserved(),
         deadlines: Reserved::unreserved(),
         deadline_slots: [0; 3],
         stats: [stats::Counters::ZERO; MAX_CPUS],
@@ -501,6 +506,8 @@ pub fn stats_snapshot() -> stats::Snapshot {
         cpus,
         reaper_closed: REAPER_CLOSED.load(Ordering::Relaxed),
         exit_closed: EXIT_CLOSED.load(Ordering::Relaxed),
+        word_waits: g.words.waits,
+        word_wakes: g.words.wakes,
     }
 }
 

@@ -40,6 +40,7 @@ pub mod system;
 pub mod thread;
 pub mod time;
 mod wait;
+pub mod word;
 
 pub use channel::{Carried, Msg};
 pub use error::{Error, ErrorKind, Result};

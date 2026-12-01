@@ -133,10 +133,9 @@ impl Process {
         self.address_space.as_ref()
     }
 
-    /// Page in what a mapping puts at `addr`, for a fault on it, or a wait whose word is there: `true`
-    /// iff the access may be tried again, as it was, or the mapping moved meanwhile. For the process
-    /// whose thread runs, with no lock held: it takes the address space's, and may allocate. **A
-    /// file's page not resident is filled only if `may_wait`**, its thread parked on the fill.
+    /// Page in what a mapping puts at `addr`: `true` iff the access may be tried again, as it was, or
+    /// the mapping moved meanwhile. For the process whose thread runs, **with no lock held**. A file's
+    /// page not resident is filled only if `may_wait`, the thread parked on the fill.
     pub fn page_in(&self, addr: VirtAddr, access: FaultAccess, may_wait: bool) -> bool {
         let Some(asp) = self.address_space() else {
             return false;

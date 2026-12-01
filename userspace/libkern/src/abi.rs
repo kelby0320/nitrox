@@ -175,6 +175,10 @@ pub const IPC_MAX_QUEUE_DEPTH: u32 = 512;
 /// Escaping the limit is `TODO(server-fanout)` in `docs/rationale/deferred-decisions.md`.
 pub const MAX_WAIT_HANDLES: usize = 32;
 
+/// Set in what `sys_wait` returns, beside the count of handles signaled, where its word ended it: by
+/// a wake, or by not holding what was expected.
+pub const WAIT_WORD: u64 = 0x1_0000_0000;
+
 /// Bytes one `sys_wait` writes per signaled handle (an `IoResult`).
 pub const WAIT_RESULT_SIZE: usize = 24;
 
