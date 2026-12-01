@@ -27,6 +27,7 @@ pub mod smp;
 pub mod syscall;
 pub mod timer;
 pub mod tlb;
+pub mod tls;
 pub mod user_access;
 pub mod vectors;
 

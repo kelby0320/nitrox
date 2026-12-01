@@ -3,8 +3,6 @@
 //! A thread is a register state, kernel stack, scheduling state, entry point, owning process,
 //! wait bookkeeping and — when schedulable — its FP/SIMD register file, swapped eagerly by the
 //! scheduler on each context switch.
-//! TLS (`fs_base`) is not yet a field: `sys_thread_set_tls` is deferred with the `std` port
-//! (`docs/rationale/deferred-decisions.md`).
 //!
 //! ## Mutation discipline
 //!
@@ -21,6 +19,7 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use crate::arch::tls::TlsBase;
 use crate::arch::{ArchFpuState, ArchThreadContext, RegisterValues, thread_trampoline};
 use crate::libkern::{AllocError, KBox};
 use crate::mm::PhysAddr;
@@ -181,6 +180,8 @@ struct ThreadSched {
     /// CPU **affinity** bitmask (bit `c` ⇒ may run on CPU `c`); a `u8` because `MAX_CPUS ≤ 8`,
     /// **enforced** by the assertion above [`Thread`]. Default all-ones.
     cpu_mask: u8,
+    /// What `sys_thread_set_tls` recorded, loaded into the CPU's register at every switch to it.
+    tls_base: TlsBase,
 }
 
 /// A thread's **parked context**: the kernel stack pointer it resumes at, and its FP/SIMD register
@@ -218,6 +219,7 @@ impl ThreadSched {
             vruntime: 0,
             last_cpu: 0,
             cpu_mask: u8::MAX,
+            tls_base: TlsBase::NONE,
         }
     }
 }
@@ -441,6 +443,16 @@ impl Thread {
     /// Record the CPU this thread is (about to be) running on.
     pub(crate) fn set_last_cpu(&self, tok: &mut SchedToken, cpu: u8) {
         self.sched.get(tok).last_cpu = cpu;
+    }
+
+    /// The TLS base this thread runs with.
+    pub(crate) fn tls_base(&self, tok: &SchedToken) -> TlsBase {
+        self.sched.read(tok).tls_base
+    }
+
+    /// Record the TLS base the thread is loaded with from its next switch.
+    pub(crate) fn set_tls_base(&self, tok: &mut SchedToken, base: TlsBase) {
+        self.sched.get(tok).tls_base = base;
     }
 
     /// The CPU affinity bitmask (bit `c` ⇒ may run on CPU `c`).

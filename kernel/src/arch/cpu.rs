@@ -13,9 +13,9 @@ pub trait ArchCpu {
     fn init_tables(pin: &crate::arch::percpu::CpuPin<'_>);
 
     /// Enable every CPU-level memory-protection feature the kernel depends on (on x86_64: NX
-    /// paging via `EFER.NXE`, write protection via `CR0.WP`, SMEP and SMAP). Panics if a
-    /// required feature is missing on the running CPU. A future aarch64 port
-    /// configures PAN/PXN/equivalents here; the boot caller is unchanged.
+    /// paging via `EFER.NXE`, write protection via `CR0.WP`, SMEP and SMAP; `CR4.FSGSBASE` off,
+    /// as ring 3 would set `GS_BASE` with it). Panics if a required feature is missing. A future
+    /// aarch64 port configures PAN/PXN/equivalents here; the boot caller is unchanged.
     fn init_protections();
 
     /// Set the kernel stack the CPU loads on a ring3→ring0 trap (the neutral

@@ -199,6 +199,14 @@ pub fn exception_resume(thread: u64, disposition: u64, code: u64) -> i64 {
     unsafe { syscall3(libkern::SYS_EXCEPTION_RESUME, thread, disposition, code) }
 }
 
+/// `sys_thread_set_tls(base)` — set the calling thread's TLS base.
+/// # Safety
+/// As [`crate::thread::set_tls_base`].
+pub unsafe fn thread_set_tls(base: u64) -> i64 {
+    // SAFETY: a register-only call, its effect on TLS accesses this fn's contract.
+    unsafe { syscall1(libkern::SYS_THREAD_SET_TLS, base) }
+}
+
 /// `sys_timer_create`, with no flags, as none is defined.
 pub fn timer_create() -> i64 {
     // SAFETY: a register-only call.

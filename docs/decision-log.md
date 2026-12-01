@@ -39192,6 +39192,55 @@ as #448's 140 px did, and `click_at` still takes such a press for a miss.
 
 No ABI hash impact: the ring's layout is the kernel's own.
 
+## 2026-11-30 — Phase 7 Part A.1: a thread's TLS base
+
+**`sys_thread_set_tls(base)`, number 28**, sets the calling thread's TLS base, `FS_BASE`: 0 for a
+new thread, and refused (`InvalidArgument`) at or past the end of the user half. A non-canonical
+`wrmsr` is a #GP in ring 0, so the bound is a type's: `arch::tls::TlsBase` holds only an address
+the register takes, and `arch::load_tls_base` is safe. `libos::thread::set_tls_base` is the call,
+`unsafe`, as it decides what every thread-local of the thread is.
+
+- **A switch loads the incoming thread's base every time**, in `release_for_switch` under
+  `SCHED`. Ring 3 changes `FS_BASE` by loading a selector into `FS`, so skipping a load for a base
+  the CPU was last given fails: a thread of another process read base 0 for its own 5, 30 million
+  times in one boot.
+- **The cost is about 100 cycles** (KVM, `RDTSC`, the least of 256). Six boots with the load took
+  10,572 to 11,525 cycles a switch, three without it 11,059 to 11,294.
+- **`CR4.FSGSBASE` is now cleared on every CPU**, where it was whatever the firmware and Limine
+  left, 0 in every boot read: it would let ring 3 set `GS_BASE`, which the syscall entry's GS model
+  holds at 0.
+- **`FS` is null from bring-up.** An `iretq` to ring 3 nulls a kernel selector in `FS`, once on
+  each CPU, and whether the base goes with it is the CPU's. Loaded with a kernel selector before
+  every switch, the Intel machine here keeps the base (KVM), and QEMU's emulation does too; no AMD
+  one was tried. A null selector leaves the question unasked.
+- **A latent fault in `reload_segments`**: its scratch register was a `lateout` operand, which the
+  compiler may give an input's register, written before the last input is read. It had not; one more
+  input and it did, and the boot reset. It is an `out`. No other `lateout` in the tree is written
+  before an input is read that it could share.
+
+**Tests.** Host: a switch loads the incoming thread's base, 0 and a repeat included; the syscall
+records and loads, and at the bound does neither. Boot-probe: six threads of one process on two
+CPUs, two of them moving between, each reading its own base through `fs:` for 30 rounds of ticks and
+sleeps, after reading 0 before it set one; a thread that loads `FS`, switched straight to a thread of
+another process whose base is equal, its own checked once the spinner has run since; and `rdfsbase`
+faulting. A test build sets `CR4.FSGSBASE` before it is cleared, as a bootloader may leave it, so the
+fault is the clear's. Every base indexes one static, so a wrong one reads which it was and nothing
+faults. Twelve host mutations and six boots of broken kernels each fail one of them by name: no
+load, a load skipped for an unchanged base or for 0, a call that only records or only loads, and the
+clear removed with the bit left on. **The null `FS` has no test**: removing its line changes nothing
+a machine here can see, as said above.
+
+No ABI hash impact: syscall numbers are not in it.
+
+## 2026-11-30 — The logs test's intermittent, a second time: it is the let-go half
+
+`test-qemu`'s TCG run failed once in four on Part A.1's branch at `boot-probe`'s logs test, with the
+statuses the 2026-10-01 entry added: **the third read endpoint was refused, as it should be, and the
+one asked for after the let-go was refused too** (`WouldBlock` both). So the service had not yet
+seen the probe's endpoint close when the next resolve came, as that entry thought likely. What held
+the close is still unknown. The other three passed, and nothing in A.1 touches the logging service,
+handles' closes or namespaces, so it is not fixed here.
+
 ## 2026-12-01 — A gate's click waits until QEMU holds nothing
 
 **A press goes in only once QEMU holds no pointer input, and the next thing waits until it holds

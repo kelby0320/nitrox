@@ -219,6 +219,8 @@ struct Mock {
     threads: Vec<ThreadArgs>,
     /// Each `exception_resume` the model took, as `(disposition, code)`.
     settled: Vec<(u64, u64)>,
+    /// The TLS base the model's one thread last set.
+    tls_base: u64,
     /// Each test verdict reported, as its code.
     verdicts: Vec<u64>,
     /// Notifications for queues, delivered once the next wait has returned.

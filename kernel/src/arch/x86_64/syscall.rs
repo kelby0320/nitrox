@@ -8,7 +8,8 @@
 //!
 //! On each CPU, `KERNEL_GS_BASE` is held at **that CPU's [`CpuLocal`] block** **at all times**
 //! (in userspace, in the kernel body, and while a thread is blocked mid-syscall), and
-//! `GS_BASE = 0` everywhere except the entry-stub window. The stub `swapgs`es in, grabs the
+//! `GS_BASE = 0` everywhere except the entry-stub window (ring 3 could set it but for
+//! `CR4.FSGSBASE`, which `init_protections` clears). The stub `swapgs`es in, grabs the
 //! kernel stack, then `swapgs`es **back** before the body; there is no `swapgs` before
 //! `sysretq`. The only `gs:`-relative code is that stub.
 //!

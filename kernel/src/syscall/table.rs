@@ -1,23 +1,17 @@
 //! The syscall number → handler table and the handlers themselves. Dispatch is a `match` on the
 //! number (`kernel/CLAUDE.md`: match, not `dyn`). The numbers are dense, `0` to `SYSCALLS - 1`, in
-//! family order (`docs/spec/syscall-abi.md`); the **debug** syscalls sit in a high, unstable range.
+//! `docs/spec/syscall-abi.md`'s order; the **debug** syscalls sit in a high, unstable range.
 
 use super::block_map::block_map;
 use super::error::{KError, SysResult, encode, from_elf_load, from_user_access};
-use crate::arch::Paging;
-use crate::arch::Timer;
 use crate::arch::abi::USER_VIRT_END;
 use crate::arch::paging::ArchPaging;
 use crate::arch::timer::ArchTimer;
+use crate::arch::{Paging, Timer};
 use crate::handle::Installed;
 use crate::handle::global;
 use crate::handle::table::{Claim, HandleError, HandleTable};
 use crate::libkern::clock::ClockId;
-use crate::rsproto::SizeChange;
-use mappable::Mappable;
-use resolve::Resolve;
-
-use crate::arch::RegisterValues;
 use crate::libkern::handle::{HandleInfo, KObjectType, NS_ENUMERATE_MAX, NsEntry, RawHandle, Rights};
 use crate::libkern::io_op::{IoOp, IoOpcode};
 use crate::libkern::ipc::{IPC_DEFAULT_QUEUE_DEPTH, IPC_HANDLE_MAX, IPC_MAX_QUEUE_DEPTH, IPC_PAYLOAD_SIZE};
@@ -41,6 +35,9 @@ use crate::object::{
     NotificationChannel, NsError, ObjectRef, PendingOperation, Process, ReclaimedSend, RecvState, SendOutcome,
     StoredMsg, Timer as TimerObject, TransferRef, UserspaceServerReg,
 };
+use crate::rsproto::SizeChange;
+use mappable::Mappable;
+use resolve::Resolve;
 
 /// `sys_handle_close` — release the caller's reference to a handle.
 pub const SYS_HANDLE_CLOSE: u64 = 0;
@@ -165,8 +162,10 @@ pub const SYS_NS_UNBIND: u64 = 25;
 pub const SYS_NS_ENUMERATE: u64 = 26;
 /// `sys_io_submit` — initiate an async I/O operation, returning a `PendingOperation`.
 pub const SYS_IO_SUBMIT: u64 = 27;
+/// `sys_thread_set_tls` — set the calling thread's TLS base.
+pub const SYS_THREAD_SET_TLS: u64 = 28;
 /// How many calls are numbered, `0` to `SYSCALLS - 1`; past them only the debug calls answer.
-pub const SYSCALLS: u64 = 28;
+pub const SYSCALLS: u64 = 29;
 
 /// Debug: write a user byte buffer to the kernel serial log. Not ABI-stable.
 pub const SYS_DEBUG_KPRINT: u64 = 0xFFFF_0000;
@@ -212,6 +211,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_NS_UNBIND => encode(sys_ns_unbind(a0, a1, a2 as usize)),
         SYS_NS_ENUMERATE => encode(sys_ns_enumerate(a0, a1, a2, a3)),
         SYS_IO_SUBMIT => encode(sys_io_submit(a0, a1)),
+        SYS_THREAD_SET_TLS => encode(sys_thread_set_tls(a0)),
         SYS_DEBUG_KPRINT => encode(sys_kprint(a0, a1 as usize)),
         // Test build only: end the QEMU run with the caller's verdict. Without `isa-debug-exit`
         // the write is ignored and this **returns `Unsupported`**; parking the CPU instead
@@ -243,119 +243,6 @@ fn sys_process_exit(status: i32) -> ! {
         crate::sched::EXIT_CLOSED.fetch_add(n as u64, core::sync::atomic::Ordering::Relaxed);
     }
     crate::sched::exit_process(ExitStatus { kind: ExitKind::Normal as u32, code: status })
-}
-
-/// `sys_thread_exit(status)` — terminate the **calling thread**; `ChildExited` fires only for
-/// the last. Never returns.
-fn sys_thread_exit(status: i32) -> ! {
-    crate::sched::exit_thread(ExitStatus { kind: ExitKind::Normal as u32, code: status })
-}
-
-/// `sys_thread_create(args)` — start another thread in the **calling process** and return a
-/// `Thread` handle (`SIGNAL | TERMINATE | INSPECT | DUPLICATE`) to it. The new thread begins at
-/// `args.entry` (ring 3) with `rsp = args.user_sp` and `rcx = args.arg0`; the caller owns the
-/// user stack. `entry` and `user_sp` must be non-null user-half addresses; that they are
-/// *mapped* is the caller's responsibility (an unmapped one faults the new thread, which is
-/// then contained by suspend/terminate).
-///
-/// The supervisor primitive behind exception handling.
-pub fn sys_thread_create(args_ptr: u64) -> SysResult {
-    let aptr = UserPtr::<ThreadArgs>::new(args_ptr).map_err(from_user_access)?;
-    let args = copy_from_user(aptr).map_err(from_user_access)?;
-    if args._reserved != [0u8; 36] {
-        return Err(KError::InvalidArgument);
-    }
-    if args.entry == 0 || args.user_sp == 0 {
-        return Err(KError::InvalidArgument);
-    }
-    UserPtr::<u8>::new(args.entry).map_err(|_| KError::InvalidArgument)?;
-    UserPtr::<u8>::new(args.user_sp).map_err(|_| KError::InvalidArgument)?;
-
-    use crate::libkern::thread::{THREAD_CLASS_REALTIME, THREAD_CLASS_TIMESHARED};
-    use crate::object::thread::SchedClass;
-    // Only `RealTime` is gated: renicing or pinning your own thread is not privileged.
-    let class = match args.class {
-        THREAD_CLASS_TIMESHARED => SchedClass::TimeShared,
-        THREAD_CLASS_REALTIME => {
-            require_syscap(crate::libkern::SysCaps::REAL_TIME)?;
-            if args.rt_priority > 99 {
-                return Err(KError::InvalidArgument);
-            }
-            SchedClass::RealTime
-        }
-        _ => return Err(KError::InvalidArgument),
-    };
-    if args.nice < -20 || args.nice > 19 {
-        return Err(KError::InvalidArgument);
-    }
-    // TODO(thread-affinity): a thread's CPUs are set here, and nothing changes them after.
-    let cpu_mask = if args.cpu_affinity == 0 {
-        u8::MAX
-    } else {
-        let valid = ((1u16 << crate::arch::MAX_CPUS) - 1) as u8;
-        let m = args.cpu_affinity & valid;
-        if m == 0 {
-            return Err(KError::InvalidArgument);
-        }
-        m
-    };
-
-    let proc = crate::sched::current_process().ok_or(KError::InvalidArgument)?;
-    let pid = crate::sched::current_owner_pid();
-
-    let th = crate::sched::make_user_sched(
-        proc,
-        args.entry,
-        args.user_sp,
-        [0, 0, 0, args.arg0],
-        class,
-        args.rt_priority,
-        args.nice,
-        cpu_mask,
-    )
-    .map_err(|_| KError::OutOfMemory)?;
-
-    // Its handle before it runs: nothing may fail once it does, or a retry would start another.
-    let mut installed = installing::<1>(pid);
-    let rights = Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE;
-    let h = installed.install(th.clone().erase(), rights).map_err(refused)?;
-    crate::sched::start_user(th).map_err(|_| KError::OutOfMemory)?;
-    installed.commit();
-    Ok(h.bits() as isize)
-}
-
-/// `sys_thread_get_registers(thread, out)` — write the user registers of a **suspended**
-/// (faulted) thread into the [`RegisterValues`] at `out`. Needs `SIGNAL`; a thread not
-/// suspended on a fault is `InvalidArgument`.
-pub fn sys_thread_get_registers(thread_h: u64, out_ptr: u64) -> SysResult {
-    let uptr = UserMutPtr::<RegisterValues>::new(out_ptr).map_err(from_user_access)?;
-
-    let pid = crate::sched::current_owner_pid();
-    let ok = lookup_as::<crate::object::Thread>(thread_h, pid, Rights::SIGNAL)?;
-
-    let regs = crate::sched::suspended_registers(&ok).ok_or(KError::InvalidArgument)?;
-    copy_to_user(uptr, &regs).map_err(from_user_access)?;
-    Ok(0)
-}
-
-/// `sys_exception_resume(thread, disposition, code)` — act on a thread suspended on a fault.
-/// `disposition` is `0` = **Resume** (re-enter the faulting instruction; without fixing the
-/// cause it re-faults) or `2` = **Terminate** (exit the thread with `code`); other values are
-/// `Unsupported`. Needs `SIGNAL` on a `Thread` handle; a thread not suspended is
-/// `InvalidArgument`. Returns `0`.
-pub fn sys_exception_resume(thread_h: u64, disposition: u64, code: u64) -> SysResult {
-    let tag = match disposition {
-        0 => 0u8,
-        2 => 2u8,
-        _ => return Err(KError::Unsupported),
-    };
-
-    let pid = crate::sched::current_owner_pid();
-    let ok = lookup_as::<crate::object::Thread>(thread_h, pid, Rights::SIGNAL)?;
-    if !crate::sched::resume_suspended(&ok, tag, code as i32) {
-        return Err(KError::InvalidArgument);
-    }
-    Ok(0)
 }
 
 /// `sys_process_terminate(process)` — **ask** a process to exit (§11h).
@@ -1534,11 +1421,13 @@ mod resolve;
 mod send;
 mod spawn;
 mod submit;
+mod thread;
 use fill::complete_read_range_reply;
 use listing::sys_ns_enumerate;
 use memory::{sys_memory_create, sys_memory_map, sys_memory_unmap};
 use spawn::sys_process_spawn;
 use submit::sys_io_submit;
+use thread::*;
 
 #[cfg(test)]
 mod tests;

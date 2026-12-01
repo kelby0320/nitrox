@@ -42,6 +42,7 @@ use crate::arch::cpu::ArchCpu;
 use crate::arch::paging::ArchPaging;
 use crate::arch::percpu::{CpuIndex, CpuPin};
 use crate::arch::timer::ArchTimer;
+use crate::arch::tls::TlsBase;
 use crate::arch::{Cpu, MAX_CPUS, Paging, context_switch};
 use crate::libkern::handle::{KObjectType, Rights};
 use crate::libkern::ipc::IPC_HANDLE_MAX;
@@ -589,6 +590,7 @@ struct Switch {
     next_sp: u64,
     next_root: PhysAddr,
     next_kstack: Option<KernelStackTop>,
+    next_tls: TlsBase,
     next_fpu: *mut crate::arch::ArchFpuState,
 }
 
@@ -635,6 +637,7 @@ impl Switch {
             next_sp,
             next_root: resolve_root(next),
             next_kstack: next.kstack_top(),
+            next_tls: next.tls_base(&g.tok),
             next_fpu: next.fpu_area(),
         }
     }
@@ -651,7 +654,7 @@ impl Switch {
 /// `switch` was [prepared](Switch::prepare) under the hold `g` is, from the thread this CPU runs
 /// and the one just made `current`, each still pinned by the list it is on.
 unsafe fn switch_into(g: IrqSpinLockGuard<'_, SchedState>, switch: Switch) {
-    let saved_if = release_for_switch(g, switch.next_kstack);
+    let saved_if = release_for_switch(g, switch.next_kstack, switch.next_tls);
     // SAFETY: `next_root` is a fully-formed PML4 (boot root, or a process root
     // with the kernel half inherited); all kernel stacks are mapped in every
     // root, so switching CR3 before the stack swap is sound. Loading it before
@@ -696,14 +699,19 @@ unsafe fn switch_into(g: IrqSpinLockGuard<'_, SchedState>, switch: Switch) {
     unsafe { Cpu::interrupts_restore(saved_if) };
 }
 
-/// Let go of `SCHED` for a switch, interrupts kept masked, after arming `next_kstack` under it,
-/// its pin: every check a switch makes, where a host test reaches it.
-fn release_for_switch(mut g: IrqSpinLockGuard<'_, SchedState>, next_kstack: Option<KernelStackTop>) -> bool {
+/// Let go of `SCHED` for a switch, interrupts kept masked, after arming `next_kstack` and loading
+/// `next_tls` under it, its pin: every check a switch makes, where a host test reaches it.
+fn release_for_switch(
+    mut g: IrqSpinLockGuard<'_, SchedState>,
+    next_kstack: Option<KernelStackTop>,
+    next_tls: TlsBase,
+) -> bool {
     let cpu = g.me();
     g.stats[cpu].switches += 1;
     crate::libkern::irqs::assert_no_live_masks(&g.pin());
     // Armed under the lock, its pin: the slots are read only at a ring-3 entry, after the switch.
     arm_kernel_stack(next_kstack, &g.pin());
+    crate::arch::load_tls_base(next_tls, &g.pin());
     // Drop the lock but keep interrupts masked across the switch; `saved_if` is restored
     // when this thread next resumes.
     let saved_if = g.release_keeping_irqs_masked();

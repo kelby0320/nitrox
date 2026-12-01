@@ -1063,3 +1063,13 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-11-30	473	5b11088d	9	rules-and-docs	optional	unverified	fixed	bfe42ee5	MAX_PER_GROUP says what a shorter slice loses; the full-group test holds it
 2026-11-30	473	5b11088d	10	rules-and-docs	optional	demonstrated	fixed	eb005ca8	the Status paragraph rewrapped at 100 columns
 2026-11-30	473	5b11088d	11	rules-and-docs	optional	unverified	fixed	eb005ca8	the entry names the five mutations and how the check-login clicks were sent
+2026-11-30	472	4de8efcf	1	logic+error-paths	worth-fixing	demonstrated	fixed	f0f5ad32	the FS check waits until the spinner has run since FS was loaded; the spin past the deadline that gave 23 wrong reads now passes
+2026-11-30	472	4de8efcf	2	logic+error-paths+tests+architecture	worth-fixing	demonstrated	fixed	55ec8d90	a test build sets CR4.FSGSBASE before it is cleared, so the clear removed fails the boot; the log says the null FS has no test
+2026-11-30	472	4de8efcf	3	architecture	worth-fixing	demonstrated	fixed	55ec8d90	the five places and the GS notes name the clear
+2026-11-30	472	4de8efcf	4	logic+error-paths	optional	unverified	fixed	f0f5ad32	ds read 0 and ss 0x1b in ring 3 by probe; the loader copies ss, and no load at all fails the check
+2026-11-30	472	4de8efcf	5	logic	optional	demonstrated	fixed	f0f5ad32	the rdfsbase child waits for its fault; a passing test boot prints 0 alarms where it printed 1
+2026-11-30	472	4de8efcf	6	error-paths	optional	unverified	fixed	f0f5ad32	with the loader failing, the spinner ran on 30 s before and is gone within 20 s of the deadline after
+2026-11-30	472	4de8efcf	7	tests+rules-and-docs	optional	unverified	fixed	83c04df1	USER_VIRT_END in libkern, paired by abi-sync-check, which a wrong value fails
+2026-11-30	472	4de8efcf	8	rules-and-docs	optional	demonstrated	fixed	6642702f	the spec says a new call takes the next number whatever its family
+2026-11-30	472	4de8efcf	9	architecture	optional	demonstrated	fixed	6642702f	arch::tls listed beside percpu, with why it has no trait
+2026-11-30	472	4de8efcf	10	architecture	optional	demonstrated	fixed	6642702f	thread-args: only the name is deferred, and a refused handle starts no thread

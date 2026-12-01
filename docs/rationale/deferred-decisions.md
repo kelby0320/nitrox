@@ -2336,7 +2336,9 @@ code, riding the native ABI (libos/libstream stay the capability-native API for 
 + XSAVE lands early** (also unblocks `no_std + alloc` ecosystem crates); the **full cluster**
 (thread-local storage, real `std::thread` → the slice-3b deschedule IPI, the `std::{fs,io,sync,thread}`
 subset, `x86_64-unknown-nitrox.json`) is **consumer-driven** — it lands with portable programs / the
-browser, not as a desktop-MVP gate. See the decision log (2026-07-20; supersedes 2026-07-13).
+browser, not as a desktop-MVP gate. See the decision log (2026-07-20; supersedes 2026-07-13). It is
+Phase 7 ([`phase-7-portable-runtime.md`](../planning/phase-7-portable-runtime.md)): thread-local
+storage (`sys_thread_set_tls`) landed 2026-11-30.
 
 **Dynamic linking.** Everything is a **static, non-PIE `ET_EXEC`** today: the kernel ELF
 loader rejects `ET_DYN` and `PT_INTERP` outright, and each program carries its own copy of
@@ -2357,8 +2359,8 @@ would eagerly copy it per process — the complexity with none of the benefit).
 
 What it needs, roughly in order:
 
-1. **Thread-local storage first.** The dynamic TLS models need `FS_BASE` /
-   `sys_thread_set_tls`, which is itself deferred in the `std` cluster. Hard prerequisite.
+1. **Thread-local storage first**, a hard prerequisite: the dynamic TLS models need `FS_BASE`, which
+   `sys_thread_set_tls` sets (built 2026-11-30).
 2. **Kernel: accept `ET_DYN` + `PT_INTERP`** — map the interpreter and enter it instead of
    the program. User-space ASLR already supplies the base randomization PIE wants (28 bits
    for ELF/stack/mmap).

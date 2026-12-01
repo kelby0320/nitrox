@@ -1,4 +1,4 @@
-//! The numbers: dense, in family order, each reaching its call, and none past the last served.
+//! The numbers: dense, in the spec's order, each reaching its call, and none past the last served.
 
 use super::*;
 
@@ -59,8 +59,8 @@ fn as_a_caller<R>(f: impl FnOnce() -> R) -> R {
 }
 
 #[test]
-fn the_numbers_are_dense_and_in_family_order() {
-    let family_order = [
+fn the_numbers_are_dense_and_in_the_specs_order() {
+    let order = [
         SYS_HANDLE_CLOSE,
         SYS_HANDLE_DUPLICATE,
         SYS_HANDLE_RESTRICT,
@@ -89,6 +89,7 @@ fn the_numbers_are_dense_and_in_family_order() {
         SYS_NS_UNBIND,
         SYS_NS_ENUMERATE,
         SYS_IO_SUBMIT,
+        SYS_THREAD_SET_TLS,
     ];
-    assert!(family_order.iter().copied().eq(0..SYSCALLS));
+    assert!(order.iter().copied().eq(0..SYSCALLS));
 }

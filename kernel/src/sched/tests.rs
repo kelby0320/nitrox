@@ -64,7 +64,7 @@ fn a_voluntary_switch_inside_a_preempt_critical_window_is_refused() {
 fn a_switch_under_a_live_mask_is_refused() {
     let sched = IrqSpinLock::new(LockRank::Sched, test_state());
     let _off = crate::libkern::IrqsOff::mask();
-    release_for_switch(sched.lock(), None);
+    release_for_switch(sched.lock(), None, TlsBase::NONE);
 }
 
 #[test]
@@ -72,13 +72,13 @@ fn a_switch_under_a_live_mask_is_refused() {
 fn a_switch_with_preemption_off_is_refused() {
     let sched = IrqSpinLock::new(LockRank::Sched, test_state());
     let _off = super::preempt_disable();
-    release_for_switch(sched.lock(), None);
+    release_for_switch(sched.lock(), None, TlsBase::NONE);
 }
 
 #[test]
 fn a_switch_with_nothing_held_lets_go_of_the_lock() {
     let sched = IrqSpinLock::new(LockRank::Sched, test_state());
-    assert!(!release_for_switch(sched.lock(), None));
+    assert!(!release_for_switch(sched.lock(), None, TlsBase::NONE));
     assert!(crate::libkern::irqs::masked());
     assert_eq!(sched.lock().stats[0].switches, 1);
 }
