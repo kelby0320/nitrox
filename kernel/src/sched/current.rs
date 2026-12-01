@@ -62,6 +62,14 @@ pub fn current_thread() -> Option<ObjectRef> {
     SCHED.lock().cur_ref().clone().map(Ref::erase)
 }
 
+/// Give the currently running thread `base`, and load it: no switch falls between, as `SCHED` is held.
+pub fn set_tls_base(base: TlsBase) {
+    let mut g = SCHED.lock();
+    let (cur, tok) = g.running();
+    cur.set_tls_base(tok, base);
+    crate::arch::load_tls_base(base, &g.pin());
+}
+
 /// Run `f` with `thread` as the global scheduler's current thread, which no other host test reads:
 /// one at a time, and restored even if `f` panics.
 #[cfg(test)]

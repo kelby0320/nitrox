@@ -219,6 +219,7 @@ const ABI_PAIRS: &[(&str, &str, &str, &str)] = &[
     ("kernel/src/rsproto.rs", "FORGET_LEN", "userspace/librsproto/src/file.rs", "FORGET_REQUEST_LEN"),
     ("kernel/src/rsproto.rs", "TOUCH_BY_ID_LEN", "userspace/librsproto/src/file.rs", "TOUCH_REQUEST_LEN"),
     ("kernel/src/object/namespace.rs", "NS_SUBTREE_BASE_MAX", "userspace/libusers/src/lib.rs", "HOME_MAX"),
+    ("kernel/src/arch/x86_64/abi.rs", "USER_VIRT_END", "userspace/libkern/src/abi.rs", "USER_VIRT_END"),
 ];
 
 /// What a file declares in one shape: each value read, and each name whose value was not.

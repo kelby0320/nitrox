@@ -11,6 +11,7 @@ mod authority;
 mod installs;
 mod numbers;
 mod object_casts;
+mod tls;
 
 /// **A block map the page cache cannot use is refused**, each bound at the values either
 /// side of it: block sizes 256..8192 (and 0, and a non-power of two), and a run whose file

@@ -684,8 +684,8 @@ management story.
   [`ArchCpu::init_protections`](../../kernel/src/arch/x86_64/cpu.rs)
   runs in `paging_init` and on each AP. On x86_64 it enables NX,
   write protection (`CR0.WP`), SMEP and SMAP (panicking if SMEP or
-  SMAP is absent); a future aarch64 port will use
-  the same entry point to configure PAN / PXN. Phase 1
+  SMAP is absent), and clears `CR4.FSGSBASE`; a future aarch64 port will
+  use the same entry point to configure PAN / PXN. Phase 1
   hard-requires the protections — the dev loop runs QEMU with
   `-cpu qemu64,+smap,+smep` so TCG exposes them.
 

@@ -70,6 +70,9 @@ unchanged.
 - **`arch::percpu`** is neutral by construction too, with no trait: `CpuIndex`, `CpuPin`,
   `PerCpu` and `cpu_local!`, the per-CPU types every architecture shares, over the
   architecture's raw read of its index, which only `percpu` reaches.
+- **`arch::tls`** is neutral by construction, with no trait: the `TlsBase` type every architecture
+  shares, whose bound a load relies on, over the architecture's register load, a free function
+  re-exported as `arch::load_tls_base`, as `fpu_save` and `arm_user_entry_cpu_base` are.
 - A few re-exported module names are themselves neutral and acceptable:
   `arch::abi` (the platform ABI constants) and `arch::serial` (the debug
   console). Their *names* carry no architecture jargon even though their

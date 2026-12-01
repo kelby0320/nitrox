@@ -56,6 +56,16 @@ pub fn exit(status: i32) -> ! {
     sys::thread_exit(status)
 }
 
+/// Set the calling thread's TLS base, which is `0` until it does: what `fs:` addresses are from on
+/// x86_64. `InvalidArgument` for an address outside the user half.
+/// # Safety
+/// `base` is the thread's TLS block as its compiler lays one out, staying mapped while anything on
+/// the thread reads TLS, and nothing on it holds a reference into the block a former base named.
+pub unsafe fn set_tls_base(base: u64) -> Result<()> {
+    // SAFETY: forwarded from this fn's contract.
+    check(unsafe { sys::thread_set_tls(base) }).map(|_| ())
+}
+
 /// How a thread suspended on a fault goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disposition {
@@ -103,6 +113,7 @@ pub unsafe fn thread_create(args: &ThreadArgs) -> Result<Handle<Thread, Only>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libkern::abi::USER_VIRT_END;
 
     extern "C" fn worker(_: u64, _: u64, _: u64, _arg0: u64) -> ! {
         unreachable!("the mock starts no thread")
@@ -175,6 +186,17 @@ mod tests {
         assert_eq!(blind.fault_registers().map(|r| r.regs).map_err(|e| e.code()), Err(KError::NoAccess));
         assert_eq!(blind.settle(Disposition::Resume).map_err(|e| e.code()), Err(KError::NoAccess));
         assert!(t.fault_registers().is_ok(), "still suspended: the refusals settled nothing");
+    }
+
+    #[test]
+    fn a_tls_base_outside_the_user_half_is_refused_and_not_set() {
+        sys::reset();
+        // SAFETY: the model only records a base, and nothing here reads TLS through one.
+        let set = |base| unsafe { set_tls_base(base) }.map_err(|e| e.code());
+        assert_eq!((set(USER_VIRT_END - 1), sys::tls_base()), (Ok(()), USER_VIRT_END - 1));
+        assert_eq!(set(USER_VIRT_END), Err(KError::InvalidArgument));
+        assert_eq!(sys::tls_base(), USER_VIRT_END - 1, "the refused one is not set");
+        assert_eq!((set(0), sys::tls_base()), (Ok(()), 0));
     }
 
     #[test]

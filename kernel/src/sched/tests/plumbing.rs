@@ -437,6 +437,23 @@ fn a_prepared_switch_waits_on_the_incoming_guard_and_raises_the_outgoing_one() {
     assert_eq!((switch.out_sp_slot, switch.out_on_cpu), (out.sp_slot(), out.on_cpu_ptr()));
 }
 
+/// **Every switch loads the incoming thread's TLS base, a base of 0 too**: none is left to the next.
+#[test]
+fn a_switch_loads_the_incoming_threads_tls_base() {
+    init_global_heap();
+    let base = TlsBase::new(0x7000).unwrap();
+    for next_base in [base, TlsBase::NONE, base, base] {
+        let mut st = test_state();
+        let (out, next) = (inert_ref(1), inert_ref(2));
+        next.set_tls_base(&mut st.tok, next_base);
+        crate::arch::load_tls_base(TlsBase::new(0x6000).unwrap(), &st.tok.pin());
+        let switch = Switch::prepare(&mut st, &out, &next);
+        let sched = IrqSpinLock::new(LockRank::Sched, st);
+        release_for_switch(sched.lock(), switch.next_kstack, switch.next_tls);
+        assert_eq!(crate::arch::loaded_tls_base(), Some(next_base));
+    }
+}
+
 /// **The reap closes the handles of a process whose last thread its batch holds**, and no other
 /// process's.
 #[test]

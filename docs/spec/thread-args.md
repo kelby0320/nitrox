@@ -4,8 +4,8 @@ This document specifies `ThreadArgs`, the `#[repr(C)]` block a process passes to
 [`sys_thread_create`](syscall-abi.md) by `UserPtr<ThreadArgs>` to start another
 thread in the **calling process**.
 
-**Status:** Pre-stabilization. Phase 1 implements the form below; FPU/TLS state
-and a richer thread-attributes form are deferred past Phase 1.
+**Status:** Pre-stabilization. The kernel implements the form below; a richer thread-attributes
+form is deferred.
 
 ## Layout
 
@@ -68,10 +68,8 @@ holding it, a sibling thread can read a faulted thread's registers
   holds the most threads it runs at once, 512 (`sched::MAX_THREADS`); `sys_process_spawn` is
   refused the same way.
 - A handle-table error (`OutOfHandles`, …) if the result handle cannot be
-  installed; the thread is already running and is left unreferenced by the caller.
+  installed. No thread is started: the handle is installed before the thread runs.
 
 ## Deferred (past Phase 1)
 
-- **FPU/TLS** — the thread starts with no per-thread TLS base and the kernel's
-  soft-float state; `sys_thread_set_tls` and FPU save/restore are Phase 2+.
-- A richer attributes form (priority, name, CPU affinity at creation).
+- A thread's name. Its priority and CPU affinity are set here, at creation.

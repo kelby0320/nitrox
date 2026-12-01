@@ -35,6 +35,7 @@ pub mod percpu;
 pub mod platform;
 pub mod smp;
 pub mod timer;
+pub mod tls;
 pub mod user_access;
 
 #[cfg(target_arch = "x86_64")]
@@ -165,6 +166,11 @@ pub use x86_64::timer::read_cycles as selftest_read_cycles;
 // switch-in, and descend to ring 3 from a scheduled user thread.
 #[cfg(target_arch = "x86_64")]
 pub use x86_64::syscall::{arm_user_entry_cpu_base, enter_user, init_syscall_entry, set_syscall_kernel_stack};
+
+#[cfg(target_arch = "x86_64")]
+pub use x86_64::tls::load_tls_base;
+#[cfg(all(target_arch = "x86_64", test))]
+pub use x86_64::tls::loaded_tls_base;
 
 #[cfg(target_arch = "x86_64")]
 pub use x86_64::paging::X86Paging as Paging;

@@ -149,6 +149,7 @@ On x86_64 the function:
 2. Sets `CR0.WP`, so a ring-0 write through a read-only mapping faults: a copy to a user cannot write a page the user may only read, whatever the bootloader left.
 3. Reads CPUID 7.0:EBX bits 7 (SMEP) and 20 (SMAP); panics if either is absent.
 4. Reads `CR4`, ORs in `CR4.SMEP | CR4.SMAP`, writes back.
+5. Clears `CR4.FSGSBASE`, whatever the bootloader left: ring 3 would set `GS_BASE` with it, which the syscall entry holds at 0.
 
 On a future aarch64 port the same entry point handles PAN configuration (`SCTLR_EL1.SPAN`) and the PAN feature-flag detection (`FEAT_PAN` / `FEAT_PAN2` / `FEAT_PAN3`); PXN is per-PTE, so no global enable.
 

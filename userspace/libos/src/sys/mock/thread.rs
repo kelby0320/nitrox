@@ -48,3 +48,18 @@ pub fn fault_thread(h: u64, regs: RegisterValues) {
 pub fn settled() -> Vec<(u64, u64)> {
     with(|m| m.settled.clone())
 }
+
+/// # Safety
+/// None in the model, which only records it; as the kernel's otherwise.
+pub unsafe fn thread_set_tls(base: u64) -> i64 {
+    if base >= libkern::abi::USER_VIRT_END {
+        return e(KError::InvalidArgument);
+    }
+    with(|m| m.tls_base = base);
+    0
+}
+
+/// The TLS base last set.
+pub fn tls_base() -> u64 {
+    with(|m| m.tls_base)
+}

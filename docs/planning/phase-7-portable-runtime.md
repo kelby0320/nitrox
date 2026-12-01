@@ -5,7 +5,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
-eight parts, A–H, a PR each.**
+eight parts, A–H, a PR each; A.1 built 2026-11-30.**
 
 ---
 
@@ -103,6 +103,20 @@ move with them.
   boot-probe check of two threads on two CPUs each reading its own base through `fs:`, across
   forced switches; a thread that loads `FS` itself, then a thread of another process with the same
   base switched in after it on that CPU; and a base kept across a return from an interrupt.
+
+**Built 2026-11-30.** Where it departs from the above:
+- **The field is `tls_base`**, a `TlsBase` no larger than the user half, so the register's load is
+  a safe call and the bound is checked once, where a base is made.
+- **`CR4.FSGSBASE` is cleared**, where it was left as the firmware and Limine had it, and a
+  boot-probe check runs `rdfsbase` in ring 3 and requires the fault; a test build sets the bit
+  first, so the fault is the clear's.
+- **`FS` is left null at bring-up**: an `iretq` to ring 3 nulls a kernel selector, and a CPU that
+  clears the base with it would lose a thread's TLS. The Intel machine tested keeps the base, under
+  KVM; no AMD one was tested.
+- **`reload_segments` had a scratch register the compiler could give an input's**, a fault the third
+  input met at once, as a boot that reset. Fixed, and no other `lateout` operand has it.
+- **The write costs about 100 cycles** of a switch of about 11,000 (KVM, the least of 256), and
+  a build without it switches no faster that the measurement can see.
 
 ### A.2 Waiting on an address
 

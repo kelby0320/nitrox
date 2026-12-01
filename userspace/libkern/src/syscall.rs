@@ -73,8 +73,10 @@ pub const SYS_NS_UNBIND: u64 = 25;
 pub const SYS_NS_ENUMERATE: u64 = 26;
 /// `sys_io_submit` — initiate an async I/O operation, returning a `PendingOperation`.
 pub const SYS_IO_SUBMIT: u64 = 27;
+/// `sys_thread_set_tls(base)` — set the calling thread's TLS base, 0 until it does.
+pub const SYS_THREAD_SET_TLS: u64 = 28;
 /// How many calls are numbered, `0` to `SYSCALLS - 1`; past them only the debug calls answer.
-pub const SYSCALLS: u64 = 28;
+pub const SYSCALLS: u64 = 29;
 /// The power node's halt, the byte a `Write` to it carries: every disk flushed, every processor
 /// stopped, and the machine stays on, saying it is safe to turn it off. Only `init` holds the node,
 /// and its write **returns only to refuse**.

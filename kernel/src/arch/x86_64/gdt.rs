@@ -183,7 +183,8 @@ unsafe fn load_gdt(ptr: &GdtPointer) {
 }
 
 /// Reload `CS` (via a far return; `mov cs, ...` is illegal in long mode) and the data-segment
-/// registers to the kernel selectors.
+/// registers to the kernel selectors, but `FS`, which is left null over a base of 0: an `iretq` to
+/// ring 3 nulls a kernel selector, and a CPU that clears the base with it would lose a thread's TLS.
 ///
 /// # Safety
 /// A GDT with kernel code at `0x08` and kernel data at `0x10` must be
@@ -202,11 +203,13 @@ unsafe fn reload_segments() {
             "mov ds, {data:x}",
             "mov es, {data:x}",
             "mov fs, {data:x}",
+            "mov fs, {null:x}",
             "mov gs, {data:x}",
             "mov ss, {data:x}",
             code = in(reg) KERNEL_CODE_SELECTOR as u64,
             data = in(reg) KERNEL_DATA_SELECTOR as u64,
-            scratch = lateout(reg) _,
+            null = in(reg) 0u64,
+            scratch = out(reg) _,
             options(preserves_flags),
         );
     }
