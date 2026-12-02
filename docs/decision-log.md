@@ -39372,5 +39372,13 @@ joiner's unmap waits for the held CPU to take its shootdown, so its time says it
 user instruction faults: the tests also require that a join return after the thread's last step,
 which a signal where the thread blocks fails, the thread then faulting on the stack let go.
 
+**On the way, A.2's counted-wake test was fixed.** Its waker let the waiter begin the next round
+before it read this round's answer, so a waker held off longer than a 10 ms wait compared its count
+with the next round's: two loaded TCG boots of three failed, and a probe showed round 76's count read
+against round 77's answer. It reads the answer first now, and six loaded TCG boots passed it. The
+kernel's agreement was never in question; a host test holds it, and a boot catches a waiter its
+deadline claimed being counted only when a wake lands in the microseconds before that waiter runs
+(two boots of five, before the fix as after).
+
 No ABI hash impact: syscall numbers, the rights a handle is made with and what `sys_wait` takes and
 returns are not in it (`abi-version-hash.md`).

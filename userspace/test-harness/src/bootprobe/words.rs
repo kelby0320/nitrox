@@ -326,7 +326,7 @@ extern "C" fn waits_to_a_deadline(_: u64, _: u64, _: u64, _: u64) -> ! {
         ROUND.store(round, Ordering::Release);
         let woken = word::wait(&WORD, 0, within(10)).ok() == Some(true);
         ANSWERED.store(round << 1 | u64::from(woken), Ordering::Release);
-        // The round's wake is over before another wait begins, which it would count instead.
+        // The round's wake is over, and this answer read, before another wait begins.
         while WAKER.load(Ordering::Acquire) < round {
             core::hint::spin_loop();
         }
@@ -348,13 +348,17 @@ extern "C" fn wakes_at_deadlines(_: u64, _: u64, _: u64, _: u64) -> ! {
             core::hint::spin_loop();
         }
         let counted = word::wake(&WORD, 1).unwrap_or(9) as u64;
-        WAKER.store(round, Ordering::Release);
-        while ANSWERED.load(Ordering::Acquire) >> 1 < round {
+        let answered = loop {
+            let answered = ANSWERED.load(Ordering::Acquire);
+            if answered >> 1 >= round {
+                break answered;
+            }
             core::hint::spin_loop();
-        }
+        };
+        // Read before the waiter may begin another round, whose answer would replace it.
+        WAKER.store(round, Ordering::Release);
         MET.fetch_add(counted, Ordering::AcqRel);
-        let agreed = ANSWERED.load(Ordering::Acquire) == round << 1 | counted;
-        HELD.fetch_add(u64::from(!agreed), Ordering::AcqRel);
+        HELD.fetch_add(u64::from(answered != round << 1 | counted), Ordering::AcqRel);
     }
     FINISHED.fetch_add(1, Ordering::AcqRel);
     thread::exit(0)
