@@ -51,8 +51,7 @@ enum Object {
     /// logging service answers with an endpoint.
     Answers(usize),
     Process,
-    /// The registers it faulted with while it is suspended on a fault.
-    Thread(Option<RegisterValues>),
+    Thread(ThreadIs),
     /// `/dev/entropy`'s char node, whose `Read` answers bytes, or waits while unseeded.
     Entropy,
     /// The power node, whose one-byte write stops the machine within the submit.
@@ -321,6 +320,7 @@ impl Mock {
             Object::Channel { peer, ring, .. } if !ring.is_empty() || !self.held(*peer) => Some(ready),
             Object::Notify(q) if !q.is_empty() => Some(ready),
             Object::Timer(at) if *at != 0 && self.clock >= *at => Some(ready),
+            Object::Thread(ThreadIs::Ended) => Some(ready),
             _ => None,
         }
     }
@@ -936,7 +936,7 @@ pub unsafe fn thread_create(args: &ThreadArgs) -> i64 {
             return status as i64;
         }
         m.threads.push(*args);
-        m.mint(Object::Thread(None), Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE)
+        m.mint(Object::Thread(ThreadIs::Running), Rights::from_bits(libkern::abi::THREAD_RIGHTS))
     })
 }
 

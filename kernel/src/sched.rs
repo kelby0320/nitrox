@@ -204,6 +204,15 @@ fn addr<T: Shared>(object: &T) -> *mut () {
     core::ptr::from_ref(object).cast_mut().cast()
 }
 
+/// Spin a millisecond: a test kernel's hold of a window for another CPU to fall in.
+#[cfg(any(feature = "wait-word-gate", feature = "thread-end-gate"))]
+fn hold_a_millisecond() {
+    let until = crate::arch::Timer::read_ns() + 1_000_000;
+    while crate::arch::Timer::read_ns() < until {
+        core::hint::spin_loop();
+    }
+}
+
 /// The page-table root a thread should run under: its own process root if it has one, else the
 /// boot root.
 fn resolve_root(th: &Thread) -> PhysAddr {
@@ -662,6 +671,8 @@ impl Switch {
 /// and the one just made `current`, each still pinned by the list it is on.
 unsafe fn switch_into(g: IrqSpinLockGuard<'_, SchedState>, switch: Switch) {
     let saved_if = release_for_switch(g, switch.next_kstack, switch.next_tls);
+    #[cfg(feature = "thread-end-gate")]
+    hold_an_ended_thread();
     // SAFETY: `next_root` is a fully-formed PML4 (boot root, or a process root
     // with the kernel half inherited); all kernel stacks are mapped in every
     // root, so switching CR3 before the stack swap is sound. Loading it before

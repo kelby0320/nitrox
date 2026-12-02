@@ -11,7 +11,8 @@ pub(super) fn sys_thread_exit(status: i32) -> ! {
 }
 
 /// `sys_thread_create(args)` — start another thread in the **calling process** and return a
-/// `Thread` handle (`SIGNAL | TERMINATE | INSPECT | DUPLICATE`) to it. The new thread begins at
+/// `Thread` handle (`SIGNAL | TERMINATE | INSPECT | DUPLICATE | WAIT`) to it, which `sys_wait` finds
+/// signaled once the thread has ended. The new thread begins at
 /// `args.entry` (ring 3) with `rsp = args.user_sp` and `rcx = args.arg0`; the caller owns the
 /// user stack. `entry` and `user_sp` must be non-null user-half addresses; that they are
 /// *mapped* is the caller's responsibility (an unmapped one faults the new thread, which is
@@ -76,7 +77,7 @@ pub(super) fn sys_thread_create(args_ptr: u64) -> SysResult {
 
     // Its handle before it runs: nothing may fail once it does, or a retry would start another.
     let mut installed = installing::<1>(pid);
-    let rights = Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE;
+    let rights = Rights::from_bits_truncate(crate::libkern::thread::THREAD_RIGHTS);
     let h = installed.install(th.clone().erase(), rights).map_err(refused)?;
     crate::sched::start_user(th).map_err(|_| KError::OutOfMemory)?;
     installed.commit();

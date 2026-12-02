@@ -24,8 +24,8 @@ use crate::arch::{ArchFpuState, ArchThreadContext, RegisterValues, thread_trampo
 use crate::libkern::{AllocError, KBox};
 use crate::mm::PhysAddr;
 use crate::mm::kstack::{KernelStack, KernelStackTop};
-use crate::object::Process;
 use crate::object::header::{Header, Ref, Shared, kobject};
+use crate::object::{Process, WaitQueue, Waiters};
 use crate::sched::{SchedCell, SchedToken};
 
 /// Maximum number of handles one `sys_wait` call may block on. Bounds the per-thread wait
@@ -160,6 +160,11 @@ struct ThreadSched {
     /// Set when the thread's process is exiting: it ends itself at its next return to ring 3,
     /// letting go on the way of whatever its kernel stack holds, and its waits return at once.
     ending: bool,
+    /// Set as it exits, in the hold it switches away in: from then a wait on it is signaled.
+    ended: bool,
+    /// Threads waiting for it to end, not owned: each is pinned in `blocked` until it takes itself
+    /// out.
+    waiters: WaitQueue<{ Thread::MAX_WAITERS }>,
     /// Wait bookkeeping, meaningful only while `Blocked`: the type-erased addresses this thread
     /// waits on, and per-slot fired flags set by the waker.
     wait_objs: [usize; MAX_WAIT_HANDLES],
@@ -208,6 +213,8 @@ impl ThreadSched {
         Self {
             state,
             ending: false,
+            ended: false,
+            waiters: WaitQueue::new(),
             wait_objs: [0; MAX_WAIT_HANDLES],
             wait_signaled: [false; MAX_WAIT_HANDLES],
             wait_count: 0,
@@ -236,6 +243,9 @@ fn new_fpu_area() -> Result<KBox<UnsafeCell<ArchFpuState>>, AllocError> {
 extern "C" fn inert_entry(_arg: usize) {}
 
 impl Thread {
+    /// The threads that may wait for one to end at once.
+    pub const MAX_WAITERS: usize = 4;
+
     /// An inert thread's fields, which the other constructors start from.
     fn inert(tid: u32, owner_pid: u32) -> Self {
         Self {
@@ -411,6 +421,28 @@ impl Thread {
     /// Whether the thread's process is exiting and it is to end itself.
     pub(crate) fn is_ending(&self, tok: &SchedToken) -> bool {
         self.sched.read(tok).ending
+    }
+
+    /// Whether it has ended, which a wait on it finds.
+    pub(crate) fn already_signaled(&self, tok: &SchedToken) -> bool {
+        self.sched.read(tok).ended
+    }
+
+    /// Register `thread` as waiting for it to end; `Err(())` at [`MAX_WAITERS`](Self::MAX_WAITERS).
+    pub(crate) fn add_waiter(&self, tok: &mut SchedToken, thread: *mut ()) -> Result<(), ()> {
+        self.sched.get(tok).waiters.add(thread)
+    }
+
+    /// Unregister a waiter (idempotent).
+    pub(crate) fn remove_waiter(&self, tok: &mut SchedToken, thread: *mut ()) {
+        self.sched.get(tok).waiters.remove(thread);
+    }
+
+    /// Mark it ended, taking every thread that waits for that.
+    pub(crate) fn end(&self, tok: &mut SchedToken) -> Waiters<{ Thread::MAX_WAITERS }> {
+        let s = self.sched.get(tok);
+        s.ended = true;
+        s.waiters.take()
     }
 
     /// The thread's scheduling class.

@@ -40,11 +40,7 @@ impl Word {
     pub(super) fn widen_window(&self) {
         #[cfg(feature = "wait-word-gate")]
         if self.expected == crate::libkern::io_result::WAIT_WORD_WIDENED {
-            use crate::arch::timer::ArchTimer;
-            let until = crate::arch::Timer::read_ns() + 1_000_000;
-            while crate::arch::Timer::read_ns() < until {
-                core::hint::spin_loop();
-            }
+            hold_a_millisecond();
         }
     }
 }

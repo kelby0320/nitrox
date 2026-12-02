@@ -269,7 +269,7 @@ came at the same moment; one its deadline, a signal or its process's exit had al
 neither woken nor counted. Nothing is read at `word`, which need not be mapped. A null or misaligned
 word is `InvalidArgument`, and one outside the user half `FaultFromUser`. (Syscall number `29`.)
 
-**Implemented for `Timer`, `NotificationChannel`, `IpcChannel`, `PendingOperation` and `InterruptObject` handles** (a notification channel is signaled when its queue is non-empty; an IPC endpoint when its receive ring is non-empty or its peer has closed; a `PendingOperation` when its operation completes — its completion `status` is written to the `IoResult`; an `InterruptObject` when its interrupt has fired, which the wait consumes); `Process` (exit) returns `Unsupported` until its slice lands. `count` is capped at `MAX_WAIT_HANDLES` (**32** since 2026-07-29; 8 before). That constant is
+**Implemented for `Timer`, `NotificationChannel`, `IpcChannel`, `PendingOperation`, `InterruptObject` and `Thread` handles** (a notification channel is signaled when its queue is non-empty; an IPC endpoint when its receive ring is non-empty or its peer has closed; a `PendingOperation` when its operation completes — its completion `status` is written to the `IoResult`; an `InterruptObject` when its interrupt has fired, which the wait consumes; a `Thread` once its thread has ended, for good — see `sys_thread_exit`); `Process` (exit) returns `Unsupported` until its slice lands. `count` is capped at `MAX_WAIT_HANDLES` (**32** since 2026-07-29; 8 before). That constant is
 the **fan-out limit of every resource server**: a server holding a channel per client waits
 on its serving endpoint plus one slot per client, so it serves at most `MAX_WAIT_HANDLES - 1`
 of them at once. It is a fixed per-thread array (so registering a wait never allocates under
@@ -473,12 +473,14 @@ The image (`args.image`) is a **`MemoryObject` handle** holding the child's ELF:
 ```rust
 fn sys_thread_create(args: UserPtr<ThreadArgs>) -> isize
 ```
-Creates a new thread in the **calling process** and returns a `Thread` handle (`SIGNAL | TERMINATE | INSPECT | DUPLICATE`). The new thread begins at `args.entry` (ring 3) with `rsp = args.user_sp` and `rcx = args.arg0`; the caller owns the user stack (allocate + map it via `sys_memory_create` / `sys_memory_map`, pass its top). `entry`/`user_sp` must be non-null user-half addresses — that they are *mapped* is the caller's responsibility. See [ThreadArgs spec](thread-args.md). (Syscall number `19`.) This is the supervisor primitive behind exception handling: a sibling thread holds a faulting thread's handle and acts on it via `sys_thread_get_registers` / `sys_exception_resume`.
+Creates a new thread in the **calling process** and returns a `Thread` handle (`SIGNAL | TERMINATE | INSPECT | DUPLICATE | WAIT`), which `sys_wait` finds signaled once the thread has ended. The new thread begins at `args.entry` (ring 3) with `rsp = args.user_sp` and `rcx = args.arg0`; the caller owns the user stack (allocate + map it via `sys_memory_create` / `sys_memory_map`, pass its top). `entry`/`user_sp` must be non-null user-half addresses — that they are *mapped* is the caller's responsibility. See [ThreadArgs spec](thread-args.md). (Syscall number `19`.) This is the supervisor primitive behind exception handling: a sibling thread holds a faulting thread's handle and acts on it via `sys_thread_get_registers` / `sys_exception_resume`.
 
 ```rust
 fn sys_thread_exit(status: i32) -> !
 ```
 Exits the **calling thread** with `status`. A `ChildExited { pid, Normal(status) }` fires to the parent's notification channel only if this was the process's last thread (sibling threads keep the process alive); after a `sys_process_exit` by another of its threads, its `status` is that call's, not this one's. Does not return. (Syscall number `18`.)
+
+**A thread's end signals its `Thread` handle in `sys_wait`**, however it ends: this call, `sys_process_exit` (by it, or by a sibling, which ends it on its way back to ring 3), or a supervisor's `Terminate` of it suspended on a fault. A thread suspended on a fault has not ended. The signal is given under the scheduler hold the thread leaves its CPU in, past its last instruction in ring 3 and its last touch of its process's memory, so **a joiner may unmap the thread's stack the moment its wait returns**. Its exit status is not reported there.
 
 ```rust
 fn sys_process_exit(status: i32) -> !

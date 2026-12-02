@@ -578,6 +578,7 @@ fn entry(deadline_ns: u64, target: usize) -> deadline::Entry {
     deadline::Entry { deadline_ns, target: deadline::Target::Timer(target) }
 }
 
+mod joins;
 mod plumbing;
 mod timers;
 mod word_waits;

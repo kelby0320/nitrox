@@ -53,11 +53,12 @@ cross-boundary layout, like [`SpawnArgs`](process-spawn-args.md) / `IpcMsg`).
 ## Result
 
 On success returns a `Thread` handle in the caller's table carrying
-`SIGNAL | TERMINATE | INSPECT | DUPLICATE`. The new thread is enqueued runnable
+`SIGNAL | TERMINATE | INSPECT | DUPLICATE | WAIT`. The new thread is enqueued runnable
 immediately. The handle is the supervisor capability behind exception handling:
 holding it, a sibling thread can read a faulted thread's registers
 ([`sys_thread_get_registers`](syscall-abi.md)) and resume or terminate it
-([`sys_exception_resume`](syscall-abi.md)).
+([`sys_exception_resume`](syscall-abi.md)). It is also how a thread is joined: `sys_wait` finds it
+signaled once the thread has ended, when its stack is the caller's to unmap.
 
 ## Errors
 

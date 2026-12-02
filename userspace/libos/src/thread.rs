@@ -1,11 +1,12 @@
 //! Threads in this process, each on a [`Stack`] of its own.
 
-use libkern::{RawHandle, RegisterValues, Rights, ThreadArgs};
+use libkern::{IoResult, RawHandle, RegisterValues, Rights, ThreadArgs};
 
 use crate::error::{Error, Result, check};
 use crate::handle::{Handle, MapReadWrite, Memory, Only, Thread, both};
 use crate::memory::Mapping;
 use crate::sys;
+use crate::time::Deadline;
 use libkern::KError;
 
 /// Where a thread begins: `rdi`, `rsi` and `rdx` are `0`, and `rcx`, the fourth, its `arg0`.
@@ -22,16 +23,71 @@ impl Stack {
     }
 }
 
+impl Stack {
+    /// Keep it mapped for the rest of the process's life, for a thread that may still run on it.
+    fn keep(self) {
+        let _kept = self.0.into_raw();
+    }
+}
+
+/// What `sys_thread_create` grants on the thread it starts.
+fn granted() -> Rights {
+    Rights::from_bits(libkern::abi::THREAD_RIGHTS)
+}
+
 /// Start a thread at `entry` on `stack`, its fourth argument `arg0`.
 ///
-/// **The stack is the thread's for the rest of the process's life**: nothing tells a process that
-/// a thread of its has ended, so nothing could give the stack back safely.
+/// **The stack is the thread's for the rest of the process's life**; [`spawn_on`] keeps it, to give
+/// it back once the thread has ended.
 pub fn start(entry: Entry, stack: Stack, arg0: u64) -> Result<Handle<Thread, Only>> {
     start_on(entry, stack, arg0, 0)
 }
 
 /// [`start`] on the CPUs whose bits are set in `cpus`; `0` is any.
 pub fn start_on(entry: Entry, stack: Stack, arg0: u64, cpus: u8) -> Result<Handle<Thread, Only>> {
+    let thread = create(entry, &stack, arg0, cpus)?;
+    stack.keep();
+    Ok(thread)
+}
+
+/// A thread [`spawn_on`] started, and the stack it runs on, which [`join`](Self::join) gives back
+/// once the thread has ended. One dropped unjoined keeps its stack, as [`start`] does.
+pub struct Joinable {
+    thread: Handle<Thread, Only>,
+    stack: Option<Stack>,
+}
+
+/// [`start_on`], keeping `stack` for [`Joinable::join`] to give back.
+pub fn spawn_on(entry: Entry, stack: Stack, arg0: u64, cpus: u8) -> Result<Joinable> {
+    let thread = create(entry, &stack, arg0, cpus)?;
+    Ok(Joinable { thread, stack: Some(stack) })
+}
+
+impl Joinable {
+    /// The thread, to wait on beside other handles or to settle a fault of.
+    pub fn thread(&self) -> &Handle<Thread, Only> {
+        &self.thread
+    }
+
+    /// Wait until the thread has ended, or `deadline` passes: its stack once it has, the caller's
+    /// now to let go or start another thread on, and `None` before. `InvalidArgument` once given.
+    pub fn join(&mut self, deadline: Deadline) -> Result<Option<Stack>> {
+        if self.stack.is_none() {
+            return Err(Error::from(KError::InvalidArgument));
+        }
+        Ok(if self.thread.ended(deadline)? { self.stack.take() } else { None })
+    }
+}
+
+impl Drop for Joinable {
+    fn drop(&mut self) {
+        if let Some(stack) = self.stack.take() {
+            stack.keep();
+        }
+    }
+}
+
+fn create(entry: Entry, stack: &Stack, arg0: u64, cpus: u8) -> Result<Handle<Thread, Only>> {
     let top = stack.0.as_ptr() as u64 + stack.0.len() as u64;
     let args = ThreadArgs {
         entry: entry as usize as u64,
@@ -45,10 +101,9 @@ pub fn start_on(entry: Entry, stack: Stack, arg0: u64, cpus: u8) -> Result<Handl
         _reserved: [0; 36],
     };
     // SAFETY: `entry` never returns and takes the registers the kernel sets, and the stack is this
-    // thread's alone from here on: forgotten below, never unmapped.
+    // thread's alone from here on: its callers keep it mapped until the thread has ended.
     let h = check(unsafe { sys::thread_create(&args) })?;
-    let _kept = stack.0.into_raw();
-    Ok(Handle::fresh(h, Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE))
+    Ok(Handle::fresh(h, granted()))
 }
 
 /// End the calling thread with `status`. The process goes on while another of its threads does.
@@ -76,6 +131,16 @@ pub enum Disposition {
 }
 
 both!([] Thread, Only {
+    /// Wait until the thread has ended, or `deadline` passes: `true` once it has. Needs `WAIT`.
+    pub fn ended(&self, deadline: Deadline) -> Result<bool> {
+        let mut result = [IoResult { handle: 0, status: 0, reserved: 0, result: 0 }];
+        match sys::wait(&[self.raw().0], &mut result, deadline.ns()) {
+            1 => Ok(true),
+            n if n == KError::TimedOut as i64 || n == KError::WouldBlock as i64 => Ok(false),
+            n => Err(Error::from_status(n as i32)),
+        }
+    }
+
     /// The registers it faulted with: `InvalidArgument` unless it is suspended on a fault. Needs
     /// `SIGNAL`.
     pub fn fault_registers(&self) -> Result<RegisterValues> {
@@ -97,7 +162,7 @@ both!([] Thread, Only {
 
 /// Start a thread in this process from `args` (a libkern [`ThreadArgs`]), returning an
 /// owning handle. The `RealTime` class in `args` requires the `REAL_TIME` syscap
-/// (else `Err`). The kernel grants `SIGNAL | TERMINATE | INSPECT | DUPLICATE`.
+/// (else `Err`). The kernel grants `SIGNAL | TERMINATE | INSPECT | DUPLICATE | WAIT`.
 /// # Safety
 /// `args.entry` is an `extern "C"` function that never returns, and `args.user_sp` tops a stack
 /// that nothing else uses, mapped for as long as the thread runs.
@@ -105,9 +170,7 @@ pub unsafe fn thread_create(args: &ThreadArgs) -> Result<Handle<Thread, Only>> {
     // SAFETY: forwarded from this fn's contract.
     let h = check(unsafe { sys::thread_create(args) })?;
     // SAFETY: `sys_thread_create` returned a fresh thread handle we own.
-    Ok(unsafe {
-        Handle::from_raw(RawHandle(h), Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE)
-    })
+    Ok(unsafe { Handle::from_raw(RawHandle(h), granted()) })
 }
 
 #[cfg(test)]
@@ -137,6 +200,51 @@ mod tests {
         sys::reset();
         start_on(worker, Stack::new(4096).unwrap(), 0, 1 << 3).unwrap();
         assert_eq!(sys::threads().pop().unwrap().cpu_affinity, 1 << 3);
+    }
+
+    #[test]
+    fn a_joined_thread_gives_its_stack_back_once_it_has_ended_and_only_once() {
+        sys::reset();
+        let mut j = spawn_on(worker, Stack::new(4096).unwrap(), 0, 1 << 2).unwrap();
+        assert_eq!(sys::threads().pop().unwrap().cpu_affinity, 1 << 2);
+        assert!(j.join(Deadline::POLL).unwrap().is_none(), "running");
+        assert!(j.join(Deadline::at(5)).unwrap().is_none(), "running, to a deadline");
+        sys::end_thread(j.thread().raw().0);
+        let stack = j.join(Deadline::NEVER).unwrap().expect("ended");
+        assert_eq!(sys::mappings(), 1, "given back mapped");
+        drop(stack);
+        assert_eq!(sys::mappings(), 0, "and let go by its caller");
+        assert_eq!(j.join(Deadline::POLL).err().map(|e| e.code()), Some(KError::InvalidArgument));
+    }
+
+    #[test]
+    fn a_join_whose_wait_fails_keeps_the_stack() {
+        sys::reset();
+        let mut j = spawn_on(worker, Stack::new(4096).unwrap(), 0, 0).unwrap();
+        sys::fail_next_wait(KError::OutOfMemory as i64);
+        assert_eq!(j.join(Deadline::NEVER).err().map(|e| e.code()), Some(KError::OutOfMemory));
+        assert_eq!(sys::mappings(), 1, "kept, as the thread may still run on it");
+        sys::end_thread(j.thread().raw().0);
+        assert!(j.join(Deadline::POLL).unwrap().is_some(), "and given back once it has ended");
+    }
+
+    #[test]
+    fn a_joinable_dropped_unjoined_keeps_its_stack() {
+        sys::reset();
+        drop(spawn_on(worker, Stack::new(4096).unwrap(), 0, 0).unwrap());
+        assert_eq!(sys::mappings(), 1, "the thread may still run on it");
+    }
+
+    #[test]
+    fn a_thread_is_waited_on_with_wait_alone() {
+        sys::reset();
+        let t = start(worker, Stack::new(4096).unwrap(), 0).unwrap();
+        let blind = t.duplicate(Rights::SIGNAL).unwrap();
+        assert_eq!(blind.ended(Deadline::POLL).err().map(|e| e.code()), Some(KError::NoAccess));
+        assert_eq!(t.ended(Deadline::POLL).ok(), Some(false));
+        sys::end_thread(t.raw().0);
+        assert_eq!(t.ended(Deadline::POLL).ok(), Some(true));
+        assert_eq!(blind.ended(Deadline::NEVER).err().map(|e| e.code()), Some(KError::NoAccess), "ended");
     }
 
     #[test]
@@ -205,5 +313,8 @@ mod tests {
         sys::fail_next_thread(libkern::KError::NoAccess as i32);
         assert!(start(worker, Stack::new(4096).unwrap(), 0).is_err());
         assert_eq!(sys::mappings(), 0, "no thread runs on it");
+        sys::fail_next_thread(libkern::KError::NoAccess as i32);
+        assert!(spawn_on(worker, Stack::new(4096).unwrap(), 0, 0).is_err());
+        assert_eq!(sys::mappings(), 0, "nor on one spawned");
     }
 }

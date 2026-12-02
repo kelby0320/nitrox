@@ -203,11 +203,14 @@ that reason; the registry says what each one is. The two modes differ in:
 `arch::debug_exit`, and the panic-handler exit path only exist under it — there is
 no emulator-exit backdoor in a shipping build, and it is not in the ABI hash.
 
-**`selftest` implies `wait-word-gate`**, so every kernel `boot-probe` runs on has it, the
-`--selftest` images' too: a gate hook rather than a mode. A `sys_wait` whose expected value is
-`0x5749_4445` is held for a millisecond between the kernel's read of its word and the wait's
-registration, both under `SCHED`. `boot-probe` puts a wake in that window and requires every wait
-woken; at the window's natural width only chance puts one there.
+**`selftest` implies `wait-word-gate` and `thread-end-gate`**, so every kernel `boot-probe` runs
+on has them, the `--selftest` images' too: gate hooks rather than modes. A `sys_wait` whose expected
+value is `0x5749_4445` is held for a millisecond between the kernel's read of its word and the
+wait's registration, both under `SCHED`. `boot-probe` puts a wake in that window and requires every
+wait woken; at the window's natural width only chance puts one there. A thread that exits with
+status `0x4845_4c44` is held on its CPU a millisecond once its end is signaled and `SCHED` let go,
+its process's page tables loaded; `boot-probe`'s joiner unmaps the thread's stack the moment its join
+returns, and requires a fifth of those unmaps to have waited out the hold.
 
 **`test-harness` also implies `ps2-hold-gate`**, another: an F9 press makes the PS/2 driver read
 nothing from the i8042 for 300 ms. Nothing else presses F9, and a kernel without the feature has no hold at all.

@@ -47,6 +47,19 @@ pub const THREAD_CLASS_TIMESHARED: u8 = 0;
 /// `ThreadArgs::class` — fixed-priority real-time; requires the `REAL_TIME` syscap.
 pub const THREAD_CLASS_REALTIME: u8 = 1;
 
+/// The exit status for which a test kernel holds an ended thread on its CPU (`thread-end-gate`).
+pub const THREAD_END_HELD: i32 = 0x4845_4c44;
+
+/// The rights of the `Thread` handle `sys_thread_create` returns: `SIGNAL | TERMINATE | INSPECT |
+/// DUPLICATE | WAIT`, a number so `abi-sync-check` can hold libos's record of them to it.
+pub const THREAD_RIGHTS: u64 = 0x180d;
+
+const _: () = {
+    use crate::libkern::handle::Rights;
+    let named = Rights::SIGNAL.union(Rights::TERMINATE).union(Rights::INSPECT).union(Rights::DUPLICATE);
+    assert!(THREAD_RIGHTS == named.union(Rights::WAIT).bits());
+};
+
 const _: () = assert!(core::mem::size_of::<ThreadArgs>() == 64);
 const _: () = assert!(core::mem::align_of::<ThreadArgs>() == 8);
 const _: () = assert!(core::mem::offset_of!(ThreadArgs, entry) == 0);

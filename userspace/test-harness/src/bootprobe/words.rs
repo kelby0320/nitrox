@@ -20,7 +20,7 @@ fn code(e: KError) -> i64 {
     i64::from(e.as_i32())
 }
 
-fn within(ms: u64) -> Deadline {
+pub(super) fn within(ms: u64) -> Deadline {
     Deadline::at(clock_ns() + ms * MS)
 }
 
@@ -34,7 +34,7 @@ fn sched_count(root: Root<'_>, name: &[u8]) -> Option<u64> {
 }
 
 /// Wait up to `ms` for `met`.
-fn until(ms: u64, met: impl Fn() -> bool) -> bool {
+pub(super) fn until(ms: u64, met: impl Fn() -> bool) -> bool {
     let end = clock_ns() + ms * MS;
     while !met() {
         if clock_ns() > end {
@@ -49,7 +49,7 @@ fn start(entry: thread::Entry, arg0: u64, cpus: u8) -> bool {
     thread::Stack::new(4 * PAGE as usize).and_then(|s| thread::start_on(entry, s, arg0, cpus)).is_ok()
 }
 
-fn verdict_line(what: &[u8], failed: Option<&[u8]>) -> bool {
+pub(super) fn verdict_line(what: &[u8], failed: Option<&[u8]>) -> bool {
     let mut line = Line::new();
     line.s(b"boot-probe: ").s(what);
     match failed {
@@ -326,7 +326,7 @@ extern "C" fn waits_to_a_deadline(_: u64, _: u64, _: u64, _: u64) -> ! {
         ROUND.store(round, Ordering::Release);
         let woken = word::wait(&WORD, 0, within(10)).ok() == Some(true);
         ANSWERED.store(round << 1 | u64::from(woken), Ordering::Release);
-        // The round's wake is over before another wait begins, which it would count instead.
+        // The round's wake is over, and this answer read, before another wait begins.
         while WAKER.load(Ordering::Acquire) < round {
             core::hint::spin_loop();
         }
@@ -348,13 +348,17 @@ extern "C" fn wakes_at_deadlines(_: u64, _: u64, _: u64, _: u64) -> ! {
             core::hint::spin_loop();
         }
         let counted = word::wake(&WORD, 1).unwrap_or(9) as u64;
-        WAKER.store(round, Ordering::Release);
-        while ANSWERED.load(Ordering::Acquire) >> 1 < round {
+        let answered = loop {
+            let answered = ANSWERED.load(Ordering::Acquire);
+            if answered >> 1 >= round {
+                break answered;
+            }
             core::hint::spin_loop();
-        }
+        };
+        // Read before the waiter may begin another round, whose answer would replace it.
+        WAKER.store(round, Ordering::Release);
         MET.fetch_add(counted, Ordering::AcqRel);
-        let agreed = ANSWERED.load(Ordering::Acquire) == round << 1 | counted;
-        HELD.fetch_add(u64::from(!agreed), Ordering::AcqRel);
+        HELD.fetch_add(u64::from(answered != round << 1 | counted), Ordering::AcqRel);
     }
     FINISHED.fetch_add(1, Ordering::AcqRel);
     thread::exit(0)

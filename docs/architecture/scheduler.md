@@ -384,6 +384,15 @@ its waits return at once meanwhile, and a thread created during the exit is mark
 The last thread out ends the process, with the recorded status: its handles go to the reaper
 thread, woken at once, and its parent hears `ChildExited`.
 
+**A thread's end is signaled where it leaves its CPU.** Every exit takes one tail
+(`sched/exit.rs`, `finish_exit`): under the `SCHED` hold that parks the thread for reaping and
+switches away, it is marked ended and the threads waiting on its `Thread` handle are woken, so from
+the signal on it runs none of its process's code and touches none of its memory, and a joiner may
+unmap its stack at once. A thread suspended on a fault has not ended; the `Terminate` that resumes it
+ends it through the same tail. A thread takes four waiters at once, as the other objects do. A test
+kernel holds an ended thread on its CPU a millisecond after the hold is let go, its process's page
+tables still loaded, on request (`thread-end-gate`), and `boot-probe` times a joiner's unmap into it.
+
 **Every deadline has its slot before it is pushed.** The heap reserves one slot per thread at
 init (`MAX_THREADS` placed threads and a boot thread per CPU, each waiting on one deadline at
 most), so a `sys_wait` on no handles, a sleep on that slot alone, is never refused; a `Timer`
