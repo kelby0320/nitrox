@@ -9,6 +9,7 @@ enum Waitable<'a> {
     Endpoint(&'a IpcChannel),
     Op(&'a PendingOperation),
     Interrupt(&'a InterruptObject),
+    Thread(&'a Thread),
 }
 
 /// `obj` as a kind a thread can wait on, or `None` for a kind no thread waits on.
@@ -19,6 +20,7 @@ fn waitable(obj: &ObjectRef) -> Option<Waitable<'_>> {
         KObjectType::IpcChannel => Waitable::Endpoint(obj.downcast_ref()?),
         KObjectType::PendingOperation => Waitable::Op(obj.downcast_ref()?),
         KObjectType::InterruptObject => Waitable::Interrupt(obj.downcast_ref()?),
+        KObjectType::Thread => Waitable::Thread(obj.downcast_ref()?),
         _ => return None,
     })
 }
@@ -31,6 +33,7 @@ pub(super) fn obj_already_signaled(tok: &SchedToken, obj: &ObjectRef, now: u64) 
         Some(Waitable::Endpoint(e)) => e.already_signaled(tok),
         Some(Waitable::Op(p)) => p.already_signaled(tok),
         Some(Waitable::Interrupt(i)) => i.already_signaled(tok),
+        Some(Waitable::Thread(t)) => t.already_signaled(tok),
         None => false,
     }
 }
@@ -44,6 +47,7 @@ pub(super) fn obj_add_waiter(tok: &mut SchedToken, obj: &ObjectRef, th: *mut ())
         Some(Waitable::Endpoint(e)) => e.add_waiter(tok, th),
         Some(Waitable::Op(p)) => p.add_waiter(tok, th),
         Some(Waitable::Interrupt(i)) => i.add_waiter(tok, th),
+        Some(Waitable::Thread(t)) => t.add_waiter(tok, th),
         None => Err(()),
     }
 }
@@ -56,6 +60,7 @@ pub(super) fn obj_remove_waiter(tok: &mut SchedToken, obj: &ObjectRef, th: *mut 
         Some(Waitable::Endpoint(e)) => e.remove_waiter(tok, th),
         Some(Waitable::Op(p)) => p.remove_waiter(tok, th),
         Some(Waitable::Interrupt(i)) => i.remove_waiter(tok, th),
+        Some(Waitable::Thread(t)) => t.remove_waiter(tok, th),
         None => {}
     }
 }

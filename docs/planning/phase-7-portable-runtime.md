@@ -5,7 +5,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
-eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01.**
+eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 2026-12-02.**
 
 ---
 
@@ -167,6 +167,19 @@ move with them.
 - **Tests**: a join after the thread ended and one before; a handle waited on by two threads; a
   joiner that unmaps the stack the moment it wakes, while a probe delay holds the ended thread's
   last steps in the kernel after the signal, so a signal given too early faults.
+
+**Built 2026-12-02.** Where it adds to the above:
+- **The signal is in the tail every exit takes**, under the `SCHED` hold that parks the thread for
+  reaping and switches it away: `sys_thread_exit`, a process's exit, and a supervisor's `Terminate`
+  of a thread suspended on a fault, which has not ended until then. No exit status is reported.
+- **The hold is after `SCHED` is let go**, the thread still on its CPU with its process's page
+  tables: under `SCHED` the joiner could not run in it. The joiner's unmap waits for that CPU to take
+  its shootdown, so its time says it fell in the hold.
+- **Nothing after the signal touches the thread's memory**, so a signal anywhere past its last user
+  instruction passes; what fails is one before it, where the thread blocks or faults, and the tests
+  check that the join returned after the thread's last step too.
+- **libos has `spawn_on` and `Joinable::join`**, which gives the stack back once the thread has
+  ended.
 
 ### A.4 The CPU count
 

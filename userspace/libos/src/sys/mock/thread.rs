@@ -3,6 +3,15 @@
 use super::*;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+/// What the model's thread is doing: it ends only when a test says so, with [`end_thread`].
+#[derive(Clone, Copy)]
+pub enum ThreadIs {
+    Running,
+    /// Suspended on a fault, with the registers it faulted with.
+    Suspended(RegisterValues),
+    Ended,
+}
+
 /// The model runs no thread to end, so a test that reaches this has gone wrong.
 pub fn thread_exit(status: i32) -> ! {
     panic!("thread_exit({status})")
@@ -11,7 +20,7 @@ pub fn thread_exit(status: i32) -> ! {
 pub fn thread_get_registers(thread: u64, out: &mut RegisterValues) -> i64 {
     with(|m| match m.typed(thread, Rights::SIGNAL, KObjectType::Thread) {
         Ok((o, _)) => match m.objects[o] {
-            Object::Thread(Some(regs)) => {
+            Object::Thread(ThreadIs::Suspended(regs)) => {
                 *out = regs;
                 0
             }
@@ -27,8 +36,8 @@ pub fn exception_resume(thread: u64, disposition: u64, code: u64) -> i64 {
         return e(KError::Unsupported);
     }
     with(|m| match m.typed(thread, Rights::SIGNAL, KObjectType::Thread) {
-        Ok((o, _)) if matches!(m.objects[o], Object::Thread(Some(_))) => {
-            m.objects[o] = Object::Thread(None);
+        Ok((o, _)) if matches!(m.objects[o], Object::Thread(ThreadIs::Suspended(_))) => {
+            m.objects[o] = Object::Thread(ThreadIs::Running);
             m.settled.push((disposition, code));
             0
         }
@@ -41,7 +50,15 @@ pub fn exception_resume(thread: u64, disposition: u64, code: u64) -> i64 {
 pub fn fault_thread(h: u64, regs: RegisterValues) {
     with(|m| {
         let (o, _) = m.typed(h, Rights::empty(), KObjectType::Thread).expect("a thread handle");
-        m.objects[o] = Object::Thread(Some(regs));
+        m.objects[o] = Object::Thread(ThreadIs::Suspended(regs));
+    })
+}
+
+/// End thread `h`, as its exit would: a wait on it is signaled from here.
+pub fn end_thread(h: u64) {
+    with(|m| {
+        let (o, _) = m.typed(h, Rights::empty(), KObjectType::Thread).expect("a thread handle");
+        m.objects[o] = Object::Thread(ThreadIs::Ended);
     })
 }
 

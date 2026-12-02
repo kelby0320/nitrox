@@ -47,6 +47,9 @@ pub const THREAD_CLASS_TIMESHARED: u8 = 0;
 /// `ThreadArgs::class` — fixed-priority real-time; requires the `REAL_TIME` syscap.
 pub const THREAD_CLASS_REALTIME: u8 = 1;
 
+/// The exit status for which a test kernel holds an ended thread on its CPU (`thread-end-gate`).
+pub const THREAD_END_HELD: i32 = 0x4845_4c44;
+
 const _: () = assert!(core::mem::size_of::<ThreadArgs>() == 64);
 const _: () = assert!(core::mem::align_of::<ThreadArgs>() == 8);
 const _: () = assert!(core::mem::offset_of!(ThreadArgs, entry) == 0);

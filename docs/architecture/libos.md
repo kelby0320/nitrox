@@ -87,7 +87,7 @@ gives one out once.
 | `fs` | `create`, `grow`, `truncate`, `rename` and `flush`: a file by path |
 | `process` | `Spawn`, by image or by path, and `exit` |
 | `word` | `wait` on a `u32` the process's threads share, while it holds what is expected, and `wake` |
-| `thread` | `Stack`, `start` and `start_on`, a mask of CPUs, the calling thread's `exit` and `set_tls_base`, and a thread suspended on a fault: its `fault_registers`, and `settle`, to resume it or end it |
+| `thread` | `Stack`, `start` and `start_on`, a mask of CPUs, `spawn_on` and its `Joinable`'s `join`, a thread's end waited on (`ended`), the calling thread's `exit` and `set_tls_base`, and a thread suspended on a fault: its `fault_registers`, and `settle`, to resume it or end it |
 | `time` | `now`, `wall`, `sleep`, `sleep_until`, `Deadline`, and a `Timer`'s `create`, `set` and `disarm` |
 | `log` | `write`, and `Line`, one write a line |
 | `entropy` | `Source::open(ns)` resolves `/dev/entropy` (`entropy::PATH`) in the namespace the caller passes, `Source::from_handle(node)` takes a node already held; `Source::fill` waits for the seeding and reads again as needed, `Source::try_fill` is refused `WouldBlock` before the seeding, for a caller that cannot wait; `entropy::fill(ns, buf)` and `entropy::try_fill(ns, buf)` open a source for the call. libos holds no namespace of its own |
@@ -138,9 +138,11 @@ first grant is the child's `rdx`. **Without `namespace()`, the child shares this
 `LOOKUP` only: it is not a copy, so a later bind in it reaches the child. The older
 `spawn(&SpawnArgs)` stays for the callers not yet moved.
 
-**A thread's stack is its own for the rest of the process's life**: nothing tells a process that
-a thread of its has ended, so nothing could give the stack back safely. `Stack::new` is one
-mapping each, and `start` hands the kernel its top, which enters every thread with `rsp` 8 below a
+**A thread's stack is its own until the thread has ended.** `start` keeps it for the rest of the
+process's life; `spawn_on` returns a `Joinable`, whose `join` gives the stack back once the thread's
+handle signals its end (`WAIT`, which `Thread::ended` waits on alone), for the caller to let go or
+start another thread on. A `Joinable` dropped unjoined keeps its stack, as the thread may still run
+on it. `Stack::new` is one mapping each, and `start` hands the kernel its top, which enters every thread with `rsp` 8 below a
 16-byte boundary, as a `call` would leave it (`enter_user`). A thread's entry is `extern "C"
 fn(u64, u64, u64, u64) -> !`, `rcx` its `arg0`. An overrun meets the page the kernel leaves
 unmapped below every mapping it places, and faults. `map_range` maps an object from a page of it.

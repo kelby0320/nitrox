@@ -42,7 +42,8 @@ pub(super) fn sys_wait(
             | KObjectType::NotificationChannel
             | KObjectType::IpcChannel
             | KObjectType::PendingOperation
-            | KObjectType::InterruptObject => Ok(ok.object),
+            | KObjectType::InterruptObject
+            | KObjectType::Thread => Ok(ok.object),
             _ => Err(KError::Unsupported),
         }
     };

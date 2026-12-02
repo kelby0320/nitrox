@@ -9,6 +9,7 @@ use crate::object::Process;
 mod acting;
 mod authority;
 mod installs;
+mod joins;
 mod numbers;
 mod object_casts;
 mod tls;

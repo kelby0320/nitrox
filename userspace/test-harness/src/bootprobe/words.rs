@@ -20,7 +20,7 @@ fn code(e: KError) -> i64 {
     i64::from(e.as_i32())
 }
 
-fn within(ms: u64) -> Deadline {
+pub(super) fn within(ms: u64) -> Deadline {
     Deadline::at(clock_ns() + ms * MS)
 }
 
@@ -34,7 +34,7 @@ fn sched_count(root: Root<'_>, name: &[u8]) -> Option<u64> {
 }
 
 /// Wait up to `ms` for `met`.
-fn until(ms: u64, met: impl Fn() -> bool) -> bool {
+pub(super) fn until(ms: u64, met: impl Fn() -> bool) -> bool {
     let end = clock_ns() + ms * MS;
     while !met() {
         if clock_ns() > end {
@@ -49,7 +49,7 @@ fn start(entry: thread::Entry, arg0: u64, cpus: u8) -> bool {
     thread::Stack::new(4 * PAGE as usize).and_then(|s| thread::start_on(entry, s, arg0, cpus)).is_ok()
 }
 
-fn verdict_line(what: &[u8], failed: Option<&[u8]>) -> bool {
+pub(super) fn verdict_line(what: &[u8], failed: Option<&[u8]>) -> bool {
     let mut line = Line::new();
     line.s(b"boot-probe: ").s(what);
     match failed {

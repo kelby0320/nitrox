@@ -182,6 +182,9 @@ pub const WAIT_WORD: u64 = 0x1_0000_0000;
 /// The expected value for which a test kernel holds a wait's window open (`wait-word-gate`).
 pub const WAIT_WORD_WIDENED: u32 = 0x5749_4445;
 
+/// The exit status for which a test kernel holds an ended thread on its CPU (`thread-end-gate`).
+pub const THREAD_END_HELD: i32 = 0x4845_4c44;
+
 /// Bytes one `sys_wait` writes per signaled handle (an `IoResult`).
 pub const WAIT_RESULT_SIZE: usize = 24;
 

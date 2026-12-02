@@ -41,6 +41,7 @@ mod file_io;
 mod filelib;
 mod files;
 mod gates;
+mod joins;
 mod mapping;
 mod policy;
 mod received;
@@ -168,6 +169,9 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & words::a_word_beside_a_handle_test()
         & words::an_exit_ends_waits_on_words_test(root, notify.as_ref())
         & words::a_wait_is_its_processes_test(root)
+        & joins::a_join_waits_for_the_threads_end_test()
+        & joins::a_faulted_thread_has_not_ended_test(notify.as_ref())
+        & joins::a_joiner_lets_a_stack_go_as_its_thread_ends_test(notify.as_ref())
         & many_timers_test()
         & refused::deadlines::wait_on_nothing_test()
         & received_closes_what_was_not_taken_test()

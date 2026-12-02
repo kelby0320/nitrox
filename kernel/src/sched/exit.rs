@@ -126,11 +126,26 @@ pub(super) fn end_process_if_last(g: &mut SchedState, me: &Thread, status: ExitS
     true
 }
 
+/// Mark `me` ended and wake every thread waiting for that. Caller holds `SCHED`, and switches `me`
+/// away for good under the same hold: it runs no more of its process's code and touches none of
+/// its memory, so a joiner may let its stack go at once.
+pub(super) fn thread_ended(g: &mut SchedState, me: &Thread) {
+    let waiters = me.end(&mut g.tok);
+    wake_all(g, waiters, addr(me));
+}
+
+/// End `th` as its exit would, for a test that cannot run one.
+#[cfg(test)]
+pub fn end_for_test(th: &Thread) {
+    thread_ended(&mut SCHED.lock(), th);
+}
+
 /// Park `me`, out of `current`, in this CPU's reap list and switch away forever. Its stack
 /// cannot be freed here — this code is running on it — so the next scheduler entry on this CPU
 /// reaps it; the switch loads the incoming root first, so CR3 is off a last thread's root before
 /// its `AddressSpace::Drop` frees it. Shared tail of [`exit_thread`] and [`exit_process`].
-fn finish_exit(g: IrqSpinLockGuard<'_, SchedState>, me: Outgoing) -> ! {
+fn finish_exit(mut g: IrqSpinLockGuard<'_, SchedState>, me: Outgoing) -> ! {
+    thread_ended(&mut g, &me);
     switch_away(g, me, Park::Exited);
     unreachable!("switched away from an exited thread");
 }
@@ -143,8 +158,28 @@ pub fn exit_thread(status: ExitStatus) -> ! {
 
     let mut g = SCHED.lock();
     let me = take_current(&mut g);
+    #[cfg(feature = "thread-end-gate")]
+    if status.code == crate::libkern::thread::THREAD_END_HELD {
+        HOLD_END.with(&g.tok.pin(), |h| h.store(true, Ordering::Release));
+    }
     end_process_if_last(&mut g, &me, status);
     finish_exit(g, me);
+}
+
+#[cfg(feature = "thread-end-gate")]
+cpu_local! {
+    /// Set by an exit whose status asks for it, for the switch away from the thread to hold it.
+    static HOLD_END: AtomicBool = AtomicBool::new(false);
+}
+
+/// In a test kernel, hold a thread whose exit asked for it on its CPU a millisecond once its end is
+/// signaled and `SCHED` let go, its process's page tables still loaded, for a joiner to act in.
+#[cfg(feature = "thread-end-gate")]
+pub(super) fn hold_an_ended_thread() {
+    let off = IrqsOff::observed();
+    if HOLD_END.with(&off.pin(), |h| h.swap(false, Ordering::AcqRel)) {
+        hold_a_millisecond();
+    }
 }
 
 /// Terminate the **whole process** of the current thread with `status`: record it, set every

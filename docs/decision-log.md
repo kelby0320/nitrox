@@ -39338,3 +39338,39 @@ count of the wake that met it.
 
 No ABI hash impact: syscall numbers, `sys_wait`'s arguments and what it returns are not in it
 (`abi-version-hash.md`), nor is the exception table, which only the kernel reads.
+
+## 2026-12-02 — Phase 7 Part A.3: a thread's end, waitable
+
+**A `Thread` handle signals in `sys_wait` once its thread has ended**, for good, and the handle
+`sys_thread_create` returns carries `WAIT` for it. It is how `std`'s `join` will know a thread's
+stack is its to unmap (Part C.1). No exit status is reported: `join` reads its closure's result from
+memory it shares with the thread.
+
+**The signal is given in the one tail every exit takes**, `finish_exit`, under the `SCHED` hold that
+parks the thread for reaping and switches it away. From the signal on, the thread runs none of its
+process's code and touches none of its memory, so a joiner may unmap its stack as soon as its wait
+returns. Not elsewhere:
+- **Not at the reap**, after the switch: a CPU reaps at its next scheduler entry, which a thread
+  running long in ring 3 holds off, and a join would wait on it.
+- **Not where a thread blocks, suspends on a fault, or is marked to end with its process**: more of
+  the thread's own code follows each, on its stack. A thread suspended on a fault has not ended; a
+  supervisor's `Terminate` ends it through the same tail.
+
+**A thread takes four waiters at once**, as every other waitable object does; a fifth is refused
+`OutOfMemory`. **libos gains `spawn_on` and `Joinable::join`**, which gives a thread's stack back
+once it has ended, and `Thread::ended`; `start` keeps its stack for the process's life, as before.
+
+**Held by** host tests of the waiters, of a wait before and after the end, of a thread not ended
+whatever it is doing, and of `sys_wait` on the handle, and by libos's model of a thread's end; and by
+three `boot-probe` tests: a join before the end and after, two threads waiting on one handle; a
+thread suspended on a fault not ended, and ended once terminated; and **a joiner on another CPU
+letting the stack go the moment its join returns**, 30 times, while a test kernel holds the ended
+thread on its CPU a millisecond after the signal, `SCHED` let go and its process's page tables still
+loaded (`thread-end-gate`). The hold is after the lock, as under it the joiner could not run, and the
+joiner's unmap waits for the held CPU to take its shootdown, so its time says it fell in the hold.
+**Nothing after the signal touches the thread's memory**, so no placement past the thread's last
+user instruction faults: the tests also require that a join return after the thread's last step,
+which a signal where the thread blocks fails, the thread then faulting on the stack let go.
+
+No ABI hash impact: syscall numbers, the rights a handle is made with and what `sys_wait` takes and
+returns are not in it (`abi-version-hash.md`).
