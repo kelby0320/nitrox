@@ -3,8 +3,8 @@
 use crate::resolve;
 use libkern::Rights;
 use libos::{
-    Channel, Handle, MapReadWrite, Mapping, Memory, Namespace, NsMutable, NsReadOnly, Only, ReadOnly, Ref, Resource,
-    log,
+    Channel, Handle, MapRead, MapReadWrite, Mapping, Memory, Namespace, NsMutable, NsReadOnly, Only, ReadOnly, Ref,
+    Resource, log,
 };
 
 /// What a session's namespace — **or an application's** — is built from: both login supervisors
@@ -13,8 +13,8 @@ use libos::{
 #[derive(Clone, Copy)]
 pub struct Members<'a> {
     /// The namespace direct handles are resolved from: the supervisor's own — the root namespace —
-    /// for a session, and **the session's** for an application. `None` binds no console and no
-    /// `/dev/entropy`.
+    /// for a session, and **the session's** for an application. `None` binds no console, no
+    /// `/dev/entropy` and no `/proc/cpus`.
     pub root_ns: Option<Ref<'a, Namespace, NsReadOnly>>,
     /// The fs-server endpoint, bound at `/home` scoped to the user's subtree.
     pub fs_endpoint: Option<Ref<'a, Channel, Only>>,
@@ -93,6 +93,8 @@ pub struct Bound {
     pub desktop: bool,
     /// `/dev/entropy` bound.
     pub entropy: bool,
+    /// `/proc/cpus` bound.
+    pub cpus: bool,
 }
 
 /// A namespace built from [`Members`], owned and closed on drop, and what bound into it.
@@ -270,6 +272,13 @@ pub fn build_namespace(members: &Members<'_>) -> Option<Constructed> {
         bound.entropy = node.is_ok_and(|node| ns.bind("/dev/entropy", &node).is_ok());
         if !bound.entropy {
             log::write(b"libsession: /dev/entropy bind FAIL (no random bytes in this namespace)\n");
+        }
+        // `/proc/cpus` → the kernel's CPU count, likewise. `INSPECT` too: a file's reader asks its
+        // size. Non-fatal.
+        let count = resolve::<Memory, MapRead, _>(root, "/proc/cpus", DIRECT | Rights::MAP_READ | Rights::INSPECT);
+        bound.cpus = count.is_ok_and(|count| ns.bind("/proc/cpus", &count).is_ok());
+        if !bound.cpus {
+            log::write(b"libsession: /proc/cpus bind FAIL (no CPU count in this namespace)\n");
         }
     }
     // `/dev/desktop` → `desktop-shell`'s own endpoint, for an application. No base. Non-fatal.

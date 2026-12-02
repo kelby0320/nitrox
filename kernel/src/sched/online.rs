@@ -8,6 +8,12 @@ pub fn online_mask() -> u64 {
     online_set::load()
 }
 
+/// Set the online CPUs, for a test outside the scheduler that reads them.
+#[cfg(test)]
+pub fn force_online_for_test(mask: u64) {
+    online_set::force(mask);
+}
+
 /// Drop this CPU from the online set, because it is about to stop executing forever.
 ///
 /// **Every permanent park must call this, and the reason is a whole-machine deadlock.**

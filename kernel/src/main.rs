@@ -815,23 +815,16 @@ fn run_first_userspace() {
         (&b"/proc/self/thread"[..], KernelServerId::ProcSelfThread, proc_self_principal_rights),
         (&b"/proc/self/namespace"[..], KernelServerId::ProcSelfNamespace, proc_self_namespace_rights),
         (&b"/proc/self/status"[..], KernelServerId::ProcSelfStatus, proc_self_status_rights),
-        // `/proc/cmdline`: one fact about the machine, the same for every reader, so not
-        // per-process.
+        // Snapshots of facts about the machine, the same for every reader.
         (&b"/proc/cmdline"[..], KernelServerId::ProcCmdline, proc_self_status_rights),
+        (&b"/proc/cpus"[..], KernelServerId::ProcCpus, proc_self_status_rights),
+        (&b"/proc/sched/stats"[..], KernelServerId::SchedStats, proc_self_status_rights),
     ];
     for (path, id, rights) in proc_self_binds {
         if ns.bind_kernel_server(path, id, rights).is_err() {
-            kprintln!("init: binding /proc/self/* failed");
+            kprintln!("init: binding {} failed", core::str::from_utf8(path).unwrap_or("/proc"));
             return;
         }
-    }
-
-    // `/proc/sched/stats`: a read-only snapshot. Reachability is by namespace construction, so a
-    // supervisor may omit it from a sandbox.
-    let sched_stats_binding_rights = Rights::MAP_READ | Rights::DUPLICATE | Rights::INSPECT | Rights::TRANSFER;
-    if ns.bind_kernel_server(b"/proc/sched/stats", KernelServerId::SchedStats, sched_stats_binding_rights).is_err() {
-        kprintln!("init: binding /proc/sched/stats failed");
-        return;
     }
 
     let initramfs_binding_rights = Rights::MAP_READ | Rights::DUPLICATE | Rights::INSPECT | Rights::TRANSFER;

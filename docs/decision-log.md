@@ -39383,3 +39383,36 @@ deadline claimed being counted only when a wake lands in the microseconds before
 
 No ABI hash impact: syscall numbers, the rights a handle is made with and what `sys_wait` takes and
 returns are not in it (`abi-version-hash.md`).
+
+## 2026-12-02 — Phase 7 Part A.4: the CPU count
+
+**`/proc/cpus` answers how many CPUs are online**, one decimal line, a snapshot beside
+`/proc/cmdline`; and `libsession` binds it into every session's and application's namespace, as it
+binds `/dev/entropy`, the snapshot resolved from the supervisor's root. It is what
+`std::thread::available_parallelism` will read, through libos's `system::cpus`, and what sizes
+ripgrep's walker.
+
+**The maintainer's call, of three.** An application's namespace held no `/proc`, as `libsession`
+builds every one from named members, so the plan's `/proc/sched/stats` was out of reach:
+- **Binding `/proc/sched/stats` there** would hand every application the machine's per-CPU switch,
+  steal, IPI and idle counters, a view of other processes' activity, for one number.
+- **A general query syscall** would answer in any sandbox, but as a channel outside namespace
+  construction, whose keys would accrete.
+- **A node bound in sessions** keeps the count where the rest of a program's world is. A sandbox
+  built without it reads `NotFound`, and `std` will answer `Unsupported`: one thread.
+
+**The binding carries `INSPECT` beside `MAP_READ`**, as libfs asks a file's size before it reads
+it. The session gates' first boot found the shell's `open` refused without it; the host test,
+holding the rights chosen rather than those a reader asks for, could not.
+
+**The root's bindings of machine facts are one table** in `main.rs`: `/proc/sched/stats` joined
+`/proc/cmdline` and `/proc/cpus` there, as the three share rights, which kept the file within its
+size entry.
+
+**Held by** host tests of the kernel's leaf (a line a mask, and a suffix refused), of libos's reader
+(counts, and seven kinds of text that is no count, refused), and of `libsession`'s binding and its
+rights, read back through the session's namespace; and by three boots: `boot-probe` reads it through
+libos and holds it to `/proc/sched/stats`' `cpus_online=`, `test-interactive` reads it in a serial
+session, and `check-login` in an application in the desktop, each 4 on a 4-CPU machine.
+
+No ABI hash impact: a kernel server's path is not in it.

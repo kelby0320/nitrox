@@ -358,6 +358,16 @@ pub(crate) fn login_overview_drags(qmp: &mut Qmp, session: &mut Session, st: &mu
     session.expect("desktop-shell: served Name cli")?;
     println!("  ok: `terminal` in the refitted window answered its {cols} columns");
 
+    // **And a program in a window knows the machine's four CPUs** (`-smp 4`), at `/proc/cpus`.
+    type_at_terminal(qmp, "desktop name 2 (open /proc/cpus | map { |r| r.line | parse Int } | sum)")?;
+    session.expect("desktop-shell: served Name 4")?;
+    if !session.matched_line()?.ends_with("served Name 4") {
+        return Err(format!("/proc/cpus named the desktop: {:?}", session.matched_line()?).into());
+    }
+    type_at_terminal(qmp, "desktop name 2 cli")?;
+    session.expect("desktop-shell: served Name cli")?;
+    println!("  ok: a program in a window read the machine's four CPUs at /proc/cpus");
+
     // 6k. **A window thrown at the left edge snaps to half the work area.** **Asserted against the
     //     work area, not the screen**: a table from `screen_h` would put the window under the bars.
     // **First the control**: a drag through a zone and released outside must snap nothing, and the

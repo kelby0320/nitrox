@@ -238,6 +238,12 @@ fn run_interactive_scenarios(s: &mut Session) -> R<usize> {
     s.expect("/home>")?;
     steps += 1;
 
+    // 5e. **The session knows the machine's four CPUs** (`-smp 4`), at `/proc/cpus`.
+    s.send("format(\"cpus={}\", (open /proc/cpus | map { |r| r.line | parse Int } | sum))")?;
+    s.expect("cpus=4")?;
+    s.expect("/home>")?;
+    steps += 1;
+
     // 5d'. **`time PIPELINE`**: before the value, a line saying how long it took, held to its
     //     shape — `time: `, which the typed command does not contain, then a number and a unit.
     let before = s.transcript().len();

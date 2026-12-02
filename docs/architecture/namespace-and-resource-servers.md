@@ -435,6 +435,11 @@ server's job is to *produce the right handle* for `suffix`:
 - `/dev/entropy` → the CSPRNG's char `DeviceNode` (the caller then reads it with `sys_io_submit`).
 - `/proc/self/process` → the caller's own `Process` handle; `/proc/self/status` → a
   freshly-synthesized read-only `MemoryObject` snapshot; etc.
+- `/proc/cmdline`, `/proc/cpus` and `/proc/sched/stats` → snapshots of facts about the machine, the
+  same for every reader: the boot's command line, how many CPUs are online (one decimal line), and
+  the scheduler's counters. Sessions and applications hold `/proc/cpus` alone, which `libsession`
+  binds as the snapshot it resolved from the root: a session and the applications it starts read the
+  count of the session's build, though a CPU park for good later.
 - `/dev/registry` → a snapshot of the whole device table, `/dev/registry/<id>` → that
   device's `DeviceNode` (administration Part B; the layout is
   [`device-node.md`](../spec/device-node.md) § "The registry"), `NotFound` once it has departed,

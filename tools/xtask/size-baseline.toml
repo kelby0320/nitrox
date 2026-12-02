@@ -3,7 +3,7 @@
 # by hand, in a reviewed commit of its own that says why.
 [files]
 "kernel/src/arch/x86_64/acpi.rs" = 1035
-"kernel/src/main.rs" = 1040
+"kernel/src/main.rs" = 1033
 "kernel/src/object/file_object.rs" = 1093
 "kernel/src/syscall/table.rs" = 1283
 "userspace/compositor/src/input/tests.rs" = 1716

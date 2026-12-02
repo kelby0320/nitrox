@@ -29,6 +29,8 @@ pub enum KernelServerId {
     ProcSelfStatus,
     /// `/proc/cmdline` — the command line this boot was given, as text.
     ProcCmdline,
+    /// `/proc/cpus` — how many CPUs are online, as a decimal line.
+    ProcCpus,
     /// `/initramfs/<path>` — a boot CPIO file, as a read-only [`MemoryObject`] copy.
     Initramfs,
     /// `/dev/input/raw/<n>` — the `n`-th raw input device (`0` keyboard, `1` mouse).
@@ -73,6 +75,7 @@ pub fn dispatch(id: KernelServerId, suffix: &[u8], requested: Rights) -> OpStatu
         KernelServerId::ProcSelfNamespace => proc_self_namespace(suffix, requested),
         KernelServerId::ProcSelfStatus => proc_self_status(suffix, requested),
         KernelServerId::ProcCmdline => proc_cmdline(suffix, requested),
+        KernelServerId::ProcCpus => proc_cpus(suffix, requested),
         KernelServerId::Initramfs => initramfs_server(suffix, requested),
         KernelServerId::BlockDevice => block_device_server(suffix, requested),
         KernelServerId::RawInput => raw_input_server(suffix, requested),
@@ -149,6 +152,22 @@ fn proc_cmdline(suffix: &[u8], _requested: Rights) -> OpStatus {
         return OpStatus::Rejected(KError::NotFound);
     }
     match MemoryObject::try_new_filled(crate::cmdline::line().as_bytes()) {
+        Ok(obj) => complete_with_memobj(obj),
+        Err(_) => OpStatus::Rejected(KError::OutOfMemory),
+    }
+}
+
+/// `/proc/cpus` — a **leaf**: how many CPUs are in the online set, which a CPU parked for good has
+/// left (`sched::online_mask`), a decimal line in a [`MemoryObject`] snapshot.
+fn proc_cpus(suffix: &[u8], _requested: Rights) -> OpStatus {
+    if !suffix.is_empty() {
+        return OpStatus::Rejected(KError::NotFound);
+    }
+    let text = match crate::kformat!("{}\n", crate::sched::online_mask().count_ones()) {
+        Ok(t) => t,
+        Err(_) => return OpStatus::Rejected(KError::OutOfMemory),
+    };
+    match MemoryObject::try_new_filled(text.as_bytes()) {
         Ok(obj) => complete_with_memobj(obj),
         Err(_) => OpStatus::Rejected(KError::OutOfMemory),
     }
@@ -479,16 +498,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn proc_cpus_answers_the_cpus_online_as_a_line() {
+        use crate::mm::heap;
+        use crate::object::MemoryObject;
+
+        init_global_heap();
+        for (mask, text) in [(0b1u64, &b"1\n\0"[..]), (0b1011, b"3\n\0"), (0xff, b"8\n\0")] {
+            crate::sched::force_online_for_test(mask);
+            let OpStatus::Completed(obj) = dispatch(KernelServerId::ProcCpus, b"", Rights::MAP_READ) else {
+                panic!("mask {mask:#b}: not answered");
+            };
+            let m = obj.downcast_ref::<MemoryObject>().unwrap();
+            let base = (m.frames()[0].phys().as_u64() + heap::hhdm_offset()) as *const u8;
+            for (i, &want) in text.iter().enumerate() {
+                // SAFETY: a live MemoryObject's frame is HHDM-reachable; read within its page.
+                assert_eq!(unsafe { *base.add(i) }, want, "mask {mask:#b}, byte {i}");
+            }
+        }
+    }
+
     // The `/proc/self/*` leaves reject a non-empty suffix before any scheduler access; their
     // success arms need a running syscall context and are covered by the QEMU selftest.
     #[test]
     fn proc_self_leaves_reject_non_empty_suffix() {
+        // A heap, so a leaf that went on past its suffix answers rather than failing to allocate.
+        init_global_heap();
         for id in [
             KernelServerId::ProcSelfProcess,
             KernelServerId::ProcSelfThread,
             KernelServerId::ProcSelfNamespace,
             KernelServerId::ProcSelfStatus,
             KernelServerId::ProcCmdline,
+            KernelServerId::ProcCpus,
         ] {
             match dispatch(id, b"sub", Rights::empty()) {
                 OpStatus::Rejected(KError::NotFound) => {}
