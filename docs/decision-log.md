@@ -39416,3 +39416,34 @@ libos and holds it to `/proc/sched/stats`' `cpus_online=`, `test-interactive` re
 session, and `check-login` in an application in the desktop, each 4 on a 4-CPU machine.
 
 No ABI hash impact: a kernel server's path is not in it.
+
+## 2026-12-02 — Phase 7 Part B.1: our toolchain
+
+**`cargo xtask toolchain` assembles `nitrox`**, the pinned nightly with its `rust-src` library
+patched from `tools/std/`, in `tools/build-cache/toolchain/`, and links it with rustup:
+`cargo +nitrox`. The one patch puts `nitrox` on `std`'s `build.rs` list, so `std` is not
+`restricted_std` there and no ported crate needs a `#![feature]`.
+
+**Hard links, not the plan's copies**, for everything but the source. Measured: `rustc` finds its
+sysroot from where its driver library was loaded, which through symbolic links is the stock
+toolchain, as the plan said, and through hard links is ours. On one filesystem the links cost
+nothing; a file a link is refused, on another, is copied. **The source is copied** (82 MB) and then
+patched, as a write through a hard link would change the stock toolchain's file. The documentation,
+921 MB, is left out. The whole assembly takes under a second, **so CI is not to cache it**: it
+assembles on every run, which also fails a nightly bump a patch no longer fits.
+
+**A patch is proven by its files.** `tools/build-cache` is inside this repository, where `git apply`
+takes a patch's paths from the repository's root, applies nothing and exits 0. The assembly sets
+`GIT_CEILING_DIRECTORIES` so git finds no repository, and requires every file a patch names to have
+changed. A reverse apply, tried first as the proof, passed as silently, for the same reason.
+
+**`std` does not build yet**, stock or patched: seven of its `sys` modules have no arm for `nitrox`
+(the locks, the allocator, randomness, I/O errors, thread-local keys). That platform layer is
+Part B.2's.
+
+**Held by** host tests of the assembly from a fixture inside the repository (links, the copied and
+patched source, a file overlaid on one the stock has, the documentation left out, a refused link
+copied, a failed patch leaving the last assembly, the stamp, a patch's files by its headers), and by
+CI's run against the installed nightly. Controls: the ceiling removed fails on the files' proof,
+and with the proof removed too on the content; the source hard-linked fails the copy check; a hunk's
+`+++ b/` line taken for a header fails; and four more.

@@ -54,6 +54,14 @@ thing to catch in review** — it makes CI resolve something nobody tested.
   host renders both schemes and a boot proves one. It is not a violation of this rule, and wiring
   it into a gate would need a guest that draws it.
 
+## `tools/std/`, our `std` patch
+
+The pinned nightly's `library/` as ported programs build it
+([`toolchain.md`](../docs/architecture/toolchain.md)): `patches/` holds one `git diff` a change,
+with its `diff --git` header, applied in name order, and `library/` new files whole. **Never edit
+`tools/build-cache/toolchain/`**: its files are hard links to the stock toolchain's. A nightly bump
+redoes the patches; CI's `cargo xtask toolchain` fails on one that no longer applies.
+
 ## Tests
 
 `cargo xtask test` runs the tools workspace first, so anything with a `#[test]` here is in the

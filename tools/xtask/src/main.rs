@@ -39,6 +39,7 @@ mod session;
 mod shot;
 mod syscall_counts;
 mod throughput;
+mod toolchain;
 mod usb;
 
 use bench::*;
@@ -476,6 +477,7 @@ fn main() -> ExitCode {
         Some("check-irq-scope") => cmd_check_irq_scope(),
         Some("abi-sync-check") => cmd_abi_sync_check(),
         Some("fetch-limine") => cmd_fetch_limine().map(|_| ()),
+        Some("toolchain") => toolchain::cmd_toolchain(),
         Some("clean") => cmd_clean(),
         Some("help") | Some("--help") | Some("-h") | None => {
             help::print_help();

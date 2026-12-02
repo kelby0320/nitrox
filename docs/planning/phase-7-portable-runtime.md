@@ -6,7 +6,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
-Part A is built.**
+Part A is built; B.1 2026-12-02.**
 
 ---
 
@@ -214,6 +214,18 @@ session's and application's from named members. The maintainer's call:
 - **The no-nightly rule is unchanged.** The patch is the toolchain's: `std`'s own source uses
   nightly features, as it always has. `check-nightly` reads `kernel/` and `userspace/`, which
   still hold no `#![feature]`.
+
+**Built 2026-12-02** ([`toolchain.md`](../architecture/toolchain.md)). Where it departs:
+- **Hard links, not copies**, for all but the source: measured, `rustc` through symbolic links finds
+  the stock sysroot, as the plan said, and through hard links its own, which cost nothing on one
+  filesystem. The source is copied and patched, as a write through a link would patch the stock.
+- **Not cached in CI**: the assembly takes under a second, so CI runs it every time, which also
+  fails a nightly bump a patch no longer fits.
+- **`std` does not build yet.** With `nitrox` on `build.rs`'s list, as the one patch has it, `std`
+  stops at seven `sys` modules with no arm for it (the locks, the allocator, randomness, I/O errors,
+  thread-local keys), stock as patched: the platform layer is B.2's.
+- **A patch is proven by its files**: inside this repository `git apply` applies nothing and
+  succeeds, unless kept from finding it, so every file a patch names must change.
 
 ### B.2 The target, and what `std` stands on
 
