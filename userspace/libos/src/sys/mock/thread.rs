@@ -65,30 +65,44 @@ pub fn tls_base() -> u64 {
     with(|m| m.tls_base)
 }
 
-/// A wait on a word, as [`wait`](super::super::wait)'s: it ends by a wake [`wake_next_wait_on`] left
-/// for it, and else the model's clock goes to the deadline.
+/// A wait on a word, in the kernel's order: a word that differs, a poll, then a wake
+/// [`wake_next_wait_on`] left for this word, or the deadline.
 pub fn wait_word(word: &AtomicU32, expected: u32, deadline: u64) -> i64 {
     with(|m| {
+        m.waits += 1;
+        assert!(m.waits < 10_000, "a loop of waits that never ends");
+        if word.load(Ordering::Relaxed) != expected {
+            return libkern::abi::WAIT_WORD as i64;
+        }
+        if deadline == 0 {
+            return e(KError::WouldBlock);
+        }
         if let Some(r) = m.fail_wait.take() {
             return r;
         }
-        let ended = word.load(Ordering::Relaxed) != expected || m.wake_next.take() == Some(word.as_ptr() as u64);
-        match deadline {
-            _ if ended => libkern::abi::WAIT_WORD as i64,
-            0 => e(KError::WouldBlock),
-            u64::MAX => panic!("a wait for ever on a word no thread wakes"),
-            at => {
-                m.clock = m.clock.max(at);
-                e(KError::TimedOut)
-            }
+        pass_time(m);
+        deliver_later(m);
+        if m.wake_next == Some(word.as_ptr() as u64) {
+            m.wake_next = None;
+            return libkern::abi::WAIT_WORD as i64;
         }
+        if deadline == u64::MAX {
+            panic!("a wait for ever on a word no thread wakes");
+        }
+        m.clock = m.clock.max(deadline);
+        e(KError::TimedOut)
     })
 }
 
-/// A wake, kept to be read back.
+/// A wake, kept to be read back, or refused as [`fail_next_wake`](super::fail_next_wake) says.
 pub fn wake(word: &AtomicU32, count: u64) -> i64 {
-    with(|m| m.woken.push((word.as_ptr() as u64, count)));
-    0
+    with(|m| match m.fail_wake.take() {
+        Some(r) => r,
+        None => {
+            m.woken.push((word.as_ptr() as u64, count));
+            0
+        }
+    })
 }
 
 /// Wake the next wait on a word, if it is on `word`.

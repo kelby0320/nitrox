@@ -179,6 +179,9 @@ pub const MAX_WAIT_HANDLES: usize = 32;
 /// a wake, or by not holding what was expected.
 pub const WAIT_WORD: u64 = 0x1_0000_0000;
 
+/// The expected value for which a test kernel holds a wait's window open (`wait-word-gate`).
+pub const WAIT_WORD_WIDENED: u32 = 0x5749_4445;
+
 /// Bytes one `sys_wait` writes per signaled handle (an `IoResult`).
 pub const WAIT_RESULT_SIZE: usize = 24;
 

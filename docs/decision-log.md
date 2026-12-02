@@ -39303,11 +39303,14 @@ the one access to user memory made with a lock held, and it may fault:
 - **Its fault is never served.** An exception-table entry gained a third word, whether a page not
   present may be paged in and the access retried: 1 at the two copies, 0 at the word load, whose
   fault is recovered before the handler takes a lock. Served, the handler would take `SCHED` again.
-- **The wait then lets `SCHED` go, pages the word in, and begins again.** What serves a fault is no
-  longer the `#PF` handler's: `Process::page_in`, which both call. One that cannot be paged in is
-  `FaultFromUser`. A file's page not resident is waited for, with neither the deadline nor a handle
-  ending that: the thread would wait so if it touched the word itself, and the alternative was to
-  fail a wait on a valid mapping whose page had been let go.
+- **The wait then lets `SCHED` go, pages the word in where nothing has to wait, and begins again.**
+  What serves a fault is no longer the `#PF` handler's: `Process::page_in`, which both call. One
+  that cannot be paged in is `FaultFromUser`.
+- **A file's page the cache does not hold ends the wait at once, unread** (`WAIT_WORD`, beside the
+  handles signaled), as a word that differs does: the caller looks at its word again, as `std`'s
+  locks all do, and that look reads the page in (the maintainer's call, on the review's finding 1).
+  Waiting for the fill in the syscall was built first, and no deadline, poll, handle or exit ended
+  it; a fault for a valid mapping whose page had been let go was the third way.
 - **Not the other ways**: translating the address takes the address space's plain lock under `SCHED`,
   which a tick can interrupt elsewhere; a check before the lock loses a wake.
 
@@ -39332,3 +39335,6 @@ twice: by two CPUs taking 8,000 turns, and by 50 wakes put in the window between
 its sleep, which a test kernel holds open a millisecond on request (`wait-word-gate`). **A wake
 meeting a deadline** is put around the tick 150 times, and each wait's answer must agree with the
 count of the wake that met it.
+
+No ABI hash impact: syscall numbers, `sys_wait`'s arguments and what it returns are not in it
+(`abi-version-hash.md`), nor is the exception table, which only the kernel reads.

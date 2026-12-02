@@ -60,10 +60,17 @@ pub struct Recovery {
     pub serve: bool,
 }
 
+impl Recovery {
+    /// Whether the fault, on a page `present` or not, may be served before it is recovered.
+    pub fn serves(&self, present: bool) -> bool {
+        self.serve && !present
+    }
+}
+
 /// Search the exception table for `fault_pc`; its [`Recovery`] on a match.
 /// Only a fault on a user address, `fault_addr`, recovers.
 ///
-/// A linear scan: one entry per primitive, and it runs only on the rare faulting path.
+/// A linear scan, an entry each place a primitive is inlined, on the rare faulting path.
 pub fn lookup_recovery(fault_pc: u64, fault_addr: u64) -> Option<Recovery> {
     // SAFETY: the linker provides matching `__start_user_access_table`
     // and `__stop_user_access_table` symbols, both within the kernel
@@ -305,7 +312,11 @@ mod tests {
     fn a_site_is_served_only_if_its_entry_says() {
         let table = [entry(0x1000, 0xA000), ExtableEntry { serve: 0, ..entry(0x2000, 0xB000) }];
         assert_eq!(lookup_recovery_in(&table, 0x1000, USER), served(0xA000));
-        assert_eq!(lookup_recovery_in(&table, 0x2000, USER), Some(Recovery { pc: 0xB000, serve: false }));
+        let held = lookup_recovery_in(&table, 0x2000, USER);
+        assert_eq!(held, Some(Recovery { pc: 0xB000, serve: false }));
+        assert!(served(0xA000).unwrap().serves(false), "a page not present");
+        assert!(!served(0xA000).unwrap().serves(true), "a protection");
+        assert!(!held.unwrap().serves(false), "a site reached with a lock held");
     }
 
     /// **A word is loaded with a lock held**, as no copy is, and a fault on it is an answer.

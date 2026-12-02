@@ -249,8 +249,8 @@ impl AddressSpace {
     }
 
     /// Resolve a page fault at `addr` for `access` against this (currently loaded) address space.
-    /// Called from the arch `#PF` handler for a **not-present** fault from ring 3, or from a kernel
-    /// copy of user memory, mid-syscall, which holds no lock.
+    /// Reached through `Process::page_in` for a **not-present** fault from ring 3 or a kernel copy of
+    /// user memory, and for a wait's word, each with no lock held.
     ///
     /// For an [`Anonymous`](Backing::Anonymous) VMA permitting the access, allocates and zeroes
     /// a frame, installs the leaf PTE and flushes that page's stale not-present TLB entry. The

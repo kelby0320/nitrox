@@ -167,7 +167,7 @@ store carries a package a release image does not. The gates also assert differen
 ## The `test-harness` feature
 
 `test-qemu` builds the kernel with the **`test-harness`** cargo feature
-(`= ["selftest", "ps2-hold-gate", "wait-word-gate"]`),
+(`= ["selftest", "ps2-hold-gate"]`),
 which is distinct from `selftest` because it changes *terminal* behavior. No userspace program
 takes either: `init` was the last, until Phase 5 Part C.1 turned its one test-only branch into
 manifest data. What a test image's userspace does differently comes from its data — declarations,
@@ -203,13 +203,14 @@ that reason; the registry says what each one is. The two modes differ in:
 `arch::debug_exit`, and the panic-handler exit path only exist under it — there is
 no emulator-exit backdoor in a shipping build, and it is not in the ABI hash.
 
-**It also implies `wait-word-gate`**, a gate hook rather than a mode: a `sys_wait` whose expected
-value is `0x5749_4445` is held for a millisecond between the kernel's read of its word and the wait's
+**`selftest` implies `wait-word-gate`**, so every kernel `boot-probe` runs on has it, the
+`--selftest` images' too: a gate hook rather than a mode. A `sys_wait` whose expected value is
+`0x5749_4445` is held for a millisecond between the kernel's read of its word and the wait's
 registration, both under `SCHED`. `boot-probe` puts a wake in that window and requires every wait
 woken; at the window's natural width only chance puts one there.
 
-**And `ps2-hold-gate`**, another: an F9 press makes the PS/2 driver read nothing from the i8042 for
-300 ms. Nothing else presses F9, and a kernel without the feature has no hold at all.
+**`test-harness` also implies `ps2-hold-gate`**, another: an F9 press makes the PS/2 driver read
+nothing from the i8042 for 300 ms. Nothing else presses F9, and a kernel without the feature has no hold at all.
 
 **A button waits until QEMU holds no pointer input, before it and after** (`Qmp::settle` in
 `tools/xtask`). QEMU's PS/2 mouse queues sixteen bytes, four packets, and holds what does not fit

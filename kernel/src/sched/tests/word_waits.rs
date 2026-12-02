@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::arch::user_access::FAIL_LOADS;
-use crate::sched::words::{WordWaiters, wake_word_in};
+use crate::sched::words::{WordWaiters, wake_running_process, wake_word_in};
 use core::sync::atomic::AtomicU32;
 
 /// A wait of `pid`'s thread `tid` on `word`, blocked as [`wait`] blocks it, beside `objs`.
@@ -242,4 +242,22 @@ fn every_thread_the_cap_admits_can_wait_on_a_word() {
     }
     assert_eq!(wake_word_in(&mut st, 7, at(&a), u64::MAX), MAX_THREADS as u64);
     assert_eq!((st.words.len(), st.blocked.len()), (0, 0));
+}
+
+/// **A wake is the waking thread's process's**: the one `g` runs.
+#[test]
+fn a_wake_is_its_callers_processes() {
+    let mut st = state();
+    let a = AtomicU32::new(5);
+    let w = word_at(&a, 5);
+    let other = blocked_on(&mut st, (1, 8), &w, &[], u64::MAX);
+    let mine = blocked_on(&mut st, (2, 7), &w, &[], u64::MAX);
+    *st.cur_slot() = Some(inert_user_ref(3, 7));
+    assert_eq!(wake_running_process(&mut st, at(&a), u64::MAX), 1);
+    let me = st.cur_slot().take();
+    drop(me);
+    assert!(woken(&answer(&mut st, &mine, &w, &[])));
+    assert_eq!(st.blocked.len(), 1);
+    assert_eq!(st.blocked[0].tid(), other.tid());
+    st.blocked = thread_list().unwrap();
 }

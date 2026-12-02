@@ -215,6 +215,7 @@ const ABI_FAMILIES: &[AbiFamily] = &[
 const ABI_PAIRS: &[(&str, &str, &str, &str)] = &[
     ("kernel/src/object/thread.rs", "MAX_WAIT_HANDLES", "userspace/libkern/src/abi.rs", "MAX_WAIT_HANDLES"),
     ("kernel/src/libkern/io_result.rs", "WAIT_WORD", "userspace/libkern/src/abi.rs", "WAIT_WORD"),
+    ("kernel/src/libkern/io_result.rs", "WAIT_WORD_WIDENED", "userspace/libkern/src/abi.rs", "WAIT_WORD_WIDENED"),
     ("kernel/src/libkern/ipc.rs", "IPC_HANDLE_MAX", "userspace/libkern/src/abi.rs", "IPC_HANDLE_MAX"),
     ("kernel/src/libkern/ipc.rs", "IPC_MAX_QUEUE_DEPTH", "userspace/libkern/src/abi.rs", "IPC_MAX_QUEUE_DEPTH"),
     ("kernel/src/rsproto.rs", "FORGET_LEN", "userspace/librsproto/src/file.rs", "FORGET_REQUEST_LEN"),

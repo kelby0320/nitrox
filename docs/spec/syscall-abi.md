@@ -247,10 +247,13 @@ arrays are not looked at. **The word is read under the lock that blocks the thre
   only the waiters of the process that wakes it.
 - **Who may wake it spuriously**: anyone in the process, by a wake of the same address for another
   reason, so a waiter looks at its word again.
-- **A word whose page is not present is paged in, and the wait begins again.** A file's page not
-  resident is waited for, as the thread's own access would wait, and neither `deadline` nor a handle
-  ends that. One nothing pages in (no mapping, a guard page, a fill that fails, no memory for it) is
-  `FaultFromUser`, whatever the handles hold.
+- **A word whose page is not present is paged in, and the wait begins again**, where nothing has to
+  wait: anonymous memory, or a file's page the cache holds. **A file's page the cache does not hold
+  ends the wait at once**, `WAIT_WORD` set beside the handles signaled, as a word that differs does:
+  the caller's look at its word reads the page in. One nothing pages in (no mapping, a guard page, no
+  memory for it) is `FaultFromUser`, whatever the handles hold.
+- **A wake counted for the thread is reported** even where the handles signaled beside it cannot be
+  written to `results`: `WAIT_WORD` alone, the handles left to the next wait.
 - **Refused**: a misaligned word, an `expected` past 32 bits, or a non-zero one with no word
   (`InvalidArgument`); a word outside the user half (`FaultFromUser`).
 

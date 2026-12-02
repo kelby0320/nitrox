@@ -33,7 +33,9 @@ pub(super) fn ready_woken(g: &mut SchedState, r: Ref<Thread>) {
 /// holding what was expected.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Fired {
+    /// The objects signaled, by slot.
     pub objs: [bool; MAX_WAIT_HANDLES],
+    /// Whether the word did.
     pub word: bool,
 }
 

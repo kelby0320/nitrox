@@ -271,7 +271,7 @@ fn pf_dispatch(f: &mut ExceptionFrame) {
         // A kernel copy met a page not yet faulted in: served where nothing waits, and the copy
         // retried. No copy holds a lock (`user_access`), and a site that may is not served.
         // TODO(copy-fault-oom): one with no memory to back it is recovered as a bad address.
-        if recovery.serve && !present && try_fault_in(cr2, f.error_code, false) {
+        if recovery.serves(present) && try_fault_in(cr2, f.error_code, false) {
             return;
         }
         f.rip = recovery.pc;
@@ -312,7 +312,8 @@ fn try_fault_in(cr2: u64, error_code: u64, may_wait: bool) -> bool {
     } else {
         FaultAccess::Read
     };
-    crate::sched::current_process().is_some_and(|p| p.page_in(VirtAddr::new(cr2), access, may_wait))
+    let paged = crate::sched::current_process().map(|p| p.page_in(VirtAddr::new(cr2), access, may_wait));
+    paged == Some(crate::object::process::PageIn::Retry)
 }
 
 // --- Timer IRQ stub (vector 0x20) ---

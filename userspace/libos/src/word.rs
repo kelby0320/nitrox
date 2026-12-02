@@ -42,10 +42,12 @@ mod tests {
     #[test]
     fn a_wait_is_ended_by_a_wake_of_its_word_or_by_its_deadline() {
         let (word, other) = (AtomicU32::new(0), AtomicU32::new(0));
-        let later = Deadline::at(crate::time::now().unwrap() + 5);
+        let later = || Deadline::at(crate::time::now().unwrap() + 5);
         mock::wake_next_wait_on(&other);
-        assert_eq!(wait(&word, 0, later).ok(), Some(false), "another word's wake");
+        assert_eq!(wait(&word, 0, later()).ok(), Some(false), "another word's wake");
+        assert_eq!(wait(&other, 0, later()).ok(), Some(true), "left for it");
         mock::wake_next_wait_on(&word);
+        assert_eq!(wait(&word, 0, Deadline::POLL).ok(), Some(false), "a poll waits for no wake");
         assert_eq!(wait(&word, 0, Deadline::NEVER).ok(), Some(true));
     }
 
@@ -61,5 +63,7 @@ mod tests {
         let word = AtomicU32::new(0);
         mock::fail_next_wait(KError::FaultFromUser as i64);
         assert_eq!(wait(&word, 0, Deadline::NEVER).err().map(|e| e.code()), Some(KError::FaultFromUser));
+        mock::fail_next_wake(KError::InvalidArgument as i64);
+        assert_eq!(wake(&word, 1).err().map(|e| e.code()), Some(KError::InvalidArgument));
     }
 }

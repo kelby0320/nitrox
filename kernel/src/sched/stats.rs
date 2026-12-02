@@ -56,8 +56,9 @@ pub struct Snapshot {
     pub reaper_closed: u64,
     /// Handles closed by processes in their own exit syscall (exit-context teardown).
     pub exit_closed: u64,
-    /// Waits on a word that blocked, and waiters a wake ended.
+    /// Waits on a word that blocked.
     pub word_waits: u64,
+    /// Waiters a wake ended.
     pub word_wakes: u64,
 }
 

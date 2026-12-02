@@ -20,6 +20,17 @@ std::thread_local! {
     pub(crate) static MADE_WITH: core::cell::Cell<SysCaps> = const { core::cell::Cell::new(SysCaps::empty()) };
 }
 
+/// What [`Process::page_in`] came to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PageIn {
+    /// The access may be tried again: the page is there, or the mapping moved meanwhile.
+    Retry,
+    /// A file's page that only a fill would bring in, and the caller may not wait for one.
+    Unread,
+    /// Nothing pages it in: no mapping, a protection, a fill that failed, or no memory.
+    Refused,
+}
+
 /// A process kernel object (`#[repr(C)]`, [`KObjectHeader`] first).
 #[repr(C)]
 pub struct Process {
@@ -133,31 +144,34 @@ impl Process {
         self.address_space.as_ref()
     }
 
-    /// Page in what a mapping puts at `addr`: `true` iff the access may be tried again, as it was, or
-    /// the mapping moved meanwhile. For the process whose thread runs, **with no lock held**. A file's
-    /// page not resident is filled only if `may_wait`, the thread parked on the fill.
-    pub fn page_in(&self, addr: VirtAddr, access: FaultAccess, may_wait: bool) -> bool {
+    /// Page in what a mapping puts at `addr`, for the process whose thread runs, **with no lock
+    /// held**. A file's page not resident is filled only if `may_wait`, the thread parked on the fill.
+    pub fn page_in(&self, addr: VirtAddr, access: FaultAccess, may_wait: bool) -> PageIn {
         let Some(asp) = self.address_space() else {
-            return false;
+            return PageIn::Refused;
         };
         match asp.fault_in(addr, access) {
-            FaultIn::Mapped => true,
+            FaultIn::Mapped => PageIn::Retry,
             // Each step a fresh hold of the address space's lock, never nested with the file cache's.
             FaultIn::FileBacked => {
                 let Some((file_obj, index)) = asp.file_backing(addr) else {
-                    return false;
+                    return PageIn::Refused;
                 };
                 // Held from fetching the frame until its PTE is in, so no `IO_NOCACHE` lets it go.
                 let running = file_obj.running();
                 let frame = match may_wait {
                     true => FileObject::fault_in_page(&file_obj, index),
-                    false => file_obj.resident_page(index),
+                    false => match file_obj.resident_page(index) {
+                        Some(frame) => Some(frame),
+                        None => return PageIn::Unread,
+                    },
                 };
-                frame.is_some_and(|frame| {
-                    asp.map_file_page(addr, &file_obj, index, frame, &running) != FilePage::NoMemory
-                })
+                match frame.map(|frame| asp.map_file_page(addr, &file_obj, index, frame, &running)) {
+                    Some(FilePage::Mapped | FilePage::Changed) => PageIn::Retry,
+                    _ => PageIn::Refused,
+                }
             }
-            _ => false,
+            _ => PageIn::Refused,
         }
     }
 
@@ -291,12 +305,13 @@ mod tests {
         assert!(asp.map_file(at(6), Protection::USER, file, 0).is_ok());
         let p = Process::try_new_user(9, asp, crate::libkern::SysCaps::empty()).unwrap();
         let paged = |n: u64, access| p.page_in(VirtAddr::new(n * page + 8), access, false);
-        assert!(paged(4, FaultAccess::Read), "anonymous memory");
+        assert_eq!(paged(4, FaultAccess::Read), PageIn::Retry, "anonymous memory");
         assert!(p.address_space().unwrap().translate(VirtAddr::new(4 * page)).is_some());
-        assert!(!paged(4, FaultAccess::Write), "not for an access the mapping forbids");
-        assert!(!paged(5, FaultAccess::Read), "no mapping");
-        assert!(!paged(6, FaultAccess::Read), "a file's page it would have to wait for");
-        assert!(!Process::try_new(7).unwrap().page_in(VirtAddr::new(page), FaultAccess::Read, true));
+        assert_eq!(paged(4, FaultAccess::Write), PageIn::Refused, "not for an access the mapping forbids");
+        assert_eq!(paged(5, FaultAccess::Read), PageIn::Refused, "no mapping");
+        assert_eq!(paged(6, FaultAccess::Read), PageIn::Unread, "a file's page it would have to wait for");
+        let none = Process::try_new(7).unwrap().page_in(VirtAddr::new(page), FaultAccess::Read, true);
+        assert_eq!(none, PageIn::Refused);
     }
 
     #[test]

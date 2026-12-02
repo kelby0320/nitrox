@@ -252,8 +252,8 @@ This is sound:
   word a thread waits on (`load_user_word`). Its exception-table entry says it is not
   served, so its fault is recovered before the handler takes any lock: served, it would
   take `SCHED` again, through `current_process()`. The wait lets `SCHED` go, pages the word
-  in with nothing held (`Process::page_in`, which is all the handler itself does), and
-  starts again.
+  in with nothing held where nothing has to wait (`Process::page_in`, as the handler
+  does for a copy), and starts again.
 
 The faulting address space **is live in the MMU**, so `fault_in` flushes the
 faulted page's stale not-present TLB entry after installing the PTE (unlike the

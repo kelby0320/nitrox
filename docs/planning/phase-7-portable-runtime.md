@@ -154,8 +154,9 @@ move with them.
 - **The load's exception-table entry says it is never served**, a third word each entry gained, and
   what serves a fault moved from the `#PF` handler to `Process::page_in`, which the wait calls with
   the lock let go.
-- **A file's page not resident is waited for**, as the thread's own access would be, and neither the
-  deadline nor a handle ends that.
+- **A file's page not resident is not read**, the plan's "faults the page in" aside: the wait ends at
+  once, unread, and the caller's look at its word reads it (the maintainer's call, the review's
+  finding 1). Nothing in a syscall waits on a device, and a poll stays a poll.
 - **libos has `word::wait` and `word::wake`**, over an `AtomicU32`.
 
 ### A.3 A thread's end, waitable

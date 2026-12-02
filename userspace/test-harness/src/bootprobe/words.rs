@@ -3,8 +3,8 @@
 use super::*;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use libkern::KError;
-use libkern::abi::{KIND_CHILD_EXITED, USER_VIRT_END, WAIT_WORD};
-use libos::{MapReadWrite, Memory, Notify, Timer, fs, thread, word};
+use libkern::abi::{KIND_CHILD_EXITED, USER_VIRT_END, WAIT_WORD, WAIT_WORD_WIDENED as WIDENED};
+use libos::{MapReadWrite, Memory, Notify, Timer, thread, word};
 use refused::words::{wait_raw, wake_raw};
 
 /// `test-stage`'s children, by `arg0`.
@@ -13,8 +13,8 @@ const WORD_APART: u64 = 0x574f_0002;
 /// What `WORD_FOREVER` exits with, as no other child does.
 const WORD_FOREVER_STATUS: i32 = 0x574f;
 
-/// The expected value the kernel's `wait-word-gate` widens a wait's window for.
-const WIDENED: u32 = 0x5749_4445;
+/// A file of four pages the image carries and nothing reads.
+const LICENCE: &str = "/system/licenses/libm/LICENSE.txt";
 
 fn code(e: KError) -> i64 {
     i64::from(e.as_i32())
@@ -97,10 +97,11 @@ pub(super) fn a_wait_looks_at_its_word_test() -> bool {
     verdict_line(WHAT, None)
 }
 
-/// **A word whose page is not there is paged in and looked at**, anonymous memory's or a file's, the
-/// file's waiting for its fill; one nothing pages in is refused, and not waited on.
+/// **A word whose page is not there is paged in and looked at**: anonymous memory's, and a file's
+/// held already; one a device would have to read ends the wait unread, and one nothing pages in is
+/// refused.
 pub(super) fn a_word_is_paged_in_test(root: Root<'_>) -> bool {
-    const WHAT: &[u8] = b"a word not faulted in is paged in to be waited on";
+    const WHAT: &[u8] = b"a word not faulted in is paged in to be waited on, unless a device must read it";
     let fail = |why: &[u8]| verdict_line(WHAT, Some(why));
     let here = 0u8;
     let below = (core::ptr::addr_of!(here) as u64 - 5 * (1 << 20)) & !(PAGE - 1);
@@ -112,32 +113,37 @@ pub(super) fn a_word_is_paged_in_test(root: Root<'_>) -> bool {
         return fail(b"an untouched stack page's word was not waited on");
     }
 
-    let path = "/system/a2word";
-    let Ok(file) = block_on(fs::create::<_, MapReadWrite>(root, path, 3 * PAGE, RW)) else {
-        return fail(b"no file");
+    let Ok(file) = lookup::<File, MapRead, _>(root, LICENCE, Rights::MAP_READ) else {
+        return fail(b"no licence to read");
     };
-    let (Ok(map), Some((mine, _its))) = (file.map(3 * PAGE as usize), channel()) else {
-        return fail(b"the file was not mapped");
-    };
+    let Ok(map) = file.map(3 * PAGE as usize) else { return fail(b"the file was not mapped") };
     let base = map.as_ptr() as u64;
+    let at = base + 2 * PAGE;
+    for deadline in [0, clock_ns() + 5_000 * MS, u64::MAX] {
+        if wait_raw(&[], &mut [], deadline, at, 0) != WAIT_WORD as i64 {
+            return fail(b"a wait on a word a device would have to read did not end unread");
+        }
+    }
+    let Some((mine, _its)) = channel() else { return fail(b"no channel") };
     // SAFETY: a page of a mapping held to the end of this function, and any bytes are a `Msg`;
-    // nothing here reads it, so its first touch is the kernel's.
-    let copied = mine.send(unsafe { &*((base + PAGE) as *const Msg) }, &mut libos::Carried::new());
-    if copied.err().map(|e| e.code()) != Some(KError::FaultFromUser) {
-        return fail(b"the file's page was there already");
+    // nothing reads it here, so a copy finds it as the waits left it.
+    let unread = mine.send(unsafe { &*(at as *const Msg) }, &mut libos::Carried::new());
+    if unread.err().map(|e| e.code()) != Some(KError::FaultFromUser) {
+        return fail(b"a wait read the page in");
     }
-    if wait_raw(&[], &mut [], clock_ns() + 20 * MS, base + PAGE + 8, 0) != code(KError::TimedOut) {
-        return fail(b"a file's page not resident was not filled and waited on");
+    let mut bytes = [0u8; 4];
+    if map.read_into(2 * PAGE as usize, &mut bytes).is_err() {
+        return fail(b"the word could not be read");
     }
-    if wait_raw(&[], &mut [], u64::MAX, base + 2 * PAGE, 1) != WAIT_WORD as i64 {
-        return fail(b"a file's word is not 0");
+    let word = u64::from(u32::from_le_bytes(bytes));
+    if wait_raw(&[], &mut [], clock_ns() + 20 * MS, at, word) != code(KError::TimedOut) {
+        return fail(b"a word read in was not waited on");
     }
 
-    let unmapped = base + PAGE;
-    drop(map);
-    // The page below a mapping placed anywhere, as a stack's guard is.
+    // The page below a mapping placed anywhere, as a stack's guard is; and the file's, let go.
     let Some((_held, above)) = shared_page() else { return fail(b"no page") };
-    let guard = above.as_ptr() as u64 - PAGE;
+    let (guard, unmapped) = (above.as_ptr() as u64 - PAGE, base);
+    drop(map);
     for at in [unmapped, guard, PAGE] {
         for deadline in [0, u64::MAX] {
             if wait_raw(&[], &mut [], deadline, at, 0) != code(KError::FaultFromUser) {
@@ -156,13 +162,16 @@ static WAKER: AtomicU64 = AtomicU64::new(0);
 static LOST: AtomicU64 = AtomicU64::new(0);
 static FINISHED: AtomicU64 = AtomicU64::new(0);
 static BOTH: AtomicU64 = AtomicU64::new(0);
+/// What a waker counted: wakes that ended a wait, and those that waited for its window.
+static MET: AtomicU64 = AtomicU64::new(0);
+static HELD: AtomicU64 = AtomicU64::new(0);
 
 /// All of the above at 0, for the next test.
 fn fresh() {
     for word in [&WORD, &TURN] {
         word.store(0, Ordering::Release);
     }
-    for count in [&ROUND, &ANSWERED, &WAKER, &LOST, &FINISHED, &BOTH] {
+    for count in [&ROUND, &ANSWERED, &WAKER, &LOST, &FINISHED, &BOTH, &MET, &HELD] {
         count.store(0, Ordering::Release);
     }
 }
@@ -208,42 +217,52 @@ extern "C" fn takes_turns(_: u64, _: u64, _: u64, mine: u64) -> ! {
     thread::exit(0)
 }
 
+/// Wake [`WORD`] once a round, into the window [`waits_widened`] holds open.
+extern "C" fn wakes_into_windows(_: u64, _: u64, _: u64, _: u64) -> ! {
+    for round in 1..=WIDE_ROUNDS {
+        while ROUND.load(Ordering::Acquire) < round {
+            core::hint::spin_loop();
+        }
+        // Past the look, short of the sleep.
+        let into = clock_ns() + MS / 5;
+        while clock_ns() < into {
+            core::hint::spin_loop();
+        }
+        WORD.store(0, Ordering::Release);
+        let woke = clock_ns();
+        MET.fetch_add(word::wake(&WORD, 1).unwrap_or(0) as u64, Ordering::AcqRel);
+        // In the window, it waited for the kernel to let its lock go.
+        HELD.fetch_add(u64::from(clock_ns() - woke > MS / 2), Ordering::AcqRel);
+        while ANSWERED.load(Ordering::Acquire) < round {
+            core::hint::spin_loop();
+        }
+    }
+    FINISHED.fetch_add(1, Ordering::AcqRel);
+    thread::exit(0)
+}
+
 /// **No wake is lost**: one put between a wait's look at its word and its sleep, and those two CPUs
 /// give each other as fast as they run.
 pub(super) fn no_wake_is_lost_test() -> bool {
     const WHAT: &[u8] = b"no wake on a word is lost";
     let fail = |why: &[u8]| verdict_line(WHAT, Some(why));
     fresh();
-    if !start(waits_widened, 0, 1 << 2) {
+    // On a CPU each: a waker on the waiter's could not run while its window is held.
+    if !start(waits_widened, 0, 1 << 2) || !start(wakes_into_windows, 0, 1 << 3) {
         return fail(b"no thread");
     }
-    let mut met = 0;
-    let end = clock_ns() + 120_000 * MS;
-    for round in 1..=WIDE_ROUNDS {
-        while ROUND.load(Ordering::Acquire) < round && clock_ns() < end {
-            core::hint::spin_loop();
-        }
-        // Into the window: past the look, short of the sleep.
-        let into = clock_ns() + MS / 5;
-        while clock_ns() < into {
-            core::hint::spin_loop();
-        }
-        WORD.store(0, Ordering::Release);
-        met += word::wake(&WORD, 1).unwrap_or(0);
-        while ANSWERED.load(Ordering::Acquire) < round && clock_ns() < end {
-            core::hint::spin_loop();
-        }
-    }
-    if !until(5_000, || FINISHED.load(Ordering::Acquire) == 1) {
+    if !until(120_000, || FINISHED.load(Ordering::Acquire) == 2) {
         return fail(b"the waits did not finish");
     }
     let mut line = Line::new();
-    line.s(b"boot-probe: ").u(met as u64).s(b" of ").u(WIDE_ROUNDS).s(b" wakes met a wait whose window was open").end();
+    let (met, held) = (MET.load(Ordering::Acquire), HELD.load(Ordering::Acquire));
+    line.s(b"boot-probe: ").u(met).s(b" of ").u(WIDE_ROUNDS).s(b" wakes met a wait, ").u(held);
+    line.s(b" of them in its window").end();
     if LOST.load(Ordering::Acquire) != 0 {
         return fail(b"one that came in a wait's window was");
     }
-    if met == 0 {
-        return fail(b"none met a wait's window, so nothing is proved");
+    if held < WIDE_ROUNDS / 5 {
+        return fail(b"too few met a wait's window, so nothing is proved");
     }
     fresh();
     if !start(takes_turns, 0, 1 << 2) || !start(takes_turns, 1, 1 << 3) {
@@ -287,7 +306,7 @@ pub(super) fn a_wake_takes_its_count_test(root: Root<'_>) -> bool {
     if FINISHED.load(Ordering::Acquire) != 3 {
         return fail(b"the fourth was woken too");
     }
-    if word::wake(&WORD, usize::MAX).ok() != Some(1) || !done(4) {
+    if wake_raw(WORD.as_ptr() as u64, 1 << 32) != 1 || !done(4) {
         return fail(b"the fourth");
     }
     if LOST.load(Ordering::Acquire) != 0 {
@@ -316,18 +335,11 @@ extern "C" fn waits_to_a_deadline(_: u64, _: u64, _: u64, _: u64) -> ! {
     thread::exit(0)
 }
 
-/// **A wait woken as its deadline comes reports the wake exactly if the wake counted it.**
-pub(super) fn a_counted_wake_is_reported_test() -> bool {
-    const WHAT: &[u8] = b"a wake that counts a wait is the one it reports";
-    let fail = |why: &[u8]| verdict_line(WHAT, Some(why));
-    fresh();
-    if !start(waits_to_a_deadline, 0, 1 << 2) {
-        return fail(b"no thread");
-    }
-    let (mut woken, mut apart) = (0, 0);
-    let end = clock_ns() + 60_000 * MS;
+/// Wake [`WORD`] once a round around the wait's deadline: counting the waits woken, and in [`HELD`]
+/// those whose answer did not agree.
+extern "C" fn wakes_at_deadlines(_: u64, _: u64, _: u64, _: u64) -> ! {
     for round in 1..=DEADLINE_ROUNDS {
-        while ROUND.load(Ordering::Acquire) < round && clock_ns() < end {
+        while ROUND.load(Ordering::Acquire) < round {
             core::hint::spin_loop();
         }
         // Around the tick that ends the wait, 10 to 20 ms on, a little later each round.
@@ -337,16 +349,29 @@ pub(super) fn a_counted_wake_is_reported_test() -> bool {
         }
         let counted = word::wake(&WORD, 1).unwrap_or(9) as u64;
         WAKER.store(round, Ordering::Release);
-        while ANSWERED.load(Ordering::Acquire) >> 1 < round && clock_ns() < end {
+        while ANSWERED.load(Ordering::Acquire) >> 1 < round {
             core::hint::spin_loop();
         }
-        let answered = ANSWERED.load(Ordering::Acquire);
-        woken += counted;
-        apart += u64::from(answered != (round << 1 | counted));
+        MET.fetch_add(counted, Ordering::AcqRel);
+        let agreed = ANSWERED.load(Ordering::Acquire) == round << 1 | counted;
+        HELD.fetch_add(u64::from(!agreed), Ordering::AcqRel);
     }
-    if !until(5_000, || FINISHED.load(Ordering::Acquire) == 1) {
+    FINISHED.fetch_add(1, Ordering::AcqRel);
+    thread::exit(0)
+}
+
+/// **A wait woken as its deadline comes reports the wake exactly if the wake counted it.**
+pub(super) fn a_counted_wake_is_reported_test() -> bool {
+    const WHAT: &[u8] = b"a wake that counts a wait is the one it reports";
+    let fail = |why: &[u8]| verdict_line(WHAT, Some(why));
+    fresh();
+    if !start(waits_to_a_deadline, 0, 1 << 2) || !start(wakes_at_deadlines, 0, 1 << 3) {
+        return fail(b"no thread");
+    }
+    if !until(60_000, || FINISHED.load(Ordering::Acquire) == 2) {
         return fail(b"the waits did not finish");
     }
+    let (woken, apart) = (MET.load(Ordering::Acquire), HELD.load(Ordering::Acquire));
     let mut line = Line::new();
     line.s(b"boot-probe: ").u(woken).s(b" of ").u(DEADLINE_ROUNDS).s(b" waits were woken before their deadline").end();
     if apart != 0 {

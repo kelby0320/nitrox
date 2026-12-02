@@ -653,7 +653,8 @@ management story.
   public `as_ptr`, and the raw `u64` is crate-private. Construction
   rejects addresses in the kernel half (`addr >= USER_VIRT_END`) and
   misalignments for `T`. Everything outside this module that needs
-  to touch user memory does so through the seven copy primitives.
+  to touch user memory does so through the seven copy primitives
+  and the one word load.
 - **Seven copy primitives.** `copy_from_user<T: Pod>`,
   `copy_to_user<T: Pod>` (`T` plain data: no padding, every bit
   pattern a value), `copy_slice_from_user`,

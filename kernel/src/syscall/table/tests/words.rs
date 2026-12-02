@@ -79,11 +79,7 @@ fn a_word_not_present_is_paged_in_or_a_fault() {
     init_global_heap();
     let w = AtomicU32::new(7);
     let at = w.as_ptr() as u64;
-    let page = |n: u64| VirtAddr::new(n & !(PAGE_SIZE as u64 - 1));
-    let asp = AddressSpace::new().unwrap();
-    let range = VAddrRange::new(page(at), page(at + PAGE_SIZE as u64)).unwrap();
-    asp.map_vma_lazy(KBox::try_new(Vma::new(range, Protection::USER)).unwrap()).unwrap();
-    let process = Ref::new(Process::try_new_user(7, asp, crate::libkern::SysCaps::empty()).unwrap());
+    let process = process_mapping(at, None);
     let th = || Ref::new(user_thread_no_stack(1, process.clone(), 0x1000, 0x2000));
     crate::sched::with_current(th(), || {
         FAIL_LOADS.with(|f| f.set(2));
@@ -91,18 +87,73 @@ fn a_word_not_present_is_paged_in_or_a_fault() {
         assert_eq!(FAIL_LOADS.with(|f| f.get()), 0);
     });
     assert!(process.address_space().unwrap().translate(VirtAddr::new(at)).is_some(), "paged in");
-    // A file's page whose server has gone, a page nothing maps, and a thread of no process.
-    let failing = at + 4 * PAGE_SIZE as u64;
-    let range = VAddrRange::new(page(failing), page(failing + PAGE_SIZE as u64)).unwrap();
-    let file = Ref::new(FileObject::try_new(PAGE_SIZE, Producer::FsServer { reg: gone(), suffix: suffix() }).unwrap());
-    assert!(process.address_space().unwrap().map_file(range, Protection::USER, file, 0).is_ok());
-    let elsewhere = failing + 4 * PAGE_SIZE as u64;
-    for (word, thread) in [(failing, th()), (elsewhere, th()), (at, Ref::new(Thread::try_new(0, 0).unwrap()))] {
+    let elsewhere = at + 4 * PAGE_SIZE as u64;
+    for (word, thread) in [(elsewhere, th()), (at, Ref::new(Thread::try_new(0, 0).unwrap()))] {
         crate::sched::with_current(thread, || {
             FAIL_LOADS.with(|f| f.set(1));
             assert_eq!(wait(u64::MAX, word, 5), KError::FaultFromUser.as_isize(), "{word:#x}");
         });
     }
+}
+
+/// **A file's page that only a fill would bring in ends the wait at once**, and nothing waits on its
+/// producer, whether it has gone or would park the thread.
+#[test]
+fn a_word_on_a_file_page_not_resident_ends_the_wait_unread() {
+    init_global_heap();
+    crate::handle::global::init_for_tests();
+    let w = AtomicU32::new(7);
+    let at = w.as_ptr() as u64;
+    for producer in [Producer::FsServer { reg: gone(), suffix: suffix() }, Producer::Stub { base: 0 }] {
+        let process = process_mapping(at, Some(producer));
+        crate::sched::with_current(Ref::new(user_thread_no_stack(1, process.clone(), 0x1000, 0x2000)), || {
+            for deadline in [0, 1_000, u64::MAX] {
+                FAIL_LOADS.with(|f| f.set(1));
+                assert_eq!(wait(deadline, at, 7), WAIT_WORD as isize, "deadline {deadline}");
+            }
+            let po = Ref::new(PendingOperation::try_new().unwrap());
+            crate::sched::complete_pending_op(&po, 0, 9);
+            let h = install(7, po.erase(), Rights::WAIT).unwrap();
+            let mut out = IoResult::ready(0);
+            FAIL_LOADS.with(|f| f.set(1));
+            let both = dispatch(SYS_WAIT, &raw const h as u64, 1, &raw mut out as u64, 0, at, 7);
+            assert_eq!(both, WAIT_WORD as isize | 1);
+            assert_eq!(out, IoResult::completed_with_result(h.bits(), 0, 9));
+            drop(crate::handle::global::get().close(h, 7).unwrap());
+        });
+        assert!(process.address_space().unwrap().translate(VirtAddr::new(at)).is_none(), "nothing filled");
+    }
+}
+
+/// A process with the page of `at` mapped: anonymous memory, or a file of `producer`'s.
+fn process_mapping(at: u64, producer: Option<Producer>) -> Ref<Process> {
+    let page = |n: u64| VirtAddr::new(n & !(PAGE_SIZE as u64 - 1));
+    let asp = AddressSpace::new().unwrap();
+    let range = VAddrRange::new(page(at), page(at + PAGE_SIZE as u64)).unwrap();
+    match producer {
+        None => asp.map_vma_lazy(KBox::try_new(Vma::new(range, Protection::USER)).unwrap()).unwrap(),
+        Some(p) => {
+            let file = Ref::new(FileObject::try_new(PAGE_SIZE, p).unwrap());
+            assert!(asp.map_file(range, Protection::USER, file, 0).is_ok());
+        }
+    }
+    Ref::new(Process::try_new_user(7, asp, crate::libkern::SysCaps::empty()).unwrap())
+}
+
+/// **A wake counted for a thread is reported**, though the handles signaled beside it cannot be.
+#[test]
+fn a_wake_is_reported_when_the_results_cannot_be_written() {
+    as_a_thread(|| {
+        let w = AtomicU32::new(1);
+        let po = Ref::new(PendingOperation::try_new().unwrap());
+        crate::sched::complete_pending_op(&po, 0, 9);
+        let h = install(0, po.erase(), Rights::WAIT).unwrap();
+        let unwritable =
+            |expected| dispatch(SYS_WAIT, &raw const h as u64, 1, END - 8, u64::MAX, w.as_ptr() as u64, expected);
+        assert_eq!(unwritable(5), WAIT_WORD as isize, "the word's end");
+        assert_eq!(unwritable(1), KError::FaultFromUser.as_isize(), "a handle's alone");
+        drop(crate::handle::global::get().close(h, 0).unwrap());
+    });
 }
 
 /// A registration whose server has gone, which starts no fill.

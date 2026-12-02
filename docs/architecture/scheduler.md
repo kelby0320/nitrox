@@ -365,8 +365,9 @@ place reserved for every thread, so nothing allocates and no wait is refused for
   or the waker the waiter. A test kernel widens that window on request (`wait-word-gate`), and
   `boot-probe` puts a wake in it.
 - **The read may not be served a page**, as `SCHED` is held: it is recovered at once, the hold let go,
-  the page brought in, and the wait begun again
-  ([lock ordering](../../kernel/docs/lock-ordering.md)).
+  the page brought in where nothing has to wait, and the wait begun again
+  ([lock ordering](../../kernel/docs/lock-ordering.md)). A file's page a device would have to read
+  ends the wait unread, for the caller's look at its word to read it.
 - **A wake takes a thread out of `blocked`, or leaves it be.** One its deadline, a signal or its
   process's exit has claimed has left that list, so it is not counted, and takes its own entry out as
   it resumes. A thread counted reports the wake whatever comes before it runs.

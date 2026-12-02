@@ -15,6 +15,7 @@ pub struct Word {
 }
 
 impl Word {
+    /// The word at `at`, a wait on which blocks while it holds `expected`.
     pub fn new(at: UserPtr<u32>, expected: u32) -> Word {
         Word { at, expected }
     }
@@ -34,11 +35,11 @@ impl Word {
         Some(load_user_word(self.at)? == self.expected)
     }
 
-    /// In a test kernel, wait a millisecond between the read and the registration of a wait that
-    /// asks for it, so that a wake falls there: `SCHED`'s hold is what keeps one out.
+    /// In a test kernel, hold a wait that asks for it a millisecond between its read and its
+    /// registration, for a wake to fall there: `SCHED`'s hold keeps it out.
     pub(super) fn widen_window(&self) {
         #[cfg(feature = "wait-word-gate")]
-        if self.expected == WIDENED {
+        if self.expected == crate::libkern::io_result::WAIT_WORD_WIDENED {
             use crate::arch::timer::ArchTimer;
             let until = crate::arch::Timer::read_ns() + 1_000_000;
             while crate::arch::Timer::read_ns() < until {
@@ -47,10 +48,6 @@ impl Word {
         }
     }
 }
-
-/// The expected value that asks for [`Word::widen_window`].
-#[cfg(feature = "wait-word-gate")]
-const WIDENED: u32 = 0x5749_4445;
 
 /// One thread's wait on a word, from its block to its wake or its own resumption. A `usize` keeps the
 /// table `Send`; the thread is only compared, never followed.
@@ -134,7 +131,11 @@ pub(super) fn wake_word_in(g: &mut SchedState, pid: u32, word: u64, count: u64) 
 
 /// Wake up to `count` of the calling process's threads waiting on `word`: how many.
 pub fn wake_word(word: UserPtr<u32>, count: u64) -> u64 {
-    let mut g = SCHED.lock();
+    wake_running_process(&mut SCHED.lock(), word.as_u64(), count)
+}
+
+/// [`wake_word_in`] for the process of the thread `g` runs.
+pub(super) fn wake_running_process(g: &mut SchedState, word: u64, count: u64) -> u64 {
     let pid = g.running().0.owner_pid();
-    wake_word_in(&mut g, pid, word.as_u64(), count)
+    wake_word_in(g, pid, word, count)
 }
