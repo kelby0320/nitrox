@@ -278,7 +278,7 @@ pub fn build_namespace(members: &Members<'_>) -> Option<Constructed> {
         let count = resolve::<Memory, MapRead, _>(root, "/proc/cpus", DIRECT | Rights::MAP_READ | Rights::INSPECT);
         bound.cpus = count.is_ok_and(|count| ns.bind("/proc/cpus", &count).is_ok());
         if !bound.cpus {
-            log::write(b"libsession: /proc/cpus bind FAIL (programs here run on one thread)\n");
+            log::write(b"libsession: /proc/cpus bind FAIL (no CPU count in this namespace)\n");
         }
     }
     // `/dev/desktop` → `desktop-shell`'s own endpoint, for an application. No base. Non-fatal.

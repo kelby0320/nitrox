@@ -39399,7 +39399,7 @@ builds every one from named members, so the plan's `/proc/sched/stats` was out o
 - **A general query syscall** would answer in any sandbox, but as a channel outside namespace
   construction, whose keys would accrete.
 - **A node bound in sessions** keeps the count where the rest of a program's world is. A sandbox
-  built without it reads `NotFound`, and `std` answers `Unsupported`: one thread.
+  built without it reads `NotFound`, and `std` will answer `Unsupported`: one thread.
 
 **The binding carries `INSPECT` beside `MAP_READ`**, as libfs asks a file's size before it reads
 it. The session gates' first boot found the shell's `open` refused without it; the host test,

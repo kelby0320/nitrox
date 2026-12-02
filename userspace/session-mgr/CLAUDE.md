@@ -143,8 +143,9 @@ from the same `Members`, with `/applications` and the console off and `/dev/draw
 - `/dev/console` — **this column only** (`bind_console`); a graphical session has none;
 - `/dev/entropy` — the kernel's generator, in **every** namespace it builds, an application's too:
   random bytes and nothing else, which every process could read before the generator was a node;
-- `/proc/cpus` — how many CPUs are online, the kernel's snapshot, likewise in **every** namespace:
-  what a program sizes its threads by, and no more of the scheduler than that;
+- `/proc/cpus` — how many CPUs are online, the kernel's snapshot at the session's build, likewise in
+  **every** namespace: libos reads it, and `std` is to size its threads by it; no more of the
+  scheduler than that;
 - `/system/fonts` — **the graphical column only** (`bind_fonts`), the root filesystem's subtree,
   which the session can write (`TODO(writable-fonts)`);
 - `/system/manual` — the manual's pages, in **both columns and every application** (`bind_manual`):

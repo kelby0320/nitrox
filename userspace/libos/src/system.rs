@@ -20,7 +20,7 @@ pub fn cpus<'a, M: CanLookup + 'a>(ns: impl Into<Ref<'a, Namespace, M>>) -> Resu
     node.map(4096)?.read_into(0, &mut line)?;
     let invalid = || Error::from(KError::InvalidArgument);
     let digits = &line[..line.iter().position(|&b| b == b'\n').ok_or_else(invalid)?];
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+    if !digits.iter().all(u8::is_ascii_digit) {
         return Err(invalid());
     }
     // Seven digits at most, before the newline in eight bytes, so no overflow.

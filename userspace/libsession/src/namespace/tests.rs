@@ -217,6 +217,7 @@ fn a_member_not_asked_for_is_not_bound() {
     assert!(!no_device.bound.entropy, "nor a generator it has none of");
     assert!(!no_device.bound.cpus, "nor a count");
     assert!(build_namespace(&no_console).unwrap().bound.entropy, "a column with no console has one");
+    assert!(build_namespace(&no_console).unwrap().bound.cpus, "and a count");
     let no_base = Members { views_base: "", ..full(&e, None) };
     assert!(!paths(&entries(build_namespace(&no_base).unwrap().ns.as_ref())).contains(&"/dev/views"));
     let no_user = Members { user: b"", ..full(&e, None) };
@@ -244,6 +245,39 @@ fn a_required_member_that_will_not_bind_fails_the_build() {
     assert_eq!(mock::open_handles(), before);
     // A home the kernel will not take as a base: the bind is refused.
     assert!(build_namespace(&Members { home: "home", ..home }).is_none());
+}
+
+/// **An application holds what every namespace does**, resolved from its session's.
+#[test]
+fn an_application_holds_what_every_namespace_does_from_its_session() {
+    mock::reset();
+    let e = eps();
+    let root = root_with_console();
+    let session = build_namespace(&full(&e, Some(lookup_only(&root)))).unwrap().ns;
+    let app = Members { root_ns: Some(lookup_only(&session)), bind_console: false, ..bare() };
+    let built = build_namespace(&app).unwrap();
+    assert!(built.bound.entropy && built.bound.cpus && !built.bound.console);
+    let count = libos::system::cpus(built.ns.as_ref()).map(|n| n.get()).map_err(|e| e.code());
+    assert_eq!(count, Ok(4), "the session's count, read through the application's namespace");
+}
+
+#[test]
+fn a_refused_bind_of_a_direct_member_is_reported_and_skipped() {
+    let refusals = [
+        ("/dev/entropy", &b"libsession: /dev/entropy bind FAIL (no random bytes in this namespace)\n"[..]),
+        ("/proc/cpus", b"libsession: /proc/cpus bind FAIL (no CPU count in this namespace)\n"),
+    ];
+    for (path, said) in refusals {
+        mock::reset();
+        let e = eps();
+        let root = root_with_console();
+        mock::fail_bind_at(path, KError::NoAccess as i32);
+        let built = build_namespace(&full(&e, Some(lookup_only(&root)))).unwrap();
+        let bound = paths(&entries(built.ns.as_ref())).into_iter().map(String::from).collect::<Vec<_>>();
+        assert!(!bound.iter().any(|p| p == path) && bound.iter().any(|p| p == "/dev/console"), "{path}: {bound:?}");
+        assert_eq!((built.bound.entropy, built.bound.cpus), (path != "/dev/entropy", path != "/proc/cpus"), "{path}");
+        assert!(mock::logged().windows(said.len()).any(|w| w == said), "{path} said nothing");
+    }
 }
 
 /// An optional member that will not bind is reported and left out; the rest still bind.

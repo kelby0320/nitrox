@@ -195,7 +195,7 @@ session's and application's from named members. The maintainer's call:
   `/proc/cmdline`, bound in the root at boot.
 - **`libsession` binds it into every namespace it builds**, as it binds `/dev/entropy`: the snapshot
   resolved from the supervisor's root, `MAP_READ` and `INSPECT`, so the shell's `open` reads it too.
-  A sandbox built without it reads `NotFound`, and `std` answers `Unsupported`: one thread.
+  A sandbox built without it reads `NotFound`, and `std` will answer `Unsupported`: one thread.
 - **Not `/proc/sched/stats`**, which would hand every application the machine's per-CPU counters
   for one number; **not a syscall**, which would be a channel outside namespace construction.
 - **libos has `system::cpus(ns)`**, which the PAL will call.

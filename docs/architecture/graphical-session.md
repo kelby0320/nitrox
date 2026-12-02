@@ -386,7 +386,7 @@ minting is what it is for.
 
 **What an application namespace holds as every namespace does: `/dev/entropy`**, resolved from the
 session's, since a program's random bytes come from there and nowhere else (2026-11-13), **and
-`/proc/cpus`**, the CPU count a program sizes its threads by (2026-12-02).
+`/proc/cpus`**, the CPU count, resolved from the session's likewise (2026-12-02).
 
 **What an application namespace deliberately lacks: `/applications`** (M14 Part H). The *session*
 namespace has it — it is where the Applications menu's entries come from — and an application's

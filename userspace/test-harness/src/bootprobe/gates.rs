@@ -180,7 +180,8 @@ unsafe fn fp_sum_squares_avx2(v: &[f64; 8]) -> f64 {
 }
 
 /// **The CPU count a program reads is the machine's**: `/proc/cpus`, read through libos as `std`
-/// will read it, agrees with `/proc/sched/stats`' `cpus_online=`.
+/// will read it, is at least one and at most `/proc/sched/stats`' `cpus_online=`, which also counts
+/// a CPU parked for good, as the online set does not.
 pub(super) fn cpu_count_test(root: Root<'_>) -> bool {
     let online = lookup::<File, MapRead, _>(root, "/proc/sched/stats", Rights::MAP_READ).ok().and_then(|stats| {
         let mut text = [0u8; 4096];
@@ -191,7 +192,7 @@ pub(super) fn cpu_count_test(root: Root<'_>) -> bool {
     let mut line = Line::new();
     line.s(b"boot-probe: /proc/cpus reads ").u(read.unwrap_or(0)).s(b", and ").u(online.unwrap_or(0));
     line.s(b" CPUs are online");
-    let ok = online.is_some_and(|n| n > 0) && read.ok() == online;
+    let ok = matches!((read, online), (Ok(read), Some(online)) if read <= online);
     line.s(if ok { b" ok" } else { b" FAIL" }).end();
     ok
 }

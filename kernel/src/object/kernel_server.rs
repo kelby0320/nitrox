@@ -157,8 +157,8 @@ fn proc_cmdline(suffix: &[u8], _requested: Rights) -> OpStatus {
     }
 }
 
-/// `/proc/cpus` — a **leaf**: how many CPUs are online, a decimal line in a [`MemoryObject`]
-/// snapshot, which `std::thread::available_parallelism` reads.
+/// `/proc/cpus` — a **leaf**: how many CPUs are in the online set, which a CPU parked for good has
+/// left (`sched::online_mask`), a decimal line in a [`MemoryObject`] snapshot.
 fn proc_cpus(suffix: &[u8], _requested: Rights) -> OpStatus {
     if !suffix.is_empty() {
         return OpStatus::Rejected(KError::NotFound);
