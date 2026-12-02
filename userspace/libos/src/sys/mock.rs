@@ -936,8 +936,7 @@ pub unsafe fn thread_create(args: &ThreadArgs) -> i64 {
             return status as i64;
         }
         m.threads.push(*args);
-        let granted = Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE | Rights::WAIT;
-        m.mint(Object::Thread(ThreadIs::Running), granted)
+        m.mint(Object::Thread(ThreadIs::Running), Rights::from_bits(libkern::abi::THREAD_RIGHTS))
     })
 }
 

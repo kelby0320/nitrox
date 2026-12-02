@@ -39342,7 +39342,8 @@ No ABI hash impact: syscall numbers, `sys_wait`'s arguments and what it returns 
 ## 2026-12-02 — Phase 7 Part A.3: a thread's end, waitable
 
 **A `Thread` handle signals in `sys_wait` once its thread has ended**, for good, and the handle
-`sys_thread_create` returns carries `WAIT` for it. It is how `std`'s `join` will know a thread's
+`sys_thread_create` returns carries `WAIT` for it. Its rights are a number, `THREAD_RIGHTS`, on both
+sides, which `abi-sync-check` pairs, as libos records them by hand. It is how `std`'s `join` will know a thread's
 stack is its to unmap (Part C.1). No exit status is reported: `join` reads its closure's result from
 memory it shares with the thread.
 

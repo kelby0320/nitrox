@@ -1,15 +1,17 @@
 //! `sys_wait` on a `Thread` handle: signaled once its thread has ended, with `WAIT`.
 
 use super::*;
+use crate::libkern::thread::THREAD_RIGHTS;
 use crate::object::Thread;
 
-/// **A thread's handle is waited on, with `WAIT`, and signals once the thread has ended.**
+/// **A thread's handle is waited on, with `WAIT`, which `sys_thread_create`'s carries, and signals
+/// once the thread has ended.**
 #[test]
 fn a_thread_handle_signals_once_its_thread_has_ended() {
     init_global_heap();
     crate::handle::global::init_for_tests();
     let th = Ref::new(Thread::try_new(1, 0).unwrap());
-    let h = install(0, th.clone().erase(), Rights::WAIT).unwrap();
+    let h = install(0, th.clone().erase(), Rights::from_bits_truncate(THREAD_RIGHTS)).unwrap();
     let blind = install(0, th.clone().erase(), Rights::SIGNAL).unwrap();
     let mut out = IoResult::ready(0);
     let results = &raw mut out as u64;

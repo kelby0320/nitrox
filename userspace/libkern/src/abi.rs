@@ -185,6 +185,10 @@ pub const WAIT_WORD_WIDENED: u32 = 0x5749_4445;
 /// The exit status for which a test kernel holds an ended thread on its CPU (`thread-end-gate`).
 pub const THREAD_END_HELD: i32 = 0x4845_4c44;
 
+/// The rights of the `Thread` handle `sys_thread_create` returns: `SIGNAL | TERMINATE | INSPECT |
+/// DUPLICATE | WAIT`.
+pub const THREAD_RIGHTS: u64 = 0x180d;
+
 /// Bytes one `sys_wait` writes per signaled handle (an `IoResult`).
 pub const WAIT_RESULT_SIZE: usize = 24;
 

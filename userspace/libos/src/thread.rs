@@ -32,7 +32,7 @@ impl Stack {
 
 /// What `sys_thread_create` grants on the thread it starts.
 fn granted() -> Rights {
-    Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE | Rights::WAIT
+    Rights::from_bits(libkern::abi::THREAD_RIGHTS)
 }
 
 /// Start a thread at `entry` on `stack`, its fourth argument `arg0`.
@@ -218,6 +218,17 @@ mod tests {
     }
 
     #[test]
+    fn a_join_whose_wait_fails_keeps_the_stack() {
+        sys::reset();
+        let mut j = spawn_on(worker, Stack::new(4096).unwrap(), 0, 0).unwrap();
+        sys::fail_next_wait(KError::OutOfMemory as i64);
+        assert_eq!(j.join(Deadline::NEVER).err().map(|e| e.code()), Some(KError::OutOfMemory));
+        assert_eq!(sys::mappings(), 1, "kept, as the thread may still run on it");
+        sys::end_thread(j.thread().raw().0);
+        assert!(j.join(Deadline::POLL).unwrap().is_some(), "and given back once it has ended");
+    }
+
+    #[test]
     fn a_joinable_dropped_unjoined_keeps_its_stack() {
         sys::reset();
         drop(spawn_on(worker, Stack::new(4096).unwrap(), 0, 0).unwrap());
@@ -302,5 +313,8 @@ mod tests {
         sys::fail_next_thread(libkern::KError::NoAccess as i32);
         assert!(start(worker, Stack::new(4096).unwrap(), 0).is_err());
         assert_eq!(sys::mappings(), 0, "no thread runs on it");
+        sys::fail_next_thread(libkern::KError::NoAccess as i32);
+        assert!(spawn_on(worker, Stack::new(4096).unwrap(), 0, 0).is_err());
+        assert_eq!(sys::mappings(), 0, "nor on one spawned");
     }
 }

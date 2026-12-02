@@ -217,6 +217,7 @@ const ABI_PAIRS: &[(&str, &str, &str, &str)] = &[
     ("kernel/src/libkern/io_result.rs", "WAIT_WORD", "userspace/libkern/src/abi.rs", "WAIT_WORD"),
     ("kernel/src/libkern/io_result.rs", "WAIT_WORD_WIDENED", "userspace/libkern/src/abi.rs", "WAIT_WORD_WIDENED"),
     ("kernel/src/libkern/thread.rs", "THREAD_END_HELD", "userspace/libkern/src/abi.rs", "THREAD_END_HELD"),
+    ("kernel/src/libkern/thread.rs", "THREAD_RIGHTS", "userspace/libkern/src/abi.rs", "THREAD_RIGHTS"),
     ("kernel/src/libkern/ipc.rs", "IPC_HANDLE_MAX", "userspace/libkern/src/abi.rs", "IPC_HANDLE_MAX"),
     ("kernel/src/libkern/ipc.rs", "IPC_MAX_QUEUE_DEPTH", "userspace/libkern/src/abi.rs", "IPC_MAX_QUEUE_DEPTH"),
     ("kernel/src/rsproto.rs", "FORGET_LEN", "userspace/librsproto/src/file.rs", "FORGET_REQUEST_LEN"),

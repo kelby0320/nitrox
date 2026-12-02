@@ -77,7 +77,7 @@ pub(super) fn sys_thread_create(args_ptr: u64) -> SysResult {
 
     // Its handle before it runs: nothing may fail once it does, or a retry would start another.
     let mut installed = installing::<1>(pid);
-    let rights = Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT | Rights::DUPLICATE | Rights::WAIT;
+    let rights = Rights::from_bits_truncate(crate::libkern::thread::THREAD_RIGHTS);
     let h = installed.install(th.clone().erase(), rights).map_err(refused)?;
     crate::sched::start_user(th).map_err(|_| KError::OutOfMemory)?;
     installed.commit();

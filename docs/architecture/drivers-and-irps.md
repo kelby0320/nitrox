@@ -250,13 +250,15 @@ have one code path regardless of whether the work was sync or async.
 
 > **Reconciliation with Phase 1.** The wait mechanism is the one Phase 1
 > actually built — an inline **waiter list per waitable** (`WaitQueue`) plus a fixed
-> 8-slot wait array on each `Thread` (`MAX_WAIT_HANDLES`), dispatched by `match`
-> on `KObjectType` in `kernel/src/sched/objects.rs` (`obj_already_signaled` /
+> wait array on each `Thread` (`MAX_WAIT_HANDLES`, 32 slots since 2026-07-29), dispatched by
+> `match` on `KObjectType` in `kernel/src/sched/objects.rs` (`obj_already_signaled` /
 > `obj_add_waiter` / `obj_remove_waiter`; the `_ => …` arms are the extension
 > seam). It is **not** the intrusive `WaitNode` list the v5.1 doc sketched.
-> Adding `PendingOperation` and `InterruptObject` as waitables means adding arms
-> to those three match sites plus a signal path — no new wait infrastructure.
-> (`PendingOperation` lands with `phase-2/pending-operation`.)
+> Adding `PendingOperation` and `InterruptObject` as waitables meant adding arms
+> to those three match sites plus a signal path — no new wait infrastructure — and so did
+> `Thread`, whose handle signals once the thread has ended. The waitable kinds today are
+> `Timer`, `NotificationChannel`, `IpcChannel`, `PendingOperation`, `InterruptObject` and
+> `Thread`. (`PendingOperation` lands with `phase-2/pending-operation`.)
 
 ### A kernel thread that waits (Phase 6 Part A.2)
 
