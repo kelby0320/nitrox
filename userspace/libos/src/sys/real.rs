@@ -1,5 +1,7 @@
 //! The calls themselves: each a `syscallN` with the arguments its types say.
 
+use core::sync::atomic::AtomicU32;
+
 use libkern::{
     HandleInfo, IPC_HANDLE_MAX, IoOp, IoResult, IpcMsg, Notification, NsEntry, RegisterValues, SpawnArgs, ThreadArgs,
     syscall1, syscall2, syscall3, syscall4, syscall5, syscall6,
@@ -12,6 +14,18 @@ pub(super) fn wait_exact(handles: &[u64], results: &mut [IoResult], deadline: u6
     // SAFETY: the kernel reads `count` handles and writes at most `count` results, and both
     // slices hold at least that many.
     unsafe { syscall4(libkern::SYS_WAIT, handles.as_ptr() as u64, count as u64, results.as_mut_ptr() as u64, deadline) }
+}
+
+/// `sys_wait` on `word` alone, while it holds `expected`.
+pub fn wait_word(word: &AtomicU32, expected: u32, deadline: u64) -> i64 {
+    // SAFETY: no handles and no results; the kernel only reads `word`, a live, aligned word.
+    unsafe { syscall6(libkern::SYS_WAIT, 0, 0, 0, deadline, word.as_ptr() as u64, expected as u64) }
+}
+
+/// `sys_wake(word, count)`.
+pub fn wake(word: &AtomicU32, count: u64) -> i64 {
+    // SAFETY: the kernel reads nothing at `word`.
+    unsafe { syscall2(libkern::SYS_WAKE, word.as_ptr() as u64, count) }
 }
 
 /// `sys_io_submit` — never blocks; returns a `PendingOperation` handle or an error.

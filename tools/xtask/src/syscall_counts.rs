@@ -255,8 +255,8 @@ mod tests {
     #[test]
     fn the_names_come_from_libkern_and_the_kernels_two_are_its_own() {
         let n = names(&fs::read_to_string(repo_root().join("userspace/libkern/src/syscall.rs")).unwrap());
-        assert_eq!((n["10"].as_str(), n["28"].as_str()), ("wait", "thread_set_tls"));
+        assert_eq!((n["10"].as_str(), n["29"].as_str()), ("wait", "wake"));
         assert_eq!((n["kprint"].as_str(), n["other"].as_str()), ("debug_kprint", "other"));
-        assert!(!n.contains_key("29"), "no number from `SYSCALLS` on is named");
+        assert!(!n.contains_key("30"), "no number from `SYSCALLS` on is named");
     }
 }

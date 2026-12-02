@@ -70,9 +70,9 @@ Syscall numbers are not yet stabilized; stable assignments are made before the v
 Userspace code references syscalls by name through `libkern`, not by number, and both copies are
 held equal by `cargo xtask abi-sync-check`.
 
-**The numbers are `0` to `28`, dense**, the first 28 in family order: the handles, memory, the clock
+**The numbers are `0` to `29`, dense**, the first 28 in family order: the handles, memory, the clock
 and timers, waits and notifications, the channels, processes and threads, namespaces, and I/O.
-Those added since follow in the order they came. `SYSCALLS` (`29`) is how many there are, and **every other number below the debug calls'
+Those added since follow in the order they came. `SYSCALLS` (`30`) is how many there are, and **every other number below the debug calls'
 (§ *Debug syscalls*) answers `Unsupported`**, as one past the last does:
 
 | Number | Syscall |
@@ -106,6 +106,7 @@ Those added since follow in the order they came. `SYSCALLS` (`29`) is how many t
 | `26` | `sys_ns_enumerate` |
 | `27` | `sys_io_submit` |
 | `28` | `sys_thread_set_tls` |
+| `29` | `sys_wake` |
 
 A new syscall takes the next number, `SYSCALLS`, whatever its family, and `SYSCALLS` moves past it.
 
@@ -230,9 +231,43 @@ fn sys_wait(
     count:    usize,
     results:  UserMutPtr<IoResult>,
     deadline: u64,
+    word:     UserPtr<u32>,   // null: none
+    expected: u32,            // 0 with no word
 ) -> isize
 ```
-Blocks until at least one handle in `handles[0..count]` signals, or until `deadline` (absolute monotonic nanoseconds) passes. Special deadline values: `0` = poll, `u64::MAX` = no timeout. Writes one `IoResult` per signaled handle to `results`. Returns the count of signaled handles (positive), `TimedOut` if the deadline elapsed with nothing signaled, or `WouldBlock` for a poll (`deadline == 0`) that found nothing ready. **With no handles** (`count == 0`) it sleeps until a finite `deadline` and returns `TimedOut`, and is never refused, since each thread holds a place among the kernel's deadlines; a poll or a wait for ever on no handles is `InvalidArgument`. (Syscall number `10`.)
+Blocks until at least one handle in `handles[0..count]` signals, until its `word` is woken, or until `deadline` (absolute monotonic nanoseconds) passes. Special deadline values: `0` = poll, `u64::MAX` = no timeout. Writes one `IoResult` per signaled handle to `results`. Returns the count of signaled handles (positive), `TimedOut` if the deadline elapsed with nothing signaled, or `WouldBlock` for a poll (`deadline == 0`) that found nothing ready. **With no handles and no word** (`count == 0`) it sleeps until a finite `deadline` and returns `TimedOut`, and is never refused, since each thread holds a place among the kernel's deadlines; a poll or a wait for ever on nothing is `InvalidArgument`. (Syscall number `10`.)
+
+**With a `word`**, a 4-aligned `u32` of the caller's memory, the wait also ends once `sys_wake` wakes
+it, and ends at once if the word does not hold `expected`. Either sets **`WAIT_WORD`** (bit 32) in
+what it returns, beside the count of handles signaled, which may then be 0: a wake and a signal that
+meet are both reported. With `count == 0` a word may be polled or waited on for ever, and the two
+arrays are not looked at. **The word is read under the lock that blocks the thread**, by one aligned
+32-bit load, so no wake that follows a change to it is lost: change the word, then wake it.
+- **A wait is its process's alone**, keyed by the address: a word in memory two processes share wakes
+  only the waiters of the process that wakes it.
+- **Who may wake it spuriously**: anyone in the process, by a wake of the same address for another
+  reason, so a waiter looks at its word again.
+- **A word whose page is not present is paged in, and the wait begins again**, where nothing has to
+  wait: anonymous memory, or a file's page the cache holds. **A file's page the cache does not hold
+  ends the wait at once**, `WAIT_WORD` set beside the handles signaled, as a word that differs does:
+  the caller's look at its word reads the page in. One nothing pages in (no mapping, a guard page, no
+  memory for it) is `FaultFromUser`, whatever the handles hold.
+- **A wake counted for the thread is reported** even where the handles signaled beside it cannot be
+  written to `results`: `WAIT_WORD` alone, the handles left to the next wait.
+- **Refused**: a misaligned word, an `expected` past 32 bits, or a non-zero one with no word
+  (`InvalidArgument`); a word outside the user half (`FaultFromUser`).
+
+```rust
+fn sys_wake(
+    word:  UserPtr<u32>,
+    count: u64,
+) -> isize
+```
+Wakes up to `count` of the calling process's threads waiting on `word` in `sys_wait`, the longest
+waiting first, and returns how many. **A thread it counts reports the wake**, even if its deadline
+came at the same moment; one its deadline, a signal or its process's exit had already claimed is
+neither woken nor counted. Nothing is read at `word`, which need not be mapped. A null or misaligned
+word is `InvalidArgument`, and one outside the user half `FaultFromUser`. (Syscall number `29`.)
 
 **Implemented for `Timer`, `NotificationChannel`, `IpcChannel`, `PendingOperation` and `InterruptObject` handles** (a notification channel is signaled when its queue is non-empty; an IPC endpoint when its receive ring is non-empty or its peer has closed; a `PendingOperation` when its operation completes — its completion `status` is written to the `IoResult`; an `InterruptObject` when its interrupt has fired, which the wait consumes); `Process` (exit) returns `Unsupported` until its slice lands. `count` is capped at `MAX_WAIT_HANDLES` (**32** since 2026-07-29; 8 before). That constant is
 the **fan-out limit of every resource server**: a server holding a channel per client waits

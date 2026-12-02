@@ -33,7 +33,8 @@ pub const SYS_CLOCK_READ: u64 = 7;
 pub const SYS_TIMER_CREATE: u64 = 8;
 /// `sys_timer_set` — arm/disarm a timer at an absolute monotonic deadline.
 pub const SYS_TIMER_SET: u64 = 9;
-/// `sys_wait` — block until ≥1 of the given handles signals or the deadline elapses.
+/// `sys_wait` — block until ≥1 of the given handles signals, the word given is woken, or the deadline
+/// elapses.
 pub const SYS_WAIT: u64 = 10;
 /// `sys_notif_recv` — dequeue one notification from a `NotificationChannel`.
 pub const SYS_NOTIF_RECV: u64 = 11;
@@ -75,8 +76,11 @@ pub const SYS_NS_ENUMERATE: u64 = 26;
 pub const SYS_IO_SUBMIT: u64 = 27;
 /// `sys_thread_set_tls(base)` — set the calling thread's TLS base, 0 until it does.
 pub const SYS_THREAD_SET_TLS: u64 = 28;
+/// `sys_wake(word, count)` — wake up to `count` of the process's threads waiting on `word` in
+/// `sys_wait`: how many it woke.
+pub const SYS_WAKE: u64 = 29;
 /// How many calls are numbered, `0` to `SYSCALLS - 1`; past them only the debug calls answer.
-pub const SYSCALLS: u64 = 29;
+pub const SYSCALLS: u64 = 30;
 /// The power node's halt, the byte a `Write` to it carries: every disk flushed, every processor
 /// stopped, and the machine stays on, saying it is safe to turn it off. Only `init` holds the node,
 /// and its write **returns only to refuse**.

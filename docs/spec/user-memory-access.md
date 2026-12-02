@@ -25,7 +25,7 @@ pub struct UserMutPtr<T> { /* opaque u64 + phantom T */ }
 
 - Constructed from a raw `u64` (typically a syscall argument) via `UserPtr::new(addr)` / `UserMutPtr::new(addr)`. Validation: `addr < USER_VIRT_END` and `addr` aligned for `T`. Failure returns `Err(UserAccessError::BadAddress)` or `Err(UserAccessError::Misaligned)`.
 - No `Deref`, no `read`, no `write`, no `as_ptr`. The held `u64` is `pub(crate)` only.
-- The kernel-wide rule (also in [kernel/CLAUDE.md](../../kernel/CLAUDE.md#L36)): the *only* sanctioned path from `UserPtr<T>` to bytes in memory is one of the copy primitives below.
+- The kernel-wide rule (also in [kernel/CLAUDE.md](../../kernel/CLAUDE.md#L36)): the *only* sanctioned paths from `UserPtr<T>` to bytes in memory are the copy primitives and the word load below.
 
 ## Copy primitives
 
@@ -55,6 +55,10 @@ Every primitive runs three steps in order:
 
 The boundary between steps is enforced by inline assembly. The window-opening / -closing instructions and the `.user_access_table` section emission live nowhere outside the arch's user-access module (`kernel/src/arch/<arch>/user_access.rs`).
 
+### The word load
+
+`load_user_word(src: UserPtr<u32>) -> Option<u32>` reads one aligned 32-bit word, or answers `None` where its page is not present. **It is the one access made with a lock held**: `sys_wait` reads the word a thread waits on under the scheduler's lock, so its fault is recovered at once, never served, and takes no lock and allocates nothing. The caller drops the lock, pages the word in where nothing has to wait (`Process::page_in`) and starts again; a file's page the cache does not hold ends the wait instead.
+
 ### Error variants
 
 ```rust
@@ -80,13 +84,14 @@ pub enum UserAccessError {
 
 ### Layout
 
-A linker-bracketed section `.user_access_table` holds 16-byte entries:
+A linker-bracketed section `.user_access_table` holds 24-byte entries:
 
 ```rust
 #[repr(C)]
 struct ExtableEntry {
     fault_pc: u64,
     recovery_pc: u64,
+    serve: u64,   // 1: a page not present may be paged in; 0: recovered at once
 }
 ```
 
@@ -94,7 +99,7 @@ The section is in the kernel's rodata segment. Linker symbols `__start_user_acce
 
 ### Encoding
 
-Each entry holds two absolute 64-bit kernel-text PCs. No relative offsets — Nitrox has no KASLR, so the per-entry cost difference (16 vs 8 bytes) is not worth the relocation-arithmetic complexity. If KASLR is ever added the encoding becomes 32-bit relative offsets, matching Linux's `_ASM_EXTABLE_UA` layout.
+Each entry holds two absolute 64-bit kernel-text PCs, and whether a fault there may be served. No relative offsets — Nitrox has no KASLR, so the per-entry cost difference is not worth the relocation-arithmetic complexity. If KASLR is ever added the encoding becomes 32-bit relative offsets, matching Linux's `_ASM_EXTABLE_UA` layout.
 
 ### Registration
 
@@ -105,21 +110,22 @@ Inline asm inside the copy primitives emits each entry via:
 .balign 8
 .quad <fault_pc>
 .quad <recovery_pc>
+.quad <serve>
 .popsection
 ```
 
-The `<fault_pc>` is a local numeric label inside the same `asm!` block, sitting on the single instruction that can fault on user memory (`rep movsb`, or `lodsb` in the cstr variant on x86_64). The `<recovery_pc>` is a local label that closes the user-access window and returns a failure result. Registration is a build-time concern only; nothing in the kernel runtime modifies the table.
+The `<fault_pc>` is a local numeric label inside the same `asm!` block, sitting on the single instruction that can fault on user memory (`rep movsb`, `lodsb` in the cstr variant, or the word load's `mov`, on x86_64). The `<recovery_pc>` is a local label that closes the user-access window and returns a failure result. Registration is a build-time concern only; nothing in the kernel runtime modifies the table.
 
 ### Lookup
 
 The `#PF` handler (`kernel/src/arch/x86_64/idt.rs::pf_dispatch`) walks the bracketed slice linearly, comparing `frame.rip` against each `fault_pc`. A match whose faulting address (`CR2`) is below `USER_VIRT_END` ends one of two ways:
 
-- **Served, and the copy resumes**: a not-present page the handler can back with nothing to wait for. An anonymous page is zeroed, and a file's page the page cache holds is mapped; the handler returns to the faulting instruction.
+- **Served, and the copy resumes**: at an entry that says it may be, a not-present page the handler can back with nothing to wait for. An anonymous page is zeroed, and a file's page the page cache holds is mapped; the handler returns to the faulting instruction.
 - **Recovered**: any other fault on the user side, which is no mapping, a protection the access breaks, a file's page not resident, or no memory to back the page. The handler writes `entry.recovery_pc` into `frame.rip` and returns, and the naked stub `iretq`s to the recovery PC.
 
-No match, or a fault on the copy's kernel-side pointer, falls through to `dump_and_halt`: a kernel bug, not a recoverable condition. **No copy runs with a lock held**, as serving its fault takes the address space's lock and may allocate: `lockrank` asserts it at each in a debug build.
+No match, or a fault on the copy's kernel-side pointer, falls through to `dump_and_halt`: a kernel bug, not a recoverable condition. **No copy runs with a lock held**, as serving its fault takes the address space's lock and may allocate: `lockrank` asserts it at each in a debug build. The word load may, as its entry is never served.
 
-The lookup is linear over the table. The table holds one entry per raw copy routine (two today, `copy_bytes_raw` and `copy_cstr_raw`), easily fits in a single cacheline, and runs only on the rare faulting path. A sorted table + binary search would be theoretical work; revisit if Phase 2 ever pushes the entry count past a few dozen.
+The lookup is linear over the table, which runs only on the rare faulting path. The table holds an entry for each place the compiler inlines a raw routine (`copy_bytes_raw`, `copy_cstr_raw` and `load_u32_raw`), not one a routine: twelve in a debug build of 2026-12-01, five of them the word load's. A sorted table + binary search would be theoretical work; revisit if the entry count passes a few dozen.
 
 ### Recovery contract
 
@@ -137,7 +143,7 @@ Two CPU-enforced rules govern kernel access to user memory:
 - **No accidental data access.** Kernel data loads / stores against a page marked user `#PF` unless the kernel has explicitly opened the access window. On x86_64 this is **SMAP** (Supervisor Mode Access Prevention) — controlled by `CR4.SMAP` and gated per-access by `EFLAGS.AC`; the `stac` / `clac` instructions toggle `AC`. On aarch64 the equivalent is **PAN** (Privileged Access Never) — controlled by `SCTLR_EL1.SPAN` and gated per-access by `PSTATE.PAN`; the `msr PAN, #imm` and `set / clear pan` instructions toggle it.
 - **No accidental execution.** Instruction fetches by the kernel from a page marked user `#PF`. On x86_64 this is **SMEP** (Supervisor Mode Execution Prevention) — controlled by `CR4.SMEP`. On aarch64 the equivalent is **PXN** (Privileged Execute Never) — set per-PTE on user pages. Both are hardware-only; no software cooperation needed.
 
-The window-open / window-closed transitions live exclusively inside the copy primitives' inline asm in `kernel/src/arch/<arch>/user_access.rs`. There are no Rust-visible wrappers for them: any kernel code calling such a wrapper would be opening the user-access window without the matching exception-table registration, which is exactly the bug class this subsystem exists to prevent.
+The window-open / window-closed transitions live exclusively inside the raw routines' inline asm in `kernel/src/arch/<arch>/user_access.rs`. There are no Rust-visible wrappers for them: any kernel code calling such a wrapper would be opening the user-access window without the matching exception-table registration, which is exactly the bug class this subsystem exists to prevent.
 
 ### Boot enable
 
@@ -165,17 +171,17 @@ Named CPU models like `Haswell-v4` or `Broadwell-v4` also work as a base, but TC
 
 The subsystem is split into an arch-neutral half and an arch-specific half:
 
-- [`kernel/src/mm/user_access.rs`](../../kernel/src/mm/user_access.rs) — the arch-neutral half. Owns `UserPtr<T>`, `UserMutPtr<T>`, `UserAccessError`, the validation helpers, the seven public `copy_*_user` primitives, the `ExtableEntry` struct, and the `lookup_recovery` function called by the `#PF` handler.
-- [`kernel/src/arch/x86_64/user_access.rs`](../../kernel/src/arch/x86_64/user_access.rs) — the x86_64 half. Owns `copy_bytes_raw(dst, src, len) -> bool` and `copy_cstr_raw(dst, src, max) -> CstrCopyOutcome`, which copies a byte before it compares the count: `ArchUserAccess::copy_cstr` takes the destination as a slice and refuses an empty one before it. The inline asm with `stac` / `clac` / `rep movsb` / `lodsb`, and the `.pushsection .user_access_table` entry emission, all live here.
+- [`kernel/src/mm/user_access.rs`](../../kernel/src/mm/user_access.rs) — the arch-neutral half. Owns `UserPtr<T>`, `UserMutPtr<T>`, `UserAccessError`, the validation helpers, the seven public `copy_*_user` primitives, `load_user_word`, the `ExtableEntry` struct, and the `lookup_recovery` function called by the `#PF` handler.
+- [`kernel/src/arch/x86_64/user_access.rs`](../../kernel/src/arch/x86_64/user_access.rs) — the x86_64 half. Owns `copy_bytes_raw(dst, src, len) -> bool`, `load_u32_raw(src) -> Option<u32>` and `copy_cstr_raw(dst, src, max) -> CstrCopyOutcome`, which copies a byte before it compares the count: `ArchUserAccess::copy_cstr` takes the destination as a slice and refuses an empty one before it. The inline asm with `stac` / `clac` / `rep movsb` / `lodsb` / `mov`, and the `.pushsection .user_access_table` entry emission, all live here.
 
 The arch primitives return simple signals (`bool` for byte copies, an `enum` for cstr) and never reference `UserAccessError`. The mm layer maps those signals to its richer error type. This keeps the arch layer free of upward dependencies.
 
 When aarch64 is implemented its raw primitives live in `kernel/src/arch/aarch64/user_access.rs` <!-- check-docs: allow-missing --> and use the equivalents called out in the [User-access protection](#user-access-protection) section above: PAN replaces SMAP, PXN replaces SMEP, and a bytewise `ldrb` / `strb` loop replaces `rep movsb` / `lodsb`. Boot enable goes through the same arch-neutral `ArchCpu::init_protections` entry point — it configures `SCTLR_EL1.SPAN` and checks `FEAT_PAN` rather than touching `CR4`.
 
-The public surface (`UserPtr<T>`, `UserMutPtr<T>`, the seven copy primitives, `UserAccessError`) is arch-neutral and does not change for that port. Each arch implements the `ArchUserAccess` trait ([`kernel/src/arch/user_access.rs`](../../kernel/src/arch/user_access.rs)): `copy_in`, `copy_out` and `copy_cstr`, each taking the kernel's side as a slice, over its own raw routines (`copy_bytes_raw` and `copy_cstr_raw` on x86_64).
+The public surface (`UserPtr<T>`, `UserMutPtr<T>`, the seven copy primitives, the word load, `UserAccessError`) is arch-neutral and does not change for that port. Each arch implements the `ArchUserAccess` trait ([`kernel/src/arch/user_access.rs`](../../kernel/src/arch/user_access.rs)): `copy_in`, `copy_out` and `copy_cstr`, each taking the kernel's side as a slice, and `load_u32`, taking the user word's address, over its own raw routines (`copy_bytes_raw`, `copy_cstr_raw` and `load_u32_raw` on x86_64). The word load's entry says it is not served.
 
 ## Out of scope
 
-- **A copy waiting for a file's page.** A copy from a page the cache does not hold fails `Fault` rather than stop on a device inside a syscall (`deferred-decisions.md`, `copy-from-unread-file`).
+- **A copy or a load waiting for a file's page.** A copy from a page the cache does not hold fails `Fault` rather than stop on a device inside a syscall (`deferred-decisions.md`, `copy-from-unread-file`), and a wait whose word is on one ends unread.
 - **Atomic copies.** Compound primitives (e.g. "copy this struct atomically") are layered on top by syscall handlers; the primitives in this document are the byte-level foundation.
 - **Cross-thread aliasing.** `UserPtr<T>` carries `PhantomData<*const T>`, so it is neither `Send` nor `Sync` by auto-trait inference. Callers that need to pass user pointers across threads must opt in explicitly with a justification.

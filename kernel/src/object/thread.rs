@@ -166,6 +166,8 @@ struct ThreadSched {
     wait_signaled: [bool; MAX_WAIT_HANDLES],
     wait_count: u8,
     wait_has_deadline: bool,
+    /// A wake ended this wait, on its word.
+    wait_word: bool,
     /// The user registers it last faulted with, copied as it suspended; meaningful while `Suspended`.
     fault_regs: RegisterValues,
     /// Resume disposition set by `sys_exception_resume`: `0` = Resume, `2` = Terminate.
@@ -210,6 +212,7 @@ impl ThreadSched {
             wait_signaled: [false; MAX_WAIT_HANDLES],
             wait_count: 0,
             wait_has_deadline: false,
+            wait_word: false,
             fault_regs: RegisterValues::default(),
             disp_tag: 0,
             disp_code: 0,
@@ -498,6 +501,7 @@ impl Thread {
         s.wait_signaled[..objs.len()].fill(false);
         s.wait_count = objs.len() as u8;
         s.wait_has_deadline = has_deadline;
+        s.wait_word = false;
         self.wait_phase.store(WaitPhase::Waiting as u8, Ordering::Release);
     }
 
@@ -518,6 +522,16 @@ impl Thread {
         let mut signaled = [false; MAX_WAIT_HANDLES];
         signaled[..n].copy_from_slice(&s.wait_signaled[..n]);
         signaled
+    }
+
+    /// Mark this wait ended by a wake of its word.
+    pub(crate) fn wait_mark_word(&self, tok: &mut SchedToken) {
+        self.sched.get(tok).wait_word = true;
+    }
+
+    /// Whether a wake of its word ended this wait.
+    pub(crate) fn wait_word(&self, tok: &SchedToken) -> bool {
+        self.sched.read(tok).wait_word
     }
 
     /// `true` iff this wait registered a finite deadline (heap entry to remove on resume).

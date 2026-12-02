@@ -12,10 +12,10 @@
 
 pub use crate::arch::x86_64::user_access::CstrCopyOutcome;
 
-/// Test-only fault-injection hook, re-exported on the neutral path so the
-/// `mm::user_access` tests reach it without naming an arch-internal module.
+/// Test-only fault-injection hooks, re-exported on the neutral path so the
+/// neutral tests reach them without naming an arch-internal module.
 #[cfg(test)]
-pub(crate) use crate::arch::x86_64::user_access::FAIL_NEXT_CSTR_COPY;
+pub(crate) use crate::arch::x86_64::user_access::{FAIL_LOADS, FAIL_NEXT_CSTR_COPY};
 
 /// Raw user/kernel copy primitives operating under the arch's access window.
 pub trait ArchUserAccess {
@@ -42,4 +42,11 @@ pub trait ArchUserAccess {
     /// As [`copy_in`](ArchUserAccess::copy_in): `src` is a user address for `dst.len()` bytes,
     /// and the arch's access protection is enabled.
     unsafe fn copy_cstr(dst: &mut [u8], src: *const u8) -> CstrCopyOutcome;
+
+    /// Load the user word at `src` in one aligned access, or `None` on a `#PF`, which is never
+    /// served: it may be made with a lock held.
+    ///
+    /// # Safety
+    /// `src` is a 4-aligned user address, and the arch's access protection is enabled.
+    unsafe fn load_u32(src: *const u32) -> Option<u32>;
 }

@@ -311,12 +311,20 @@ because every event site already holds the rank-1 `SCHED` lock:
 | `ipis` | `on_reschedule_ipi` | reschedule IPIs handled by this CPU |
 | `ticks` | `on_timer_tick` | periodic scheduler ticks taken by this CPU |
 
-A read renders a `cpus_online=N` header plus one `name=value` row per online
+Four machine-wide counts stand above the rows: the handle tables the reaper has closed
+(`reaper_closed`), the handles processes closed in their own exit (`exit_closed`), and the waits
+on a word that blocked and the waiters a wake ended (`word_waits`, `word_wakes`).
+
+A read renders a `cpus_online=N` header, those, plus one `name=value` row per online
 CPU, with instantaneous `ready` (queue length) and `idle` (idle thread current)
 fields captured alongside the counters:
 
 ```text
 cpus_online=2
+reaper_closed=17
+exit_closed=214
+word_waits=31
+word_wakes=30
 cpu=0 online=1 switches=1342 steals=3 placed=57 ipis=12 ticks=4096 ready=1 idle=0
 cpu=1 online=1 switches=987 steals=11 placed=40 ipis=9 ticks=4080 ready=0 idle=1
 ```
@@ -344,6 +352,27 @@ future surfaces like a keep-recent `/dev/log` ring reuse; anticipated in
 
 Consistency is per-capture: one `SCHED` hold makes each snapshot internally
 consistent; successive reads each produce a fresh object (like `/dev/log`).
+
+## Waits on a word
+
+`sys_wait` may name a 4-aligned `u32` of the caller's, and `sys_wake` wakes the threads waiting on
+it: what `std`'s locks stand on. The table of waiters is `SchedState`'s
+(`kernel/src/sched/words.rs`), a list of `(pid, address, thread)` in the order they blocked, with a
+place reserved for every thread, so nothing allocates and no wait is refused for want of room.
+
+- **No wake is lost.** The waiter reads its word and joins the table under one `SCHED` hold; a waker
+  writes the word before `sys_wake` takes `SCHED`. Whichever hold is first, the waiter sees the write
+  or the waker the waiter. A test kernel widens that window on request (`wait-word-gate`), and
+  `boot-probe` puts a wake in it.
+- **The read may not be served a page**, as `SCHED` is held: it is recovered at once, the hold let go,
+  the page brought in where nothing has to wait, and the wait begun again
+  ([lock ordering](../../kernel/docs/lock-ordering.md)). A file's page a device would have to read
+  ends the wait unread, for the caller's look at its word to read it.
+- **A wake takes a thread out of `blocked`, or leaves it be.** One its deadline, a signal or its
+  process's exit has claimed has left that list, so it is not counted, and takes its own entry out as
+  it resumes. A thread counted reports the wake whatever comes before it runs.
+- **A wake's cost is the table's length**, every process's waiters, not its word's alone: at most one
+  a thread, and 24 bytes each.
 
 ## Exit and the deadline heap
 

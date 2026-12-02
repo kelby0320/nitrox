@@ -56,6 +56,10 @@ pub struct Snapshot {
     pub reaper_closed: u64,
     /// Handles closed by processes in their own exit syscall (exit-context teardown).
     pub exit_closed: u64,
+    /// Waits on a word that blocked.
+    pub word_waits: u64,
+    /// Waiters a wake ended.
+    pub word_wakes: u64,
 }
 
 impl Snapshot {
@@ -73,6 +77,8 @@ impl Snapshot {
 /// cpus_online=2
 /// reaper_closed=17
 /// exit_closed=214
+/// word_waits=31
+/// word_wakes=30
 /// cpu=0 online=1 switches=1342 steals=3 placed=57 ipis=12 ticks=4096 ready=1 idle=0
 /// cpu=1 online=1 switches=987 steals=11 placed=40 ipis=9 ticks=4080 ready=0 idle=1
 /// ```
@@ -83,6 +89,8 @@ pub fn format(snap: &Snapshot) -> Result<KString, AllocError> {
         writeln!(out, "cpus_online={}", snap.cpus_online())?;
         writeln!(out, "reaper_closed={}", snap.reaper_closed)?;
         writeln!(out, "exit_closed={}", snap.exit_closed)?;
+        writeln!(out, "word_waits={}", snap.word_waits)?;
+        writeln!(out, "word_wakes={}", snap.word_wakes)?;
         for (c, cpu) in snap.cpus.iter().enumerate() {
             if !cpu.online {
                 continue;

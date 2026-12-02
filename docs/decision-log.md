@@ -39290,3 +39290,51 @@ It takes 30 s where it took 50.
   passed. It waits for the queue to be read, and fails if QEMU holds the motion.
 
 Resolves `TODO(click-near-miss)` and gate-1. No ABI hash impact.
+
+## 2026-12-01 — Phase 7 Part A.2: waits on a word of memory
+
+**`sys_wait` takes a word and what it must hold, and `sys_wake` wakes a word's waiters**: number 29,
+`SYSCALLS` 30. It is what `std`'s futex-based locks need, and no more: the wait ends when the word is
+woken, or at once if the word does not hold what is expected.
+
+**The word is read under `SCHED`, the hold that blocks the thread.** A waker writes the word before it
+takes `SCHED`, so the waiter sees the write or the waker the waiter, and no wake is lost. That read is
+the one access to user memory made with a lock held, and it may fault:
+- **Its fault is never served.** An exception-table entry gained a third word, whether a page not
+  present may be paged in and the access retried: 1 at the two copies, 0 at the word load, whose
+  fault is recovered before the handler takes a lock. Served, the handler would take `SCHED` again.
+- **The wait then lets `SCHED` go, pages the word in where nothing has to wait, and begins again.**
+  What serves a fault is no longer the `#PF` handler's: `Process::page_in`, which both call. One
+  that cannot be paged in is `FaultFromUser`.
+- **A file's page the cache does not hold ends the wait at once, unread** (`WAIT_WORD`, beside the
+  handles signaled), as a word that differs does: the caller looks at its word again, as `std`'s
+  locks all do, and that look reads the page in (the maintainer's call, on the review's finding 1).
+  Waiting for the fill in the syscall was built first, and no deadline, poll, handle or exit ended
+  it; a fault for a valid mapping whose page had been let go was the third way.
+- **Not the other ways**: translating the address takes the address space's plain lock under `SCHED`,
+  which a tick can interrupt elsewhere; a check before the lock loses a wake.
+
+**What a wait returns** has `WAIT_WORD`, bit 32, set where the word ended it, beside the count of
+handles. A count alone, 0 for the word, would lose a wake that met a signal: the waker has counted
+the thread, which would report only the handle. An `IoResult` for the word, under a null handle, was
+the other way: a copy out on every contended lock, which could fail with the wake already spent.
+
+**A wake claims only a thread still in `blocked`.** The plan asked that a thread counted report the
+wake even if its deadline came at the same moment. It does, as a claim is made once, under `SCHED`,
+and it holds the other way too: one its deadline, a signal or its process's exit claimed is neither
+woken nor counted, so the wake goes to the next waiter. The table is a list of
+`(pid, address, thread)` in `SchedState`, a place reserved for each thread, so it allocates nothing
+and refuses no wait. A wake reads the whole list, at most 520 entries of 24 bytes; `blocked`, which
+it then searches, is already a list searched so on every wake.
+
+**Held by** host tests of the table, of what each wait answers, and of the page-in loop, and by eight
+`boot-probe` tests: a word differing, misaligned, the kernel's, on an untouched stack page, on a
+file's page not resident, on no page; a wake of three of four; a handle and a word; a process's exit
+ending its waits; a wait on shared memory ended by no other process. **Lost wakes** are looked for
+twice: by two CPUs taking 8,000 turns, and by 50 wakes put in the window between a wait's look and
+its sleep, which a test kernel holds open a millisecond on request (`wait-word-gate`). **A wake
+meeting a deadline** is put around the tick 150 times, and each wait's answer must agree with the
+count of the wake that met it.
+
+No ABI hash impact: syscall numbers, `sys_wait`'s arguments and what it returns are not in it
+(`abi-version-hash.md`), nor is the exception table, which only the kernel reads.

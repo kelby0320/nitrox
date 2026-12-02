@@ -203,9 +203,14 @@ that reason; the registry says what each one is. The two modes differ in:
 `arch::debug_exit`, and the panic-handler exit path only exist under it — there is
 no emulator-exit backdoor in a shipping build, and it is not in the ABI hash.
 
-**It also implies `ps2-hold-gate`**, a gate hook rather than a mode: an F9 press makes the PS/2
-driver read nothing from the i8042 for 300 ms. Nothing else presses F9, and a kernel without the
-feature has no hold at all.
+**`selftest` implies `wait-word-gate`**, so every kernel `boot-probe` runs on has it, the
+`--selftest` images' too: a gate hook rather than a mode. A `sys_wait` whose expected value is
+`0x5749_4445` is held for a millisecond between the kernel's read of its word and the wait's
+registration, both under `SCHED`. `boot-probe` puts a wake in that window and requires every wait
+woken; at the window's natural width only chance puts one there.
+
+**`test-harness` also implies `ps2-hold-gate`**, another: an F9 press makes the PS/2 driver read
+nothing from the i8042 for 300 ms. Nothing else presses F9, and a kernel without the feature has no hold at all.
 
 **A button waits until QEMU holds no pointer input, before it and after** (`Qmp::settle` in
 `tools/xtask`). QEMU's PS/2 mouse queues sixteen bytes, four packets, and holds what does not fit

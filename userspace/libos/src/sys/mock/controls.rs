@@ -23,6 +23,11 @@ pub fn fail_next_wait(status: i64) {
     with(|m| m.fail_wait = Some(status));
 }
 
+/// Refuse the next wake with `status`.
+pub fn fail_next_wake(status: i64) {
+    with(|m| m.fail_wake = Some(status));
+}
+
 /// Force the next `io_submit` to fail with `status`.
 pub fn fail_next_submit(status: i32) {
     with(|m| m.fail_submit = Some(status));

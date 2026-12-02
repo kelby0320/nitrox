@@ -10,6 +10,12 @@
 //! can hold; `result` sits past `status`/`reserved` so the earlier offsets are unchanged.
 //! Edge-style waitables (Timer, channel, notification) report `result = 0`.
 
+/// Set in what `sys_wait` returns, beside the count of handles signaled, where its word ended it.
+pub const WAIT_WORD: u64 = 0x1_0000_0000;
+
+/// The expected value for which a test kernel holds a wait's window open (`wait-word-gate`).
+pub const WAIT_WORD_WIDENED: u32 = 0x5749_4445;
+
 /// One completion record written by `sys_wait` per signaled handle. `#[repr(C)]`, 24 bytes,
 /// 8-byte aligned, no interior padding.
 #[repr(C)]

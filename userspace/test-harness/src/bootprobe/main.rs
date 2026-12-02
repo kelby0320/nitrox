@@ -55,6 +55,7 @@ mod surface;
 mod tls;
 mod tty;
 mod views;
+mod words;
 
 use accounts::*;
 use authority::*;
@@ -111,6 +112,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
     // SAFETY: the four registers as the kernel set them at entry, wrapped here and nowhere else.
     let mut start = unsafe { Start::from_registers(notif, root_ns, control, arg0) };
     log::write(b"boot-probe: up\n");
+    let notify = start.notify.take();
     let Some(root) = start.root.take() else {
         log::write(b"boot-probe: no root namespace FAIL\n");
         verdict(false);
@@ -158,6 +160,14 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & each_thread_keeps_its_tls_base_test(root)
         & a_thread_that_loads_the_tls_segment_changes_no_other_test(root)
         & tls_is_set_by_the_call_alone_test(root)
+        & words::a_wait_looks_at_its_word_test()
+        & words::a_word_is_paged_in_test(root)
+        & words::no_wake_is_lost_test()
+        & words::a_wake_takes_its_count_test(root)
+        & words::a_counted_wake_is_reported_test()
+        & words::a_word_beside_a_handle_test()
+        & words::an_exit_ends_waits_on_words_test(root, notify.as_ref())
+        & words::a_wait_is_its_processes_test(root)
         & many_timers_test()
         & refused::deadlines::wait_on_nothing_test()
         & received_closes_what_was_not_taken_test()

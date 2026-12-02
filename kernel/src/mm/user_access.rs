@@ -1,8 +1,8 @@
 //! User memory access: the arch-neutral half.
 //!
 //! The single sanctioned interface for reading or writing user memory from kernel code: the
-//! opaque [`UserPtr<T>`] / [`UserMutPtr<T>`], [`UserAccessError`], the seven copy primitives and
-//! the exception-table lookup the `#PF` handler walks. The raw byte copy under SMAP/PAN lives in
+//! opaque [`UserPtr<T>`] / [`UserMutPtr<T>`], [`UserAccessError`], the seven copy primitives,
+//! the word load and the exception-table lookup the `#PF` handler walks. The raw byte copy under SMAP/PAN lives in
 //! `kernel/src/arch/<arch>/user_access.rs` ([`crate::arch::user_access`]).
 //!
 //! ## Discipline rules
@@ -18,6 +18,8 @@
 //!    patches RIP to the recovery PC, which closes the protection window and signals failure: a
 //!    user-side fault becomes [`UserAccessError::Fault`], not a kernel halt.
 //!    A fault on the kernel side is a kernel bug, and halts: only a user address recovers.
+//!    A copy's page not present is paged in first, so no copy holds a lock; [`load_user_word`]'s is
+//!    not, so it may.
 //!
 //! ## Why absolute u64 entries
 //!
@@ -32,8 +34,8 @@ use crate::arch::abi::USER_VIRT_END;
 use crate::arch::user_access::{ArchUserAccess, CstrCopyOutcome};
 use crate::libkern::pod::{Pod, bytes_of, bytes_of_mut, slice_bytes, slice_bytes_mut};
 
-/// One entry in `.user_access_table`: a (fault_pc, recovery_pc) pair. The copy primitives' inline
-/// asm emits entries with `.quad`, so Rust and asm must agree on the layout: `#[repr(C)]`.
+/// One entry in `.user_access_table`. The primitives' inline asm emits entries with `.quad`, so
+/// Rust and asm must agree on the layout: `#[repr(C)]`.
 #[repr(C)]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) struct ExtableEntry {
@@ -41,16 +43,35 @@ pub(crate) struct ExtableEntry {
     pub fault_pc: u64,
     /// Instruction pointer to resume at; the recovery code does the `clac` and signals failure.
     pub recovery_pc: u64,
+    /// 1 where a page not present may be paged in and the access retried, 0 where it is recovered at
+    /// once: at a site reached with a lock held.
+    pub serve: u64,
 }
 
-const _: () = assert!(size_of::<ExtableEntry>() == 16);
+const _: () = assert!(size_of::<ExtableEntry>() == 24);
 const _: () = assert!(align_of::<ExtableEntry>() == 8);
 
-/// Search the exception table for `fault_pc`; the recovery PC on a match.
+/// What a fault at a registered site may do.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct Recovery {
+    /// Where to resume if the fault is not served.
+    pub pc: u64,
+    /// Whether a page not present may be paged in, and the access retried.
+    pub serve: bool,
+}
+
+impl Recovery {
+    /// Whether the fault, on a page `present` or not, may be served before it is recovered.
+    pub fn serves(&self, present: bool) -> bool {
+        self.serve && !present
+    }
+}
+
+/// Search the exception table for `fault_pc`; its [`Recovery`] on a match.
 /// Only a fault on a user address, `fault_addr`, recovers.
 ///
-/// A linear scan: one entry per copy primitive, and it runs only on the rare faulting path.
-pub fn lookup_recovery(fault_pc: u64, fault_addr: u64) -> Option<u64> {
+/// A linear scan, an entry each place a primitive is inlined, on the rare faulting path.
+pub fn lookup_recovery(fault_pc: u64, fault_addr: u64) -> Option<Recovery> {
     // SAFETY: the linker provides matching `__start_user_access_table`
     // and `__stop_user_access_table` symbols, both within the kernel
     // image; the slice is rodata for the lifetime of the kernel.
@@ -61,16 +82,12 @@ pub fn lookup_recovery(fault_pc: u64, fault_addr: u64) -> Option<u64> {
 }
 
 /// Lookup against an explicit table, so host tests can inject entries without linker symbols.
-fn lookup_recovery_in(table: &[ExtableEntry], fault_pc: u64, fault_addr: u64) -> Option<u64> {
+fn lookup_recovery_in(table: &[ExtableEntry], fault_pc: u64, fault_addr: u64) -> Option<Recovery> {
     if fault_addr >= USER_VIRT_END {
         return None;
     }
-    for entry in table {
-        if entry.fault_pc == fault_pc {
-            return Some(entry.recovery_pc);
-        }
-    }
-    None
+    let entry = table.iter().find(|e| e.fault_pc == fault_pc)?;
+    Some(Recovery { pc: entry.recovery_pc, serve: entry.serve != 0 })
 }
 
 /// The exception-table slice between the linker's start/stop symbols; empty under `cfg(test)`.
@@ -266,12 +283,54 @@ pub fn copy_cstr_from_user(dst: &mut [u8], src: UserPtr<u8>) -> Result<&[u8], Us
     }
 }
 
+/// The user word at `src`, by one aligned 32-bit load, or `None` where its page is not present.
+/// **The one access to user memory made with a lock held**: its fault is recovered at once, never
+/// served, so it takes no lock and allocates nothing.
+pub fn load_user_word(src: UserPtr<u32>) -> Option<u32> {
+    // SAFETY: a `UserPtr<u32>` is a 4-aligned address in the user half, and four bytes at one end
+    // within it, its end being aligned too; the arch load recovers a fault on it.
+    unsafe { UserAccess::load_u32(src.as_u64() as *const u32) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::libkern::handle::RawHandle;
 
     const USER: u64 = 0x1000;
+
+    fn entry(fault_pc: u64, recovery_pc: u64) -> ExtableEntry {
+        ExtableEntry { fault_pc, recovery_pc, serve: 1 }
+    }
+
+    fn served(pc: u64) -> Option<Recovery> {
+        Some(Recovery { pc, serve: true })
+    }
+
+    /// **A site says whether its fault may be served**: one reached with a lock held never is.
+    #[test]
+    fn a_site_is_served_only_if_its_entry_says() {
+        let table = [entry(0x1000, 0xA000), ExtableEntry { serve: 0, ..entry(0x2000, 0xB000) }];
+        assert_eq!(lookup_recovery_in(&table, 0x1000, USER), served(0xA000));
+        let held = lookup_recovery_in(&table, 0x2000, USER);
+        assert_eq!(held, Some(Recovery { pc: 0xB000, serve: false }));
+        assert!(served(0xA000).unwrap().serves(false), "a page not present");
+        assert!(!served(0xA000).unwrap().serves(true), "a protection");
+        assert!(!held.unwrap().serves(false), "a site reached with a lock held");
+    }
+
+    /// **A word is loaded with a lock held**, as no copy is, and a fault on it is an answer.
+    #[test]
+    fn a_word_is_loaded_under_a_lock_and_its_fault_recovered() {
+        let word = core::sync::atomic::AtomicU32::new(7);
+        let at = UserPtr::<u32>::new(word.as_ptr() as u64).unwrap();
+        let lock = crate::libkern::SpinLock::new(crate::libkern::lockrank::LockRank::Leaf, ());
+        let _held = lock.lock();
+        assert_eq!(load_user_word(at), Some(7));
+        crate::arch::user_access::FAIL_LOADS.with(|f| f.set(1));
+        assert_eq!(load_user_word(at), None);
+        assert_eq!(load_user_word(at), Some(7), "the next one is whole");
+    }
 
     #[test]
     fn empty_table_returns_none() {
@@ -282,40 +341,33 @@ mod tests {
 
     #[test]
     fn single_entry_hit_and_miss() {
-        let table = [ExtableEntry { fault_pc: 0x1000, recovery_pc: 0x2000 }];
-        assert_eq!(lookup_recovery_in(&table, 0x1000, USER), Some(0x2000));
+        let table = [entry(0x1000, 0x2000)];
+        assert_eq!(lookup_recovery_in(&table, 0x1000, USER), served(0x2000));
         assert_eq!(lookup_recovery_in(&table, 0x0FFF, USER), None);
         assert_eq!(lookup_recovery_in(&table, 0x1001, USER), None);
     }
 
     #[test]
     fn multiple_entries_match_correct_recovery() {
-        let table = [
-            ExtableEntry { fault_pc: 0x1000, recovery_pc: 0xA000 },
-            ExtableEntry { fault_pc: 0x2000, recovery_pc: 0xB000 },
-            ExtableEntry { fault_pc: 0x3000, recovery_pc: 0xC000 },
-        ];
-        assert_eq!(lookup_recovery_in(&table, 0x1000, USER), Some(0xA000));
-        assert_eq!(lookup_recovery_in(&table, 0x2000, USER), Some(0xB000));
-        assert_eq!(lookup_recovery_in(&table, 0x3000, USER), Some(0xC000));
+        let table = [entry(0x1000, 0xA000), entry(0x2000, 0xB000), entry(0x3000, 0xC000)];
+        assert_eq!(lookup_recovery_in(&table, 0x1000, USER), served(0xA000));
+        assert_eq!(lookup_recovery_in(&table, 0x2000, USER), served(0xB000));
+        assert_eq!(lookup_recovery_in(&table, 0x3000, USER), served(0xC000));
         assert_eq!(lookup_recovery_in(&table, 0x4000, USER), None);
     }
 
     #[test]
     fn first_match_wins_on_duplicate_fault_pc() {
-        let table = [
-            ExtableEntry { fault_pc: 0x1000, recovery_pc: 0xAAAA },
-            ExtableEntry { fault_pc: 0x1000, recovery_pc: 0xBBBB },
-        ];
-        assert_eq!(lookup_recovery_in(&table, 0x1000, USER), Some(0xAAAA));
+        let table = [entry(0x1000, 0xAAAA), entry(0x1000, 0xBBBB)];
+        assert_eq!(lookup_recovery_in(&table, 0x1000, USER), served(0xAAAA));
     }
 
     /// **A fault on the copy's kernel side is not recovered**: it is a kernel bug, and halts.
     #[test]
     fn only_a_fault_on_a_user_address_is_recovered() {
-        let table = [ExtableEntry { fault_pc: 0x1000, recovery_pc: 0x2000 }];
-        assert_eq!(lookup_recovery_in(&table, 0x1000, 0), Some(0x2000));
-        assert_eq!(lookup_recovery_in(&table, 0x1000, USER_VIRT_END - 1), Some(0x2000));
+        let table = [entry(0x1000, 0x2000)];
+        assert_eq!(lookup_recovery_in(&table, 0x1000, 0), served(0x2000));
+        assert_eq!(lookup_recovery_in(&table, 0x1000, USER_VIRT_END - 1), served(0x2000));
         assert_eq!(lookup_recovery_in(&table, 0x1000, USER_VIRT_END), None);
         assert_eq!(lookup_recovery_in(&table, 0x1000, 0xFFFF_CF00_0000_0000), None);
     }
@@ -328,10 +380,11 @@ mod tests {
 
     #[test]
     fn entry_layout_matches_assembly_contract() {
-        assert_eq!(size_of::<ExtableEntry>(), 16);
+        assert_eq!(size_of::<ExtableEntry>(), 24);
         assert_eq!(align_of::<ExtableEntry>(), 8);
         assert_eq!(core::mem::offset_of!(ExtableEntry, fault_pc), 0);
         assert_eq!(core::mem::offset_of!(ExtableEntry, recovery_pc), 8);
+        assert_eq!(core::mem::offset_of!(ExtableEntry, serve), 16);
     }
 
     #[test]

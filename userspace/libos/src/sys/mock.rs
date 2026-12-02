@@ -172,6 +172,7 @@ struct Mock {
     /// Completions armed for upcoming `io_submit`s: `(status, result, ready_now, never)`.
     script: VecDeque<(i32, u64, bool, bool)>,
     fail_wait: Option<i64>,
+    fail_wake: Option<i64>,
     fail_submit: Option<i32>,
     fail_bind: Option<i32>,
     fail_bind_at: Option<(Vec<u8>, i32)>,
@@ -221,6 +222,9 @@ struct Mock {
     settled: Vec<(u64, u64)>,
     /// The TLS base the model's one thread last set.
     tls_base: u64,
+    /// The word the next wait on it finds woken, and each wake asked for, as `(word, count)`.
+    wake_next: Option<u64>,
+    woken: Vec<(u64, u64)>,
     /// Each test verdict reported, as its code.
     verdicts: Vec<u64>,
     /// Notifications for queues, delivered once the next wait has returned.
@@ -461,11 +465,7 @@ pub(super) fn wait_exact(handles: &[u64], results: &mut [IoResult], deadline: u6
             results[n] = res;
             n += 1;
         }
-        for (obj, note) in core::mem::take(&mut m.later) {
-            if let Object::Notify(q) = &mut m.objects[obj] {
-                q.push_back(note);
-            }
-        }
+        deliver_later(m);
         match (n, deadline) {
             (0, 0) => e(KError::WouldBlock),
             (0, u64::MAX) => panic!("a wait for ever on handles none of which will signal"),
@@ -476,6 +476,15 @@ pub(super) fn wait_exact(handles: &[u64], results: &mut [IoResult], deadline: u6
             _ => n as i64,
         }
     })
+}
+
+/// The notifications held for a wait's return.
+fn deliver_later(m: &mut Mock) {
+    for (obj, note) in core::mem::take(&mut m.later) {
+        if let Object::Notify(q) = &mut m.objects[obj] {
+            q.push_back(note);
+        }
+    }
 }
 
 /// What a wait that lets time pass completes: every I/O that will, and every bounded send held

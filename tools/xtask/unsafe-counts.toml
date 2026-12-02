@@ -4,7 +4,7 @@
 # commit that adds the `unsafe`, whose message says why (kernel/CLAUDE.md's `unsafe` policy).
 
 [unsafe-blocks]
-"kernel/src/arch" = 199
+"kernel/src/arch" = 201
 "kernel/src/boot_selftest" = 6
 "kernel/src/clock" = 1
 "kernel/src/dpc" = 4
@@ -16,7 +16,7 @@
 "kernel/src/libkern" = 39
 "kernel/src/limine" = 14
 "kernel/src/main" = 17
-"kernel/src/mm" = 104
+"kernel/src/mm" = 105
 "kernel/src/object" = 23
 "kernel/src/pci" = 2
 "kernel/src/power" = 1
@@ -25,7 +25,7 @@
 "kernel/src/tlb" = 2
 
 [unsafe-fns]
-"kernel/src/arch" = 126
+"kernel/src/arch" = 129
 "kernel/src/dpc" = 2
 "kernel/src/drivers" = 1
 "kernel/src/fbcon" = 5

@@ -164,8 +164,10 @@ pub const SYS_NS_ENUMERATE: u64 = 26;
 pub const SYS_IO_SUBMIT: u64 = 27;
 /// `sys_thread_set_tls` — set the calling thread's TLS base.
 pub const SYS_THREAD_SET_TLS: u64 = 28;
+/// `sys_wake` — wake the threads waiting on a word.
+pub const SYS_WAKE: u64 = 29;
 /// How many calls are numbered, `0` to `SYSCALLS - 1`; past them only the debug calls answer.
-pub const SYSCALLS: u64 = 29;
+pub const SYSCALLS: u64 = 30;
 
 /// Debug: write a user byte buffer to the kernel serial log. Not ABI-stable.
 pub const SYS_DEBUG_KPRINT: u64 = 0xFFFF_0000;
@@ -195,7 +197,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_CLOCK_READ => encode(sys_clock_read(a0, a1)),
         SYS_TIMER_CREATE => encode(sys_timer_create(a0)),
         SYS_TIMER_SET => encode(sys_timer_set(a0, a1, a2)),
-        SYS_WAIT => encode(sys_wait(a0, a1 as usize, a2, a3)),
+        SYS_WAIT => encode(sys_wait(a0, a1 as usize, a2, a3, a4, a5)),
         SYS_NOTIF_RECV => encode(sys_notif_recv(a0, a1)),
         SYS_CHANNEL_CREATE => encode(sys_channel_create(a0, a1, a2)),
         SYS_CHANNEL_SEND => encode(sys_channel_send(a0, a1, a2, a3, a4, a5)),
@@ -212,6 +214,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_NS_ENUMERATE => encode(sys_ns_enumerate(a0, a1, a2, a3)),
         SYS_IO_SUBMIT => encode(sys_io_submit(a0, a1)),
         SYS_THREAD_SET_TLS => encode(sys_thread_set_tls(a0)),
+        SYS_WAKE => encode(sys_wake(a0, a1)),
         SYS_DEBUG_KPRINT => encode(sys_kprint(a0, a1 as usize)),
         // Test build only: end the QEMU run with the caller's verdict. Without `isa-debug-exit`
         // the write is ignored and this **returns `Unsupported`**; parking the CPU instead
@@ -408,30 +411,6 @@ fn image_fits(len: usize) -> Result<(), KError> {
     if len > MAX_IMAGE_BYTES { Err(KError::TooLarge) } else { Ok(()) }
 }
 
-/// `sys_clock_read(clock, out)` — write the selected clock's value, in nanoseconds, to the user
-/// `u64` at `out`. Returns 0.
-///
-/// `Realtime` is serviced once anchored from the RTC at boot ([`crate::clock`]) or set, else
-/// `Unsupported`. Reading time-of-day is deliberately **ambient**; *setting* it is a write to the
-/// clock node.
-///
-/// TODO(sched-acct): `ProcessCpu`/`ThreadCpu` need per-thread CPU accounting from the
-/// scheduler tick (none yet). See docs/planning/implementation-plan.md.
-pub fn sys_clock_read(clock: u64, out: u64) -> SysResult {
-    let id = u32::try_from(clock).ok().and_then(ClockId::from_u32).ok_or(KError::InvalidArgument)?;
-    let uptr = UserMutPtr::<u64>::new(out).map_err(from_user_access)?;
-    let ns = match id {
-        ClockId::Monotonic => Timer::read_ns(),
-        // Never negative: the RTC anchor is validated as a 21st-century date.
-        ClockId::Realtime => crate::clock::realtime_ns().ok_or(KError::Unsupported)? as u64,
-        ClockId::ProcessCpu | ClockId::ThreadCpu => {
-            return Err(KError::Unsupported);
-        }
-    };
-    copy_to_user(uptr, &ns).map_err(from_user_access)?;
-    Ok(0)
-}
-
 fn timer_rights() -> Rights {
     Rights::WAIT | Rights::DUPLICATE | Rights::INSPECT | Rights::TRANSFER
 }
@@ -470,26 +449,6 @@ fn copy_ns_path(path_ptr: u64, path_len: usize, buf: &mut [u8; NS_PATH_MAX]) -> 
     let p = UserPtr::<u8>::new(path_ptr).map_err(from_user_access)?;
     copy_slice_from_user(&mut buf[..path_len], p).map_err(from_user_access)?;
     Ok(&buf[..path_len])
-}
-
-/// `sys_timer_create(flags)` — create an unarmed `Timer`; `flags` must be 0.
-pub fn sys_timer_create(flags: u64) -> SysResult {
-    if TimerFlags::from_bits(flags).is_none() {
-        return Err(KError::InvalidArgument);
-    }
-    let obj = TimerObject::try_new().map_err(|_| KError::OutOfMemory)?;
-    let pid = crate::sched::current_owner_pid();
-    Ok(install(pid, obj.erase(), timer_rights())?.bits() as isize)
-}
-
-/// `sys_timer_set(timer, deadline_ns, interval_ns)` — arm `timer` to fire at the absolute
-/// monotonic deadline `deadline_ns` (`0` disarms), re-arming every `interval_ns` (`0` =
-/// one-shot). Returns 0. Needs only handle ownership: `WAIT` gates `sys_wait`, not arming.
-pub fn sys_timer_set(timer_h: u64, deadline_ns: u64, interval_ns: u64) -> SysResult {
-    let pid = crate::sched::current_owner_pid();
-    let ok = lookup_as::<TimerObject>(timer_h, pid, Rights::empty())?;
-    crate::sched::timer_arm(&ok, deadline_ns, interval_ns).map_err(|()| KError::OutOfMemory)?;
-    Ok(0)
 }
 
 /// `sys_ns_create(from)` — create a [`Namespace`], empty if `from` is null, else a **copy of
@@ -831,119 +790,6 @@ fn forward_userspace_lookup(
             Some((KError::WouldBlock as i32, None))
         }
         crate::sched::ForwardOutcome::PeerClosed => Some((KError::PeerClosed as i32, None)),
-    }
-}
-
-/// `sys_wait(handles, count, results, deadline)` — block until ≥1 of `handles[0..count]`
-/// signals or `deadline` (absolute monotonic ns; `0` = poll, `u64::MAX` = no timeout) elapses.
-/// Each handle needs `WAIT` and must be a `Timer`, `NotificationChannel`, `IpcChannel`,
-/// `PendingOperation` or `InterruptObject` (else `Unsupported`). Writes one [`IoResult`] per
-/// signaled handle to `results` and returns the count signaled (≥1), or `TimedOut` /
-/// `WouldBlock`. On no handles it sleeps until a finite `deadline` ([`crate::sched::sleep_until`]).
-pub fn sys_wait(handles_ptr: u64, count: usize, results_ptr: u64, deadline_ns: u64) -> SysResult {
-    if count == 0 {
-        return crate::sched::sleep_until(deadline_ns, Timer::read_ns());
-    }
-    if count > MAX_WAIT_HANDLES {
-        return Err(KError::TooLarge);
-    }
-    let hptr = UserPtr::<u8>::new(handles_ptr).map_err(from_user_access)?;
-    let rptr = UserMutPtr::<u8>::new(results_ptr).map_err(from_user_access)?;
-
-    let mut handles = [0u64; MAX_WAIT_HANDLES];
-    copy_array_from_user(&mut handles[..count], hptr).map_err(from_user_access)?;
-
-    let pid = crate::sched::current_owner_pid();
-    let waitable = |handle: u64| -> Result<ObjectRef, KError> {
-        let ok = global::get().lookup(RawHandle(handle), pid, Rights::WAIT).map_err(map_handle_err)?;
-        match ok.object.object_type() {
-            KObjectType::Timer
-            | KObjectType::NotificationChannel
-            | KObjectType::IpcChannel
-            | KObjectType::PendingOperation
-            | KObjectType::InterruptObject => Ok(ok.object),
-            _ => Err(KError::Unsupported),
-        }
-    };
-    let mut refs: [Option<ObjectRef>; MAX_WAIT_HANDLES] = core::array::from_fn(|_| None);
-    for (r, &h) in refs.iter_mut().zip(&handles[..count]) {
-        *r = Some(waitable(h)?);
-    }
-    let mut waiting = crate::libkern::ArrayVec::<&ObjectRef, MAX_WAIT_HANDLES>::new();
-    for r in refs.iter().flatten() {
-        let _ = waiting.try_push(r);
-    }
-
-    let now = Timer::read_ns();
-    let result = crate::sched::wait_on(&waiting[..count], deadline_ns, now);
-
-    match result {
-        crate::sched::WaitResult::Signaled(bits) => {
-            let mut out = [IoResult::ready(0); MAX_WAIT_HANDLES];
-            let mut k = 0usize;
-            for i in 0..count {
-                if bits[i] {
-                    let obj = waiting[i];
-                    out[k] = if let Some(po) = obj.downcast_ref::<PendingOperation>() {
-                        let (status, result) = read_completion(po, pid);
-                        IoResult::completed_with_result(handles[i], status, result)
-                    } else {
-                        if let Some(irq) = obj.downcast_ref::<crate::object::InterruptObject>() {
-                            crate::sched::interrupt_consume(irq);
-                        }
-                        IoResult::ready(handles[i])
-                    };
-                    k += 1;
-                }
-            }
-            copy_array_to_user(rptr, &out[..k]).map_err(from_user_access)?;
-            Ok(k as isize)
-        }
-        crate::sched::WaitResult::TimedOut => {
-            if deadline_ns == 0 {
-                Err(KError::WouldBlock) // poll found nothing ready
-            } else {
-                Err(KError::TimedOut)
-            }
-        }
-        crate::sched::WaitResult::OutOfMemory => Err(KError::OutOfMemory),
-        // Never seen: the thread ends on its way back to ring 3.
-        crate::sched::WaitResult::Ended => Err(KError::TimedOut),
-    }
-}
-
-/// `sys_notif_recv(channel, out)` — copy the oldest notification on `channel` to the 64-byte
-/// [`Notification`] at `out`, remove it, return 0. `WouldBlock` if the queue is empty.
-///
-/// Gated by handle ownership, not a right: `WAIT` gates *blocking* via `sys_wait`.
-pub fn sys_notif_recv(channel_h: u64, out: u64) -> SysResult {
-    let uptr = UserMutPtr::<Notification>::new(out).map_err(from_user_access)?;
-    let pid = crate::sched::current_owner_pid();
-    let ok = lookup_as::<NotificationChannel>(channel_h, pid, Rights::empty())?;
-    // Copied out after the lock is released (never hold the IrqSpinLock across a user copy).
-    let n = crate::sched::notif_try_recv(&ok).ok_or(KError::WouldBlock)?;
-    copy_to_user(uptr, &n).map_err(from_user_access)?;
-    Ok(0)
-}
-
-/// A completed PO's `(status, result)` for `sys_wait`. A lookup's object is installed in the
-/// reader's table on its first read, and that handle is every later read's result, or the
-/// error a table that could not take it fails the lookup with for good.
-fn read_completion(po: &PendingOperation, pid: u32) -> (i32, u64) {
-    use crate::sched::Completion;
-    loop {
-        let (obj, rights) = match crate::sched::pending_op_take(po) {
-            Completion::Read(status, result) => return (status, result),
-            Completion::Installing => continue,
-            Completion::Install(obj, rights) => (obj, rights),
-        };
-        // A refusal's reference is released at the end of the arm, outside `SCHED`.
-        let (outcome, _refused) = match global::get().install(pid, obj, rights) {
-            Ok(h) => (Ok(h.bits()), None),
-            Err((e, obj)) => (Err(map_handle_err(e) as i32), Some(obj)),
-        };
-        crate::sched::pending_op_installed(po, outcome);
-        return outcome.map_or_else(|status| (status, 0), |h| (0, h));
     }
 }
 
@@ -1422,12 +1268,16 @@ mod send;
 mod spawn;
 mod submit;
 mod thread;
+mod time;
+mod wait;
 use fill::complete_read_range_reply;
 use listing::sys_ns_enumerate;
 use memory::{sys_memory_create, sys_memory_map, sys_memory_unmap};
 use spawn::sys_process_spawn;
 use submit::sys_io_submit;
 use thread::*;
+use time::*;
+use wait::*;
 
 #[cfg(test)]
 mod tests;

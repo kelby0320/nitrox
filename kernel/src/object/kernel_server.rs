@@ -452,7 +452,7 @@ mod tests {
                 assert_eq!(obj.object_type(), KObjectType::MemoryObject);
                 let m = obj.downcast_ref::<MemoryObject>().unwrap();
                 assert_eq!(m.size(), PAGE_SIZE); // one page holds the header
-                let expected = b"cpus_online=0\nreaper_closed=0\nexit_closed=0\n";
+                let expected = b"cpus_online=0\nreaper_closed=0\nexit_closed=0\nword_waits=0\nword_wakes=0\n";
                 let base = (m.frames()[0].phys().as_u64() + heap::hhdm_offset()) as *const u8;
                 for (i, &want) in expected.iter().enumerate() {
                     // SAFETY: a live MemoryObject's frame is HHDM-reachable;

@@ -269,12 +269,12 @@ fn pf_dispatch(f: &mut ExceptionFrame) {
 
     if let Some(recovery) = crate::mm::user_access::lookup_recovery(f.rip, cr2) {
         // A kernel copy met a page not yet faulted in: served where nothing waits, and the copy
-        // retried. No copy holds a lock (`user_access`). TODO(copy-fault-oom): one with no memory
-        // to back it is recovered as a bad address.
-        if !present && try_fault_in(cr2, f.error_code, false) {
+        // retried. No copy holds a lock (`user_access`), and a site that may is not served.
+        // TODO(copy-fault-oom): one with no memory to back it is recovered as a bad address.
+        if recovery.serves(present) && try_fault_in(cr2, f.error_code, false) {
             return;
         }
-        f.rip = recovery;
+        f.rip = recovery.pc;
         return;
     }
 
@@ -297,13 +297,9 @@ fn pf_dispatch(f: &mut ExceptionFrame) {
 }
 }
 
-/// Try to demand-fault the page at `cr2` into the running process's address space, taking only
-/// the access *kind* from `error_code` (the caller has confirmed not-present). Returns `true`
-/// iff the instruction may be retried: a frame was faulted in, or the mapping moved under a fill.
-///
-/// No lock is held at a ring-3 fault or a kernel copy's, so taking the address-space lock cannot
-/// deadlock. **A file's page not resident is filled only if `may_wait`**: a kernel copy fails rather
-/// than stop on a device inside a syscall, `TODO(copy-from-unread-file)`.
+/// Whether the page at `cr2`, which is not present, was paged into the running process, so the access
+/// may be retried, taking only its *kind* from `error_code`. A kernel copy passes no `may_wait`: it
+/// fails rather than stop on a device inside a syscall, `TODO(copy-from-unread-file)`.
 fn try_fault_in(cr2: u64, error_code: u64, may_wait: bool) -> bool {
     use crate::mm::vmm::FaultAccess;
 
@@ -316,36 +312,8 @@ fn try_fault_in(cr2: u64, error_code: u64, may_wait: bool) -> bool {
     } else {
         FaultAccess::Read
     };
-
-    let Some(proc_ref) = crate::sched::current_process() else {
-        return false;
-    };
-    let Some(asp) = proc_ref.address_space() else {
-        return false;
-    };
-    let addr = crate::mm::VirtAddr::new(cr2);
-    match asp.fault_in(addr, access) {
-        crate::mm::addr_space::FaultIn::Mapped => true,
-        // A file-backed not-present fault: fetch the backing (a fresh AS-lock acquisition, never
-        // nested with the file cache), **page it in** (this may park the faulting thread on the
-        // producer's fill; `proc_ref`/`asp` stay live across the block), then install the PTE.
-        // `false` if the file is gone or the fill failed: a fatal fault, like any other miss.
-        crate::mm::addr_space::FaultIn::FileBacked => {
-            let Some((file_obj, index)) = asp.file_backing(addr) else {
-                return false;
-            };
-            // Held from fetching the frame until its PTE is in, so no `IO_NOCACHE` lets it go.
-            let running = file_obj.running();
-            let frame = match may_wait {
-                true => crate::object::FileObject::fault_in_page(&file_obj, index),
-                false => file_obj.resident_page(index),
-            };
-            frame.is_some_and(|frame| {
-                asp.map_file_page(addr, &file_obj, index, frame, &running) != crate::mm::addr_space::FilePage::NoMemory
-            })
-        }
-        _ => false,
-    }
+    let paged = crate::sched::current_process().map(|p| p.page_in(VirtAddr::new(cr2), access, may_wait));
+    paged == Some(crate::object::process::PageIn::Retry)
 }
 
 // --- Timer IRQ stub (vector 0x20) ---

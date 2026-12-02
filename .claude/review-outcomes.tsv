@@ -1084,3 +1084,15 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-01	474	e599038b	9	architecture	optional	demonstrated	fixed	ba75f673	held-input steps; no other held-release in current text
 2026-12-01	474	e599038b	10	rules-and-docs	optional	unverified	fixed	ba75f673	three states, as the log and the convention say
 2026-12-01	474	e599038b	11	rules-and-docs	optional	demonstrated	fixed	ba75f673	rewrapped at 100 columns
+2026-12-01	475	da4f8e78	1	architecture+rules-and-docs	worth-fixing	demonstrated	fixed	9bea7b4a	the maintainer chose: an unread file page ends the wait unread (WAIT_WORD); PageIn::Unread; no in-syscall wait, no CLAUDE.md exception
+2026-12-01	475	da4f8e78	2	error-paths	worth-fixing	unverified	fixed	9bea7b4a	mechanism reproduced on the host (fill unsignaled while a reference is held); no wait parks on a fill since 1
+2026-12-01	475	da4f8e78	3	architecture+logic+error-paths	worth-fixing	demonstrated	fixed	9bea7b4a	table is 0x120 bytes, 12 entries; spec, memory-management and comments name the word load and an entry per inlined site
+2026-12-01	475	da4f8e78	4	architecture	worth-fixing	unverified	fixed	9bea7b4a	reproduced vacuous pass by boot; WAIT_WORD_WIDENED paired; wakes timed; waker pinned to its own CPU; selftest implies the gate (check-shutdown lacked it)
+2026-12-01	475	da4f8e78	5	logic	optional	unverified	fixed	9bea7b4a	reproduced Hole fills; the test reads a licence page only a device brings and finds it unread after the waits
+2026-12-01	475	da4f8e78	6	logic+architecture	optional	demonstrated	fixed	9bea7b4a	a counted wake answers WAIT_WORD alone where results cannot be written
+2026-12-01	475	da4f8e78	7	logic+error-paths	optional	demonstrated	fixed	9bea7b4a	mock fail_next_wake; the test refuses a wake
+2026-12-01	475	da4f8e78	8	error-paths	optional	unverified	fixed	9bea7b4a	mock word wait counts toward the bound and keeps the kernel order; a wake is its word's
+2026-12-01	475	da4f8e78	9	tests	optional	demonstrated	fixed	9bea7b4a	wake_running_process and a_wake_is_its_callers_processes
+2026-12-01	475	da4f8e78	10	tests	optional	unverified	fixed	9bea7b4a	Recovery::serves host-tested; the asm .quad 0 and the gate each hang a boot when undone
+2026-12-01	475	da4f8e78	11	rules-and-docs	optional	demonstrated	fixed	9bea7b4a	doc comments on Word::new, Fired fields, the two counters
+2026-12-01	475	da4f8e78	12	rules-and-docs	optional	unverified	fixed	9bea7b4a	abi-version-hash.md holds no syscall numbers or answers; the entry says so

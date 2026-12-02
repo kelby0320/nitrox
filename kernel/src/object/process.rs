@@ -6,10 +6,11 @@
 //! `docs/architecture/overview.md`.
 
 use crate::libkern::{AllocError, ExitStatus, KBox, SysCaps};
-use crate::mm::PhysAddr;
-use crate::mm::addr_space::AddressSpace;
+use crate::mm::addr_space::{AddressSpace, FaultIn, FilePage};
+use crate::mm::vmm::FaultAccess;
+use crate::mm::{PhysAddr, VirtAddr};
 use crate::object::header::{Header, Ref, Shared, kobject};
-use crate::object::{NotificationChannel, ObjectRef};
+use crate::object::{FileObject, NotificationChannel, ObjectRef};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
@@ -17,6 +18,17 @@ std::thread_local! {
     /// The syscaps of the last user process this test thread made, so a test can read a spawned
     /// child's without starting it.
     pub(crate) static MADE_WITH: core::cell::Cell<SysCaps> = const { core::cell::Cell::new(SysCaps::empty()) };
+}
+
+/// What [`Process::page_in`] came to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PageIn {
+    /// The access may be tried again: the page is there, or the mapping moved meanwhile.
+    Retry,
+    /// A file's page that only a fill would bring in, and the caller may not wait for one.
+    Unread,
+    /// Nothing pages it in: no mapping, a protection, a fill that failed, or no memory.
+    Refused,
 }
 
 /// A process kernel object (`#[repr(C)]`, [`KObjectHeader`] first).
@@ -130,6 +142,37 @@ impl Process {
     /// This process's address space, if any, reached through an `ObjectRef` without ownership.
     pub fn address_space(&self) -> Option<&AddressSpace> {
         self.address_space.as_ref()
+    }
+
+    /// Page in what a mapping puts at `addr`, for the process whose thread runs, **with no lock
+    /// held**. A file's page not resident is filled only if `may_wait`, the thread parked on the fill.
+    pub fn page_in(&self, addr: VirtAddr, access: FaultAccess, may_wait: bool) -> PageIn {
+        let Some(asp) = self.address_space() else {
+            return PageIn::Refused;
+        };
+        match asp.fault_in(addr, access) {
+            FaultIn::Mapped => PageIn::Retry,
+            // Each step a fresh hold of the address space's lock, never nested with the file cache's.
+            FaultIn::FileBacked => {
+                let Some((file_obj, index)) = asp.file_backing(addr) else {
+                    return PageIn::Refused;
+                };
+                // Held from fetching the frame until its PTE is in, so no `IO_NOCACHE` lets it go.
+                let running = file_obj.running();
+                let frame = match may_wait {
+                    true => FileObject::fault_in_page(&file_obj, index),
+                    false => match file_obj.resident_page(index) {
+                        Some(frame) => Some(frame),
+                        None => return PageIn::Unread,
+                    },
+                };
+                match frame.map(|frame| asp.map_file_page(addr, &file_obj, index, frame, &running)) {
+                    Some(FilePage::Mapped | FilePage::Changed) => PageIn::Retry,
+                    _ => PageIn::Refused,
+                }
+            }
+            _ => PageIn::Refused,
+        }
     }
 
     /// Attach the notification channel; the box is not yet shared, so `&mut self` is exclusive.
@@ -247,6 +290,28 @@ mod tests {
         assert_eq!(test_probe::namespace_destroys(), 0);
         drop(p);
         assert_eq!(test_probe::namespace_destroys(), 1);
+    }
+
+    #[test]
+    fn a_page_is_paged_in_where_its_mapping_gives_one_and_nothing_must_wait() {
+        use crate::mm::vmm::{Protection, VAddrRange, Vma};
+        use crate::object::file_object::Producer;
+        init_global_heap();
+        let page = crate::mm::PAGE_SIZE as u64;
+        let at = |n: u64| VAddrRange::new(VirtAddr::new(n * page), VirtAddr::new((n + 1) * page)).unwrap();
+        let asp = AddressSpace::new().unwrap();
+        asp.map_vma_lazy(KBox::try_new(Vma::new(at(4), Protection::USER)).unwrap()).unwrap();
+        let file = Ref::new(FileObject::try_new(page as usize, Producer::Stub { base: 0 }).unwrap());
+        assert!(asp.map_file(at(6), Protection::USER, file, 0).is_ok());
+        let p = Process::try_new_user(9, asp, crate::libkern::SysCaps::empty()).unwrap();
+        let paged = |n: u64, access| p.page_in(VirtAddr::new(n * page + 8), access, false);
+        assert_eq!(paged(4, FaultAccess::Read), PageIn::Retry, "anonymous memory");
+        assert!(p.address_space().unwrap().translate(VirtAddr::new(4 * page)).is_some());
+        assert_eq!(paged(4, FaultAccess::Write), PageIn::Refused, "not for an access the mapping forbids");
+        assert_eq!(paged(5, FaultAccess::Read), PageIn::Refused, "no mapping");
+        assert_eq!(paged(6, FaultAccess::Read), PageIn::Unread, "a file's page it would have to wait for");
+        let none = Process::try_new(7).unwrap().page_in(VirtAddr::new(page), FaultAccess::Read, true);
+        assert_eq!(none, PageIn::Refused);
     }
 
     #[test]

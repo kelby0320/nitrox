@@ -16,7 +16,7 @@ path = "src/main.rs"
 # Compile in the boot-time self-tests / demos (`src/boot_selftest.rs`) and run them
 # during boot. Off by default: a normal boot goes straight to userspace. Enabled by
 # `cargo xtask qemu --selftest` (and the future `xtask test-qemu` for CI).
-selftest = []
+selftest = ["wait-word-gate"]
 # **Boot with the i8042's interrupt generation left off.** The controller is configured and
 # both devices are reset and enabled exactly as normal; only the final `CONFIG_KBD_IRQ |
 # CONFIG_AUX_IRQ` write in `arch::ps2::arm` is skipped, so the controller never asserts IRQ 1
@@ -46,6 +46,11 @@ fbcon-gate = []
 # runs in a hundred, deleting it passes everything. Implied by `test-harness`, since `check-input`
 # boots that kernel; never in a production kernel.
 ps2-hold-gate = []
+# **Wait a millisecond between a word's read and its wait's registration**, in a `sys_wait` whose
+# expected value asks for it (`sched/words.rs`), for `boot-probe`. The two are one hold of `SCHED`,
+# which keeps a wake out of the window; at its natural width, only chance puts one there. Implied
+# by `selftest`, so on every kernel `boot-probe` runs on; never in a production kernel.
+wait-word-gate = []
 # Integration-test build (`cargo xtask test-qemu`): everything `selftest` runs,
 # plus the `isa-debug-exit` primitive + `SYS_DEBUG_EXIT` gated syscall, and boot
 # failures/panics terminate QEMU with a fail verdict instead of dropping to eshell

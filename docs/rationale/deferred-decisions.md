@@ -2516,7 +2516,7 @@ is `MAX_CPUS`, which dense indices never reach, not this. Found cutting the arch
 (2026-10-17). Trigger: the first caller that needs the count — a per-CPU structure sized by it, or
 a report of the machine's CPUs.
 
-**Priority inheritance for userspace synchronization.** Userspace mutex/condvar implementations built on `sys_wait` don't initially address priority inversion. Trigger: a real-time workload where priority inversion is a problem.
+**Priority inheritance for userspace synchronization.** Userspace mutex/condvar implementations built on `sys_wait` don't initially address priority inversion: a wait on a word names no owner, and a wake takes the longest waiting, whatever its class. Trigger: a real-time workload where priority inversion is a problem.
 
 **Deadline scheduling (EDF) as a fourth scheduler class.** RealTime class uses fixed priority, not EDF. Adding EDF is possible without architectural changes — fourth scheduler class. Trigger: a workload that benefits.
 
@@ -2547,8 +2547,9 @@ to wait: an anonymous page is zeroed, and a file's page the cache holds is mappe
 the cache does not hold fails the copy at once, `FaultFromUser`. Fetching it would stop the thread
 on a device inside a syscall, with no `PendingOperation` and no deadline, which async-first does
 not allow, and a `sys_wait` could not then bound even the copy of its own results. A program that
-passes a buffer in a file it mapped touches its pages first. Trigger: a consumer that cannot,
-which would want the copy to answer through a `PendingOperation` of its own.
+passes a buffer in a file it mapped touches its pages first. A `sys_wait` whose word is on such a
+page ends at once, unread, for its caller's look at the word to read it. Trigger: a consumer that
+cannot, which would want the copy to answer through a `PendingOperation` of its own.
 
 **The process memory model — one pass, four parts.** These extend the same AS/fault
 machinery and should land together rather than as four independent entries each waiting on

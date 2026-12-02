@@ -152,6 +152,7 @@ fn test_state() -> SchedState {
         idle: [const { None }; MAX_CPUS],
         idle_addr: [0; MAX_CPUS],
         blocked: Reserved::unreserved(),
+        words: words::WordWaiters::unreserved(),
         deadlines: Reserved::unreserved(),
         deadline_slots: [0; 3],
         stats: [stats::Counters::ZERO; MAX_CPUS],
@@ -503,7 +504,13 @@ fn drain_pending_drops_moves_all_and_preserves_capacity() {
 
 /// A snapshot with the given rows online (all other CPUs offline).
 fn snap_with(rows: &[(usize, stats::CpuSnapshot)]) -> stats::Snapshot {
-    let mut s = stats::Snapshot { cpus: [stats::CpuSnapshot::OFFLINE; MAX_CPUS], reaper_closed: 0, exit_closed: 0 };
+    let mut s = stats::Snapshot {
+        cpus: [stats::CpuSnapshot::OFFLINE; MAX_CPUS],
+        reaper_closed: 0,
+        exit_closed: 0,
+        word_waits: 31,
+        word_wakes: 30,
+    };
     for &(c, row) in rows {
         s.cpus[c] = row;
     }
@@ -540,6 +547,8 @@ fn stats_format_renders_header_and_one_row_per_online_cpu() {
         "cpus_online=2\n\
              reaper_closed=0\n\
              exit_closed=0\n\
+             word_waits=31\n\
+             word_wakes=30\n\
              cpu=0 online=1 switches=1342 steals=3 placed=57 ipis=12 ticks=4096 ready=1 idle=0\n\
              cpu=1 online=1 switches=987 steals=11 placed=40 ipis=9 ticks=4080 ready=0 idle=1\n"
     );
@@ -556,6 +565,8 @@ fn stats_format_omits_offline_cpus_preserving_indices() {
         "cpus_online=2\n\
              reaper_closed=0\n\
              exit_closed=0\n\
+             word_waits=31\n\
+             word_wakes=30\n\
              cpu=0 online=1 switches=0 steals=0 placed=0 ipis=0 ticks=0 ready=0 idle=1\n\
              cpu=2 online=1 switches=0 steals=0 placed=0 ipis=0 ticks=0 ready=0 idle=1\n"
     );
@@ -569,6 +580,7 @@ fn entry(deadline_ns: u64, target: usize) -> deadline::Entry {
 
 mod plumbing;
 mod timers;
+mod word_waits;
 
 fn new_timer() -> Ref<Timer> {
     Timer::try_new().unwrap()

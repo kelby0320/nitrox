@@ -653,7 +653,8 @@ management story.
   public `as_ptr`, and the raw `u64` is crate-private. Construction
   rejects addresses in the kernel half (`addr >= USER_VIRT_END`) and
   misalignments for `T`. Everything outside this module that needs
-  to touch user memory does so through the seven copy primitives.
+  to touch user memory does so through the seven copy primitives
+  and the one word load.
 - **Seven copy primitives.** `copy_from_user<T: Pod>`,
   `copy_to_user<T: Pod>` (`T` plain data: no padding, every bit
   pattern a value), `copy_slice_from_user`,
@@ -663,8 +664,10 @@ management story.
   `Result<_, UserAccessError>`. The slice variants use `rep movsb`
   under `stac` / `clac`; the cstr variant uses a byte-at-a-time
   `lodsb` / `stosb` loop, also under SMAP discipline.
-- **Exception table.** Each copy primitive's inline asm registers
-  a `(fault_pc, recovery_pc)` pair in the `.user_access_table`
+- **One word load**, `load_user_word`, the only access made with a lock
+  held: `sys_wait` reads the word a thread waits on under the scheduler's.
+- **Exception table.** Each primitive's inline asm registers
+  a `(fault_pc, recovery_pc, serve)` entry in the `.user_access_table`
   rodata section (bracketed by linker symbols). The `#PF` handler
   ([`arch::idt::pf_dispatch`](../../kernel/src/arch/x86_64/idt.rs))
   consults the table on every fault: on a match whose address is a
@@ -672,10 +675,12 @@ management story.
   is a kernel bug) it patches the saved
   RIP to the recovery PC and `iretq`s — unless the page is not present
   and can be served with nothing to wait for (an anonymous page zeroed, a
-  file's resident page mapped), when the copy resumes. The recovery code closes the
+  file's resident page mapped), when the copy resumes; the word load's
+  entry is never served. The recovery code closes the
   SMAP window and signals failure to the Rust wrapper. On a table
   miss the handler branches on the fault: a **not-present ring-3**
-  fault is offered to `AddressSpace::fault_in` for demand paging
+  fault is offered to `Process::page_in`, and by it to
+  `AddressSpace::fault_in`, for demand paging
   (success retries the instruction); a fault that cannot be served —
   no covering VMA, a protection violation, or a non-user fault — is
   fatal (a ring-3 fault becomes a `SegFault` notification + suspend;
