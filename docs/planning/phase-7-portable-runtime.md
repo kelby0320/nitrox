@@ -5,7 +5,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
-eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 2026-12-02.**
+eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
+Part A is built.**
 
 ---
 
@@ -187,6 +188,17 @@ move with them.
   thread. The count is in `/proc/sched/stats`, which an application's namespace may not reach.
   **This sub-part decides between that snapshot and a general query**, by what an application's
   namespace holds; a call of its own is the last choice.
+
+**Built 2026-12-02.** An application's namespace holds no `/proc`: `libsession` builds every
+session's and application's from named members. The maintainer's call:
+- **A kernel leaf, `/proc/cpus`**, one decimal line, how many CPUs are online: a snapshot beside
+  `/proc/cmdline`, bound in the root at boot.
+- **`libsession` binds it into every namespace it builds**, as it binds `/dev/entropy`: the snapshot
+  resolved from the supervisor's root, `MAP_READ` and `INSPECT`, so the shell's `open` reads it too.
+  A sandbox built without it reads `NotFound`, and `std` answers `Unsupported`: one thread.
+- **Not `/proc/sched/stats`**, which would hand every application the machine's per-CPU counters
+  for one number; **not a syscall**, which would be a channel outside namespace construction.
+- **libos has `system::cpus(ns)`**, which the PAL will call.
 
 ## Part B — Our toolchain, and a first `std` program
 

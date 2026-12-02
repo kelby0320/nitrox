@@ -385,7 +385,8 @@ second shape's mechanism confirmed, without the first clause: the name stays pre
 minting is what it is for.
 
 **What an application namespace holds as every namespace does: `/dev/entropy`**, resolved from the
-session's, since a program's random bytes come from there and nowhere else (2026-11-13).
+session's, since a program's random bytes come from there and nowhere else (2026-11-13), **and
+`/proc/cpus`**, the CPU count a program sizes its threads by (2026-12-02).
 
 **What an application namespace deliberately lacks: `/applications`** (M14 Part H). The *session*
 namespace has it — it is where the Applications menu's entries come from — and an application's

@@ -1,14 +1,32 @@
-//! The machine itself: stopping it, setting its clock, and a test run's verdict.
+//! The machine itself: its CPU count, stopping it, setting its clock, and a test run's verdict.
+
+use core::num::NonZeroUsize;
 
 use libkern::{
-    CLOCK_SET_KEPT, CLOCK_SET_THIS_BOOT, IO_OPCODE_WRITE, IoOp, KError, POWER_HALT, POWER_REBOOT, TEST_EXIT_FAILURE,
-    TEST_EXIT_SUCCESS,
+    CLOCK_SET_KEPT, CLOCK_SET_THIS_BOOT, IO_OPCODE_WRITE, IoOp, KError, POWER_HALT, POWER_REBOOT, Rights,
+    TEST_EXIT_FAILURE, TEST_EXIT_SUCCESS,
 };
 
 use crate::error::{Error, Result};
 use crate::exec::{Op, block_on};
-use crate::handle::{CanWrite, Handle, MapReadWrite, Memory, Ref, Resource};
+use crate::handle::{CanLookup, CanWrite, Handle, MapRead, MapReadWrite, Memory, Namespace, Ref, Resource};
 use crate::sys;
+
+/// **How many CPUs the machine runs threads on**: `/proc/cpus` in `ns`, a decimal line. A namespace
+/// built without it answers `NotFound`, as a sandbox may; text that is no count, `InvalidArgument`.
+pub fn cpus<'a, M: CanLookup + 'a>(ns: impl Into<Ref<'a, Namespace, M>>) -> Result<NonZeroUsize> {
+    let node: Handle<Memory, MapRead> = block_on(ns.into().lookup("/proc/cpus", Rights::MAP_READ))?;
+    let mut line = [0u8; 8];
+    node.map(4096)?.read_into(0, &mut line)?;
+    let invalid = || Error::from(KError::InvalidArgument);
+    let digits = &line[..line.iter().position(|&b| b == b'\n').ok_or_else(invalid)?];
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return Err(invalid());
+    }
+    // Seven digits at most, before the newline in eight bytes, so no overflow.
+    let n = digits.iter().fold(0, |n, &d| n * 10 + usize::from(d - b'0'));
+    NonZeroUsize::new(n).ok_or_else(invalid)
+}
 
 /// How to stop the machine.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -106,8 +124,28 @@ pub fn test_verdict(pass: bool) {
 mod tests {
     use super::*;
     use crate::sys::mock;
-    use crate::{Handle, WriteOnly};
-    use libkern::{RawHandle, Rights};
+    use crate::{Handle, NsMutable, WriteOnly};
+    use libkern::RawHandle;
+
+    fn with_cpus(text: &[u8]) -> Handle<Namespace, NsMutable> {
+        let ns = Handle::<Namespace, NsMutable>::create().unwrap();
+        let page = Handle::<Memory, MapReadWrite>::create(4096).unwrap();
+        page.map(4096).unwrap().write_from(0, text).unwrap();
+        ns.bind("/proc/cpus", &page).unwrap();
+        ns
+    }
+
+    #[test]
+    fn the_cpus_are_a_count_on_a_line_or_refused() {
+        mock::reset();
+        let read = |text: &[u8]| cpus(&with_cpus(text)).map(NonZeroUsize::get).map_err(|e| e.code());
+        assert_eq!((read(b"4\n"), read(b"12\n"), read(b"1234567\n")), (Ok(4), Ok(12), Ok(1_234_567)));
+        for junk in [&b"0\n"[..], b"\n", b"4", b"4x\n", b"-1\n", b" 4\n", b"12345678\n"] {
+            assert_eq!(read(junk), Err(KError::InvalidArgument), "{junk:?}");
+        }
+        let none = Handle::<Namespace, NsMutable>::create().unwrap();
+        assert_eq!(cpus(&none).map_err(|e| e.code()), Err(KError::NotFound), "a namespace built without it");
+    }
 
     fn control(raw: u64) -> Handle<Resource, WriteOnly> {
         // SAFETY: a handle the model just made, owned here alone.

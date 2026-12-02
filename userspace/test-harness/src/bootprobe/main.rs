@@ -123,6 +123,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
     // `&` and not `&&`: every check runs and reports, so one failure does not hide the
     // rest — a boot that fails three of these should say three, not one.
     let ok = sched_gate(root)
+        & cpu_count_test(root)
         & fp_gate()
         & copy_from_pages_not_faulted_in_test(root)
         & map_window_test(root)
