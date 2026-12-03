@@ -3,13 +3,17 @@
 use super::*;
 use core::sync::atomic::{AtomicBool, Ordering};
 use libkern::KError;
-use libos::{MapReadWrite, Memory, Spawn, thread};
+use libkern::abi::EXIT_CRASHED as EXIT_CRASHED_KIND;
+use libos::{MapReadWrite, Memory, Notify, Spawn, thread};
 
 /// `test-stage`'s exit children, by `arg0`.
 const EXIT_WAITING: u64 = 0x4558_0001;
 const EXIT_RUNNING: u64 = 0x4558_0002;
 const EXIT_ALONE: u64 = 0x4558_0003;
 const EXIT_SPAWNING: u64 = 0x4558_0004;
+const EXIT_CRASHED: u64 = 0x4558_0005;
+/// The code `EXIT_CRASHED`'s child crashes with.
+const CRASHED_CODE: i32 = 0x4352;
 
 /// Every right a handle has, for a grant that gives the child what the parent holds.
 pub(super) const ALL: Rights = Rights::from_bits(u64::MAX);
@@ -270,4 +274,29 @@ pub(super) fn started_handles_are_kept_test(root: Root<'_>) -> bool {
     }
     log::write(b"boot-probe: a spawn's and a thread's handles are the caller's once they return ok\n");
     true
+}
+
+/// **A process ends itself crashed**, and its parent reads that: `ChildExited` with `Crashed` and
+/// the code it chose, which no other child of the boot probe exits with.
+pub(super) fn a_process_ends_itself_crashed_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"a process ends itself crashed, and its parent reads it so";
+    let fail = |why: &[u8]| words::verdict_line(WHAT, Some(why));
+    let Some(notify) = notify else { return fail(b"no notifications") };
+    if !stage(root, EXIT_CRASHED).is_some_and(|spawn| spawn.spawn().is_ok()) {
+        return fail(b"no child");
+    }
+    let kind = core::cell::Cell::new(None);
+    let ended = words::until(10_000, || {
+        while let Ok(Some(n)) = notify.recv() {
+            if let libos::Notice::ChildExited { kind: k, code: CRASHED_CODE, .. } = libos::Notice::of(&n) {
+                kind.set(Some(k));
+            }
+        }
+        kind.get().is_some()
+    });
+    match kind.get() {
+        _ if !ended => fail(b"no exit with its code in 10 s"),
+        Some(EXIT_CRASHED_KIND) => words::verdict_line(WHAT, None),
+        _ => fail(b"it exited with its code, but not as crashed"),
+    }
 }

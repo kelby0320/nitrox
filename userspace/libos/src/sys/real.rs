@@ -188,6 +188,11 @@ pub fn process_exit(status: i32) -> ! {
     libkern::exit(status as i64)
 }
 
+/// `sys_process_exit(code, Crashed)`.
+pub fn process_crash(code: i32) -> ! {
+    libkern::crash(code)
+}
+
 /// `sys_thread_create(&args)` — start a thread in this process; returns a `Thread` handle.
 /// # Safety
 /// As [`crate::thread_create`].

@@ -2417,12 +2417,10 @@ again, on the laptop or in a gate.
 
 **iovec-style scatter/gather user access.** All current copy primitives operate on contiguous buffers. Scatter/gather (vectored I/O equivalents) isn't initially needed. Trigger: a syscall whose performance benefits from it.
 
-**`std` starts no program on Nitrox yet — `TODO(std-start)`.** The platform layer in
-`tools/std/` builds `std`, and a program linked with it, but has no `_start`: nothing sets the main
-thread's TLS block, reads the setup message or calls `main`, so `ports/hello` declares its own
-`_start` and is linked, never run. Its `abort_internal` is still a trap, which on Nitrox suspends the
-thread for good rather than ending the process. Trigger: Phase 7 Part B.3, which starts a program,
-gives it stdout, and makes an exit and an abort end it.
+**`std`'s stdin on Nitrox — `TODO(std-stdin)`.** A `std` program's stdin reads nothing: the platform
+layer's `Stdin` answers every read with `0`, the end of its input. Its bytes are to come from the
+channel the setup message feeds, or the terminal, `is_terminal` answering from the message. Trigger:
+Phase 7 Part D.2, or a ported program that reads its stdin.
 
 **`std`'s randomness on Nitrox — `TODO(std-random)`.** `nitrox` joins `std`'s `unsupported`
 random arm: `fill_bytes` panics, and `HashMap`'s keys come from a stack and a heap address, which
@@ -2701,6 +2699,7 @@ decision log entry for the date shown.
 
 | What was deferred | Resolved | How |
 |---|---|---|
+| `std` starting a program on Nitrox (`std-start`) | 2026-12-03 | Phase 7 Part B.3. The platform layer's `_start` builds the main thread's TLS block from the program's `PT_TLS`, found through `__ehdr_start`, takes the setup message's arguments, environment, stdout and stderr, starts a runtime thread that owns the notification queue, and calls `main`, whose return is the exit. An abort, a panic's among them, ends the process `Crashed` with `CRASH_ABORTED`, through `sys_process_exit`'s new kind, rather than trapping: on Nitrox a trap suspends its thread for good. boot-probe runs four `std` programs from the test image, one printing, one panicking, one overflowing its stack and one asked to stop. |
 | A click that lands near its point, taken for a miss (`click-near-miss`) | 2026-12-01 | **Gates failed on it twice more**, on one PR. QEMU held more motion than one packet carries: it sent 127 px of it with the press and the rest after, so the press landed short, acted, and was clicked again. `Qmp::send_button` now waits until QEMU's own trace shows nothing held, before the press and after it, and a click that lands off its point fails its gate. `check-input` builds three states, without the wait and with it. |
 | A line that fills its row edited wrong (`tty-size`) | 2026-11-17 | **Pre-Phase-7 G.2**: a window's emulator tells the tty server its grid with the attach and at every refit, and `Tty::Size` answers it. `nxsh` asks after every read and its line discipline draws by row and column where the width is known, a write that fills a row exactly ending at the next row's start, so Backspace and the cursor keys cross a wrap; the completion listing and `man` draw to the width. Where it is unknown nothing changed: `TODO(serial-size)`, and canonical reads, `TODO(canonical-wrap)`. |
 | libos written to the surface Part E ends with, over the calls before it (`surface-shape`) | 2026-11-15 | **Pre-Phase-7 E.7 to E.10**: the flushes became a resolve and an `io_submit` (E.7), `Spawn` read a file image into memory first (E.8), entropy became a node read through the caller's namespace, so `entropy::fill` takes it, libos holding none (E.9), and a stop and a clock set became writes to the power and clock nodes (E.10): every caller kept its shape but `entropy::fill`'s. |

@@ -22,7 +22,7 @@ native or ported (since 2026-12-03): `relocation-model` static, `code-model` sma
 size of 4 KiB, native thread-locals, and the link script itself (`link-script`). The script puts
 the program at `0x400000` with page-aligned segments, the ELF and program headers loaded with the
 text (so `__ehdr_start` is the image's base), the TLS template in `PT_TLS`, and notes kept, in a
-`PT_NOTE`. A program without thread-locals or notes carries those two headers empty.
+`PT_NOTE` ([`program-notes.md`](../spec/program-notes.md)). A program without thread-locals or notes carries those two headers empty.
 
 - **A crate names the target and nothing else**: its `.cargo/config.toml` holds `[build] target`,
   for a `cargo build` in its directory; `cargo xtask` passes `--target` itself.

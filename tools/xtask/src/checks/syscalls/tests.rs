@@ -44,6 +44,7 @@ fn the_wrapper_list_is_derived_from_libkern() {
         "clock::clock_read",
         "control::recv",
         "debug::Line::new",
+        "debug::crash",
         "debug::exit",
         "debug::kprint",
         "debug::kprint_hex",

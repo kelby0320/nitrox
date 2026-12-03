@@ -1,19 +1,21 @@
 diff --git a/std/Cargo.toml b/std/Cargo.toml
-index 701e899..b6e90ba 100644
+index 701e899..e48b19e 100644
 --- a/std/Cargo.toml
 +++ b/std/Cargo.toml
-@@ -102,6 +102,15 @@ vex-sdk = { version = "0.27.0", features = [
+@@ -102,6 +102,17 @@ vex-sdk = { version = "0.27.0", features = [
      'rustc-dep-of-std',
  ], default-features = false }
  
 +# Nitrox's own crates, which `cargo xtask toolchain` copies into `nitrox/` from the repository's
-+# `userspace/`: the system's calls, its allocator, and the layers `std::fs` will stand on.
++# `userspace/`: the system's calls, its allocator, a stage's setup, and the layers `std::fs` will
++# stand on.
 +[target.'cfg(target_os = "nitrox")'.dependencies]
 +libkern = { path = "../nitrox/libkern", features = ['rustc-dep-of-std'] }
 +libheap = { path = "../nitrox/libheap", features = ['rustc-dep-of-std'] }
 +libos = { path = "../nitrox/libos", features = ['rustc-dep-of-std'] }
 +librsproto = { path = "../nitrox/librsproto", features = ['rustc-dep-of-std', 'io'] }
 +libfs = { path = "../nitrox/libfs", features = ['rustc-dep-of-std'] }
++libstream = { path = "../nitrox/libstream", features = ['rustc-dep-of-std', 'io'] }
 +
  [features]
  backtrace = [

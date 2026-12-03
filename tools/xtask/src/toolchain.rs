@@ -26,7 +26,7 @@ const LIBRARY: &str = "lib/rustlib/src/rust/library";
 
 /// The userspace crates `std` stands on, copied whole into its library's `nitrox/`, where the
 /// patched manifest finds them.
-const CRATES: [&str; 5] = ["libkern", "libheap", "libos", "librsproto", "libfs"];
+const CRATES: [&str; 6] = ["libkern", "libheap", "libos", "librsproto", "libfs", "libstream"];
 const CRATES_AT: &str = "nitrox";
 /// A build's output in a crate, which is not the crate's own: neither copied nor stamped.
 const BUILT: &str = "target";

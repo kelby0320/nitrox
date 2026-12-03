@@ -3,5 +3,17 @@
 version = 4
 
 [[package]]
-name = "hello"
+name = "std-hello"
+version = "0.1.0"
+
+[[package]]
+name = "std-overflow"
+version = "0.1.0"
+
+[[package]]
+name = "std-panic"
+version = "0.1.0"
+
+[[package]]
+name = "std-stop"
 version = "0.1.0"

@@ -129,8 +129,12 @@ pub const KIND_NOTIFICATIONS_DROPPED: u32 = 0x0401;
 pub const EXIT_NORMAL: u32 = 0;
 /// `ExitStatus.kind`: terminated by a supervisor.
 pub const EXIT_KILLED: u32 = 1;
-/// `ExitStatus.kind`: crashed on a fault; the fault kind is in `code`.
+/// `ExitStatus.kind`: crashed, on a fault with the exception's kind in `code`, or by aborting with
+/// [`CRASH_ABORTED`]. The kinds a process may end itself as are this and [`EXIT_NORMAL`].
 pub const EXIT_CRASHED: u32 = 2;
+/// `ExitStatus.code` of a crash a program chose itself, aborting, as `std`'s `abort` and its panics
+/// do: beside the exception kinds (`0x0100` range) a crash on a fault carries.
+pub const CRASH_ABORTED: i32 = 0x01FF;
 
 /// One 64-byte notification record: a `u32` discriminant + a 60-byte LE body.
 /// Decode the body by discriminant (`docs/spec/notification-format.md`).

@@ -8,6 +8,8 @@ edition = "2024"
 # only, with **no dependencies** — so it stays transport-agnostic and host-tests
 # cleanly (`cargo test -p libstream --target <host>`), exactly like `libcrypto`.
 [dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
+alloc = { version = "1.0.0", optional = true, package = "rustc-std-workspace-alloc" }
 # The concrete channel transport (`IpcPort`) touches syscalls, so it depends on the
 # raw syscall layer — but only under the `io` feature, so the wire core keeps
 # host-testing with no dependency. Off by default; a userspace bin that moves streams
@@ -16,6 +18,8 @@ libkern = { path = "../libkern", optional = true }
 libos = { path = "../libos", optional = true }
 
 [features]
+# Built as a dependency of `std`, which names `core` and `alloc` through its own workspace.
+rustc-dep-of-std = ["dep:core", "dep:alloc", "libkern?/rustc-dep-of-std", "libos?/rustc-dep-of-std"]
 # The syscall-backed transport: `channel::IpcPort` over `sys_channel_send`/`recv`.
 io = ["dep:libkern", "dep:libos"]
 

@@ -129,9 +129,16 @@ pub struct ExitStatus {
 pub enum ExitKind {
     Normal  = 0,  // exit code in `code`
     Killed  = 1,  // termination signal-equivalent in `code`
-    Crashed = 2,  // fault kind in `code`
+    Crashed = 2,  // what crashed it in `code`, below
 }
+
+pub const CRASH_ABORTED: i32 = 0x01FF;
 ```
+
+A process ends itself `Normal` or `Crashed` (`sys_process_exit`, `syscall-abi.md`). A crash's `code`
+is the kind of the exception that crashed it (`0x0100` range, above) when a fault did, or
+`CRASH_ABORTED` when the program aborted itself, as `std`'s `abort` and its panics do. A
+supervisor's `Terminate` of a faulted thread passes the `code` it chooses.
 
 ### External (`0x0300` range)
 

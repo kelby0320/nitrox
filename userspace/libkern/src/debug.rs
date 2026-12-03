@@ -14,16 +14,35 @@ pub fn kprint(msg: &[u8]) {
     }
 }
 
-/// Terminate the calling process with `status`. Diverges (never returns).
+/// Terminate the calling process with `status`, a normal end. Diverges (never returns). Each exit
+/// issues its own syscall, as `check-syscalls` finds a wrapper by the call in its body.
 #[cfg(not(miri))]
 pub fn exit(status: i64) -> ! {
-    // SAFETY: `sys_process_exit` diverges in the kernel; control never returns,
-    // so `options(noreturn)` is sound.
+    // SAFETY: `sys_process_exit` diverges for `EXIT_NORMAL`; control never returns, so
+    // `options(noreturn)` is sound.
     unsafe {
         core::arch::asm!(
             "syscall",
             in("rax") crate::syscall::SYS_PROCESS_EXIT,
             in("rdi") status,
+            in("rsi") crate::abi::EXIT_NORMAL as u64,
+            options(noreturn, nostack),
+        );
+    }
+}
+
+/// Terminate the calling process as crashed, with `code`: an exception's kind, or
+/// [`CRASH_ABORTED`](crate::abi::CRASH_ABORTED) for an abort. Diverges (never returns).
+#[cfg(not(miri))]
+pub fn crash(code: i32) -> ! {
+    // SAFETY: `sys_process_exit` diverges for `EXIT_CRASHED`; control never returns, so
+    // `options(noreturn)` is sound.
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            in("rax") crate::syscall::SYS_PROCESS_EXIT,
+            in("rdi") code as i64,
+            in("rsi") crate::abi::EXIT_CRASHED as u64,
             options(noreturn, nostack),
         );
     }
@@ -33,6 +52,12 @@ pub fn exit(status: i64) -> ! {
 #[cfg(miri)]
 pub fn exit(status: i64) -> ! {
     panic!("exit({status})")
+}
+
+/// [`crash`] under Miri, as [`exit`] is.
+#[cfg(miri)]
+pub fn crash(code: i32) -> ! {
+    panic!("crash({code})")
 }
 
 /// End the calling thread with `status`; the process goes on while another of its threads does.

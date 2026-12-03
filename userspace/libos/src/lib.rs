@@ -39,6 +39,7 @@ mod sys;
 pub mod system;
 pub mod thread;
 pub mod time;
+pub mod tls;
 mod wait;
 pub mod word;
 
@@ -52,7 +53,7 @@ pub use handle::{
 };
 pub use memory::Mapping;
 pub use ns::{Bindings, FLUSH_TIMEOUT_NS, Lookup};
-pub use process::{Refused, Spawn, exit, spawn};
+pub use process::{Notice, Refused, Spawn, crash, exit, spawn};
 pub use thread::thread_create;
 pub use time::Deadline;
 pub use wait::{Signalled, WaitSet};

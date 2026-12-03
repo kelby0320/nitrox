@@ -6,7 +6,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
-Part A is built; B.1 2026-12-02, B.2 2026-12-03.**
+Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built.**
 
 ---
 
@@ -297,6 +297,17 @@ session's and application's from named members. The maintainer's call:
 - **Gate**: a "hello" `std` program, run by boot-probe, prints its args and environment; one that
   panics, one that overflows a thread's stack, and one asked to stop each end, the first two read
   as `Crashed`.
+
+**Built 2026-12-03** ([`toolchain.md`](../architecture/toolchain.md)). Where it departs:
+- **`sys_process_exit` takes a kind** (the maintainer's call): `Normal` or `Crashed`, `Killed` and any
+  other refused; a crash's code the exception's kind, or `CRASH_ABORTED` for an abort.
+- **Args and the environment came forward from D.3**, as the gate prints them, and `libstream`
+  joined `std`'s crates for the setup message. stdin reads nothing until D.2.
+- **A stack overflow reads as a segment fault**: the kernel never sends `StackOverflow`, so
+  `std-overflow` ends `Crashed` with `0x0100`. The gate asks only that it crash.
+- **The runtime thread drops a `ChildExited`** until D.6 routes one; it has no TLS block.
+- **The gate's programs are ports staged in the test image** (`std-hello`, `std-panic`,
+  `std-overflow`, `std-stop`), so a test image's build now builds `std`.
 
 ## Part C — Threads and locks
 

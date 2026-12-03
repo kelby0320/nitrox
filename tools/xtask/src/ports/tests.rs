@@ -10,9 +10,31 @@ fn elf(kind: u16, entry: u64, headers: &[Header]) -> Vec<u8> {
     sized(0x3000, kind, entry, headers)
 }
 
-/// [`elf`], `len` bytes long.
+/// The note every program `std` links carries, as its bytes are in the file.
+fn stdio_note() -> Vec<u8> {
+    let mut note = Vec::new();
+    for word in [7u32, 5, 1] {
+        note.extend(word.to_le_bytes());
+    }
+    note.extend(b"Nitrox\0\0bytes\0\0\0");
+    note
+}
+
+/// Where [`sized`] puts its notes in the file, and the header naming them.
+const NOTES_AT: usize = 0x2800;
+const NOTE: Header = (PT_NOTE, 4, NOTES_AT as u64, 0x402800, 28, 28);
+
+/// [`elf`], `len` bytes long, with the `stdio` note at [`NOTES_AT`], named by a [`NOTE`] header
+/// added after `headers` unless they bring a note of their own.
 fn sized(len: usize, kind: u16, entry: u64, headers: &[Header]) -> Vec<u8> {
+    let mut headers = headers.to_vec();
+    if !headers.iter().any(|h| h.0 == PT_NOTE) {
+        headers.push(NOTE);
+    }
     let mut b = vec![0u8; len];
+    if len >= NOTES_AT + 28 {
+        b[NOTES_AT..NOTES_AT + 28].copy_from_slice(&stdio_note());
+    }
     b[..6].copy_from_slice(b"\x7fELF\x02\x01");
     b[16..18].copy_from_slice(&kind.to_le_bytes());
     b[18..20].copy_from_slice(&EM_X86_64.to_le_bytes());
@@ -35,7 +57,6 @@ fn sized(len: usize, kind: u16, entry: u64, headers: &[Header]) -> Vec<u8> {
 const TEXT: Header = (PT_LOAD, 5, 0, 0x400000, 0x1000, 0x1000);
 const DATA: Header = (PT_LOAD, 6, 0x2000, 0x402000, 0x100, 0x200);
 const TLS: Header = (PT_TLS, 4, 0x2000, 0x402000, 0x30, 0x50);
-const NOTE: Header = (4, 4, 0, 0, 0, 0);
 const ENTRY: u64 = 0x400160;
 
 fn refused(kind: u16, entry: u64, headers: &[Header]) -> String {
@@ -156,7 +177,7 @@ fn the_ports_are_the_workspaces_members_alone() {
     assert_eq!(ports.unwrap(), ["listed"], "a directory cargo does not build is no port");
     assert_eq!(members("members = [\n  \"a\",\n  \"b\",\n]\n").unwrap(), ["a", "b"], "over lines");
     assert!(members("[workspace]\n").is_err());
-    assert!(ports_in(&repo_root().join("ports")).unwrap().contains(&"hello".to_string()));
+    assert!(ports_in(&repo_root().join("ports")).unwrap().contains(&"std-hello".to_string()));
 }
 
 #[test]
@@ -196,4 +217,44 @@ fn the_loaders_bounds_are_the_kernels() {
     let elf = fs::read_to_string(repo_root().join("kernel/src/mm/elf.rs")).unwrap();
     assert!(elf.contains("DEFAULT_USER_STACK_SIZE as STACK_SIZE, DEFAULT_USER_STACK_TOP as STACK_TOP"));
     assert!(elf.contains("VirtAddr::new(STACK_TOP - STACK_SIZE), VirtAddr::new(STACK_TOP)"), "its stack");
+}
+
+#[test]
+fn the_test_ports_are_members_of_the_ports_workspace() {
+    let ports = ports_in(&repo_root().join("ports")).unwrap();
+    for name in crate::build::TEST_PORTS {
+        assert!(ports.contains(&name.to_string()), "{name} is staged but not built");
+    }
+}
+
+/// An ELF whose one note segment holds `notes`.
+fn with_notes(notes: &[u8]) -> Result<Linked, String> {
+    let len = notes.len() as u64;
+    let mut b = elf(ET_EXEC, ENTRY, &[TEXT, DATA, TLS, (PT_NOTE, 4, NOTES_AT as u64, 0x402800, len, len)]);
+    b[NOTES_AT..NOTES_AT + notes.len()].copy_from_slice(notes);
+    check_linked(&b)
+}
+
+#[test]
+fn a_program_carries_the_stdio_note() {
+    assert!(with_notes(&stdio_note()).is_ok());
+    let mut other = Vec::new();
+    for word in [4u32, 3, 7] {
+        other.extend(word.to_le_bytes());
+    }
+    other.extend(b"GNU\0abc\0");
+    assert!(with_notes(&[other.clone(), stdio_note()].concat()).is_ok(), "after another note");
+    let refused = |notes: &[u8]| with_notes(notes).unwrap_err().contains("no `stdio: bytes` note");
+    assert!(refused(&[]), "none");
+    assert!(refused(&other), "only another");
+    let edited = |at: usize, with: &[u8]| {
+        let mut note = stdio_note();
+        note[at..at + with.len()].copy_from_slice(with);
+        note
+    };
+    assert!(refused(&edited(8, &2u32.to_le_bytes())), "another type");
+    assert!(refused(&edited(12, b"Nitrix")), "another owner");
+    assert!(refused(&edited(20, b"typed")), "other words");
+    assert!(with_notes(&stdio_note()[..25]).is_ok(), "only its padding cut");
+    assert!(refused(&stdio_note()[..24]), "its words cut short");
 }

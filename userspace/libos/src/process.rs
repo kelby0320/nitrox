@@ -186,6 +186,47 @@ pub fn exit(status: i32) -> ! {
     sys::process_exit(status)
 }
 
+/// End this process as crashed, with `code`: an exception's kind, for a fault it took, or
+/// [`CRASH_ABORTED`](libkern::abi::CRASH_ABORTED), for an abort. Its parent reads `ExitKind::Crashed`.
+pub fn crash(code: i32) -> ! {
+    sys::process_crash(code)
+}
+
+/// What a notification on this process's queue says, as far as a runtime acts on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// It is asked to exit (`TerminateRequested`).
+    Stop,
+    /// One of its threads faulted and is suspended: the exception's kind (`0x0100` range).
+    Fault(u32),
+    /// One of its children ended.
+    ChildExited {
+        /// Its process id.
+        pid: u32,
+        /// How: `ExitKind`'s discriminant.
+        kind: u32,
+        /// Its exit code, or what crashed it.
+        code: i32,
+    },
+    /// Anything else, by its kind.
+    Other(u32),
+}
+
+impl Notice {
+    /// What `n` says.
+    pub fn of(n: &libkern::Notification) -> Notice {
+        let word = |at: usize| u32::from_le_bytes([n.body[at], n.body[at + 1], n.body[at + 2], n.body[at + 3]]);
+        match n.kind {
+            libkern::abi::KIND_TERMINATE_REQUESTED => Notice::Stop,
+            kind @ 0x0100..0x0200 => Notice::Fault(kind),
+            libkern::abi::KIND_CHILD_EXITED => {
+                Notice::ChildExited { pid: word(0), kind: word(4), code: word(8) as i32 }
+            }
+            kind => Notice::Other(kind),
+        }
+    }
+}
+
 /// Spawn a child process from `args` (a libkern [`SpawnArgs`]), returning an **owning**
 /// handle. Its moves are held only by the caller's comments; [`Spawn`] holds them.
 pub fn spawn(args: &SpawnArgs) -> Result<Handle<Process, Only>> {
@@ -377,5 +418,27 @@ mod tests {
         let taken = block_on(Spawn::path(&ns, "/bin/edge")).unwrap().spawn();
         assert_ne!(taken.err().map(|r| r.error.code()), Some(KError::TooLarge), "the largest spawn takes");
         assert!(sys::submitted().iter().any(|op| op.opcode == IO_OPCODE_READ), "read");
+    }
+
+    #[test]
+    fn a_notice_says_what_its_notification_does() {
+        let at = |kind: u32, words: &[u32]| {
+            let mut n = libkern::Notification { kind, body: [0; 60] };
+            for (i, w) in words.iter().enumerate() {
+                n.body[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            Notice::of(&n)
+        };
+        assert_eq!(at(libkern::abi::KIND_TERMINATE_REQUESTED, &[]), Notice::Stop);
+        assert_eq!(at(0x0100, &[]), Notice::Fault(0x0100), "the exceptions' first");
+        assert_eq!(at(0x01ff, &[]), Notice::Fault(0x01ff), "and their last");
+        assert_eq!(at(0x00ff, &[]), Notice::Other(0x00ff));
+        assert_eq!(at(0x0200 + 0x10, &[]), Notice::Other(0x0210));
+        let exited = at(libkern::abi::KIND_CHILD_EXITED, &[7, 2, 0x01ff]);
+        assert_eq!(exited, Notice::ChildExited { pid: 7, kind: 2, code: 0x01ff });
+        assert_eq!(
+            at(libkern::abi::KIND_CHILD_EXITED, &[7, 0, -3i32 as u32]),
+            Notice::ChildExited { pid: 7, kind: 0, code: -3 }
+        );
     }
 }

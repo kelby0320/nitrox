@@ -39530,3 +39530,49 @@ the `std-start` markers removed; a `#![feature]` in a port. Against the real bui
 script in the spec fails the link, a position-independent spec fails the check, the spec without
 native thread-locals and the toolchain without the locks' patch fail to build `std`, and `libfs`'s
 feature without `core` fails to build it.
+
+## 2026-12-03 — Phase 7 Part B.3: a first `std` program
+
+**A process ends itself `Normal` or `Crashed`** (the maintainer's call): `sys_process_exit(code,
+kind)` takes a second argument, and `Killed`, a supervisor's to say, and any other kind are
+`InvalidArgument`, the call's one return. A crash's code is the exception's kind (`0x0100` range)
+for a fault, or `CRASH_ABORTED` (`0x01FF`) for an abort. Every native caller now passes `Normal`:
+`libkern::exit`'s `asm!` set only `rdi`, so the new argument would have read whatever `rsi` held,
+and a refusal returning into `noreturn` is undefined. Rejected: crashes only by fault (an abort
+trapping for the runtime thread to end, which needs that thread up and well), and a reserved range
+of normal codes every reader would have to know. `sys_process_exit` moved into the table's `spawn`
+module, as `table.rs` stood at its size entry.
+
+**`std` starts a program** (`pal/nitrox/start.rs`): the main thread's TLS block from `PT_TLS`, found
+through `__ehdr_start` (`libos::tls`, host-tested, which C.1's threads will reuse); the setup
+message's arguments, environment, stdout and stderr; a runtime thread that owns the notification
+queue; then rustc's `main`, whose return is the exit. **The runtime thread** ends the process
+`Normal` `0` when asked to stop, as a native stage does, and `Crashed` with the exception's kind when
+one of its threads faults; it has no TLS block and runs only `libos`, and drops a `ChildExited` until
+D.6. **An abort**, a panic's end among them, is `libos::crash(CRASH_ABORTED)`, as a trap on Nitrox
+suspends its thread for good.
+
+**`libstream` is `std`'s sixth crate**, for the setup message, and `environment_strings` turns its
+typed environment into the strings `std::env` hands out (a list joined by `:`, as `PATH`). **Args
+and the environment came forward from D.3**, as B.3's gate prints them; `set_var` changes `std`'s
+copy. stdout and stderr write raw bytes on the stage's channels, a message a write; stdin reads
+nothing until D.2 (`TODO(std-stdin)`). **Every program `std` links carries the `stdio: bytes` note**
+(`docs/spec/program-notes.md`), which `cargo xtask ports` now requires of each port.
+
+**The gate is boot-probe's**, over four ports staged in the test image (`TEST_PORTS`): `std-hello`
+prints its arguments, its environment and a thread-local that starts at 100, and returns 72 from
+`main`; `std-panic` says why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs
+into its stack's guard and ends `Crashed`; `std-stop`, parked for ever, ends `Normal` `0` once asked.
+A test image's build now builds `std` first, about twenty seconds. A native `test-stage` child ends
+itself crashed, and a raw call shows `Killed` and an unknown kind refused, the latter raising the
+boot probe's refusals in `raw-syscalls.toml` by one, in a commit of its own.
+
+**Found on the way.** **The kernel never sends `StackOverflow`**: a page fault in a stack's guard is
+a `SegFault`, so `std-overflow` ends `Crashed` with `0x0100`; the plan's gate asks only that it
+crash. **`check-syscalls` reads tracked files alone**: the new refusal passed it until registered.
+**A ChildExited names a pid no handle tells**, so boot-probe takes a run's end by its status,
+`std-hello`'s 72 and the crashes' codes unique among its children.
+
+**Held by** host tests (the kernel refusing `Killed`, `3`, a high bit and `u64::MAX`; libos's TLS
+template, layout and block, its `Notice`; libstream's environment strings; the ports check's note,
+each departure refused) and boot-probe. Controls, each failing by name, are in the PR.

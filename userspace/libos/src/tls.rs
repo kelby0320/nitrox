@@ -1,0 +1,121 @@
+//! A thread's TLS block from the program's `PT_TLS`, as x86-64 lays one out (variant II): the template's
+//! copy just below the thread pointer, and at the pointer a word holding itself, which `fs:0` reads.
+
+use libkern::KError;
+
+use crate::error::{Error, Result};
+use crate::handle::{Handle, MapReadWrite, Memory};
+use crate::memory::Mapping;
+use crate::thread::set_tls_base;
+
+const PT_TLS: u32 = 7;
+const PAGE: usize = 4096;
+/// The thread pointer's word, the block's last.
+const POINTER: usize = 8;
+
+/// A program's TLS template: `image_len` initial bytes at `image`, in a block of `size` bytes
+/// aligned to `align`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Template {
+    /// Where the initial bytes are, in this program's memory.
+    pub image: u64,
+    /// How many there are; the rest of `size` starts zero.
+    pub image_len: usize,
+    /// The bytes a thread's copy takes.
+    pub size: usize,
+    /// What its start is aligned to.
+    pub align: usize,
+}
+
+impl Template {
+    /// The non-empty `PT_TLS` among the `count` program headers of `entry` bytes each in `headers`.
+    pub fn from_headers(headers: &[u8], count: usize, entry: usize) -> Option<Template> {
+        let field = |at: usize, len: usize| headers.get(at..at + len);
+        let word = |at: usize| field(at, 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()) as usize);
+        (0..count).map(|i| i * entry).find_map(|at| {
+            let kind = field(at, 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))?;
+            let template = Template {
+                image: word(at + 16)? as u64,
+                image_len: word(at + 32)?,
+                size: word(at + 40)?,
+                align: word(at + 48)?,
+            };
+            (kind == PT_TLS && template.size > 0 && template.image_len <= template.size).then_some(template)
+        })
+    }
+
+    /// This program's template, from its ELF header.
+    /// # Safety
+    /// `ehdr` is this program's ELF header as loaded, its program headers with it (`__ehdr_start`).
+    pub unsafe fn of_program(ehdr: *const u8) -> Option<Template> {
+        // SAFETY: the ELF header's fields, at their offsets in the 64-byte header `ehdr` names.
+        let (phoff, entry, count) = unsafe {
+            let at = |offset: usize| ehdr.add(offset);
+            let phoff = core::ptr::read_unaligned(at(0x20) as *const u64) as usize;
+            (
+                phoff,
+                core::ptr::read_unaligned(at(0x36) as *const u16),
+                core::ptr::read_unaligned(at(0x38) as *const u16),
+            )
+        };
+        let (entry, count) = (entry as usize, count as usize);
+        // SAFETY: the program headers, loaded after the ELF header, `count` of `entry` bytes.
+        let headers = unsafe { core::slice::from_raw_parts(ehdr.add(phoff), count * entry) };
+        Template::from_headers(headers, count, entry)
+    }
+
+    /// Where a block puts the thread pointer, and the bytes it takes: the copy padded to its alignment,
+    /// then the pointer's word. `None` for an alignment past a page, which a mapping's start may miss.
+    pub fn layout(&self) -> Option<(usize, usize)> {
+        let align = self.align.max(POINTER);
+        if !align.is_power_of_two() || align > PAGE {
+            return None;
+        }
+        let pointer = self.size.checked_add(align - 1)? & !(align - 1);
+        Some((pointer, pointer.checked_add(POINTER)?))
+    }
+}
+
+/// A thread's TLS block, mapped for as long as it lives.
+pub struct Block {
+    _object: Handle<Memory, MapReadWrite>,
+    mapping: Mapping<MapReadWrite>,
+    pointer: usize,
+}
+
+impl Block {
+    /// A block of `template`: its initial bytes copied, the rest zero, the pointer's word its own.
+    /// # Safety
+    /// `template.image` names `template.image_len` readable bytes nothing writes meanwhile: the
+    /// program's own template.
+    pub unsafe fn new(template: &Template) -> Result<Block> {
+        let (pointer, len) = template.layout().ok_or(Error::from(KError::InvalidArgument))?;
+        let object = Handle::<Memory, MapReadWrite>::create(len)?;
+        let mut mapping = object.map(len)?;
+        // SAFETY: as this fn's contract says.
+        let image = unsafe { core::slice::from_raw_parts(template.image as *const u8, template.image_len) };
+        mapping.write_from(0, image)?;
+        let at = mapping.as_ptr() as u64 + pointer as u64;
+        mapping.write_from(pointer, &at.to_le_bytes())?;
+        Ok(Block { _object: object, mapping, pointer })
+    }
+
+    /// The thread pointer: the address the pointer's word holds, which the thread's TLS base is to be.
+    pub fn pointer(&self) -> u64 {
+        self.mapping.as_ptr() as u64 + self.pointer as u64
+    }
+
+    /// Make this the calling thread's TLS, for as long as the process lives: the main thread's,
+    /// which nothing joins, and which ends only as the process does.
+    /// # Safety
+    /// Nothing on this thread holds a reference into the block its base named before.
+    pub unsafe fn install_for_good(self) -> Result<()> {
+        // SAFETY: the block is this thread's and stays mapped, forgotten below; as this fn says.
+        unsafe { set_tls_base(self.pointer())? };
+        core::mem::forget(self);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

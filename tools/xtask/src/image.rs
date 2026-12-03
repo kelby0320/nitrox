@@ -414,7 +414,11 @@ fn cpio_entry(out: &mut Vec<u8>, ino: u32, name: &str, data: &[u8]) {
 }
 
 pub(crate) fn userspace_bin_path(name: &str) -> PathBuf {
-    userspace_release_dir().join(name)
+    if crate::build::TEST_PORTS.contains(&name) {
+        crate::ports::release_dir().join(name)
+    } else {
+        userspace_release_dir().join(name)
+    }
 }
 
 /// FNV-1a content hash of `bytes` as the store path's opaque 12-hex-char `<hash>`: unique and

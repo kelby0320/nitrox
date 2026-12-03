@@ -50,6 +50,7 @@ mod registry;
 mod replies;
 mod services;
 mod setup;
+mod std_programs;
 mod storage;
 mod storage_admin;
 mod surface;
@@ -158,6 +159,12 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & exit_with_a_running_sibling_test(root)
         & exit_while_spawning_test(root)
         & thread_exit_under_load_test(root)
+        & a_process_ends_itself_crashed_test(root, notify.as_ref())
+        & refused::exits::exits_of_another_kind_are_refused_test()
+        & std_programs::a_std_program_starts_and_prints_test(root, notify.as_ref())
+        & std_programs::a_std_panic_ends_its_program_crashed_test(root, notify.as_ref())
+        & std_programs::a_std_stack_overflow_ends_its_program_crashed_test(root, notify.as_ref())
+        & std_programs::a_std_program_asked_to_stop_stops_test(root, notify.as_ref())
         & started_handles_are_kept_test(root)
         & each_thread_keeps_its_tls_base_test(root)
         & a_thread_that_loads_the_tls_segment_changes_no_other_test(root)

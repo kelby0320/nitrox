@@ -123,15 +123,15 @@ There is **no `librt` crate** — the Go-style fiber scheduler and a standalone 
 
 ## What `std` stands on
 
-**`libkern`, `libheap`, `libos`, `librsproto` and `libfs` are dependencies of `std`** on Nitrox:
-`cargo xtask toolchain` copies the five into our toolchain's library, where `std`'s patched manifest
+**`libkern`, `libheap`, `libos`, `librsproto`, `libfs` and `libstream` are dependencies of `std`**
+on Nitrox: `cargo xtask toolchain` copies the six into our toolchain's library, where `std`'s patched manifest
 names them, each with its `rustc-dep-of-std` feature. That feature takes `core` and `alloc` as
 `std`'s workspace provides them, under the names `rustc-std-workspace-core` and `-alloc`; here, where
 nothing builds `std`, `std-workspace/` stands in for both through the workspace's `[patch.crates-io]`.
-So, of the five:
+So, of the six:
 
 - **None takes an external crate**: `std` builds offline, from the crates its source vendors.
-- **None depends on a crate outside the five**: only the five are copied. A sixth is added to
+- **None depends on a crate outside the six**: only the six are copied. Another is added to
   `CRATES` in `tools/xtask/src/toolchain.rs` and to the patch's manifest together.
 - **`cargo xtask ports` is the proof** that they still build as `std`'s: it builds `std`, and a
   program with it, on every run of CI.

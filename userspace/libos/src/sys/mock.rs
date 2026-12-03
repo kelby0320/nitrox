@@ -925,6 +925,11 @@ pub fn process_exit(status: i32) -> ! {
     panic!("exit({status})")
 }
 
+/// [`process_exit`]'s crash: the model ends nothing, and the test that reaches it fails.
+pub fn process_crash(code: i32) -> ! {
+    panic!("crash({code})")
+}
+
 /// # Safety
 /// Nothing: the model starts no thread.
 pub unsafe fn thread_create(args: &ThreadArgs) -> i64 {
