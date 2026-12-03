@@ -4,7 +4,8 @@
 //! **Everything but the source is hard-linked to the stock toolchain.** `rustc` finds its sysroot
 //! from where its driver library was loaded, which a symbolic link resolves to the stock one; a
 //! hard link has a path of its own, and costs nothing on the same filesystem. The source is copied,
-//! as a patch written through a hard link would change the stock toolchain's file too.
+//! as `tools/std/library/`'s files are written over it in place, which through a hard link would
+//! rewrite the stock toolchain's file too.
 
 use std::fs;
 use std::io;
@@ -26,24 +27,39 @@ const LIBRARY: &str = "lib/rustlib/src/rust/library";
 /// What an assembly was made from, written into it last.
 const STAMP: &str = ".nitrox-stamp";
 
+/// The rules an assembly is made by, so a change to them assembles again.
+const RULES: &str = include_str!("toolchain.rs");
+
+/// Assemble ours unless the last assembly was made from the same inputs, check that its `rustc`
+/// finds its own sysroot, and link it as [`NAME`] unless another checkout holds the name.
 pub(crate) fn cmd_toolchain() -> R<()> {
     let root = repo_root();
     let channel = pinned_nightly(&fs::read_to_string(root.join("userspace/rust-toolchain.toml"))?)?;
     let stock = stock_dir(&channel)?;
     let patch = root.join("tools/std");
     let out = build_cache().join("toolchain");
-    let stamp = stamp(&channel, &patch)?;
-    if fs::read_to_string(out.join(STAMP)).is_ok_and(|s| s == stamp) {
+    let stamp = stamp(&inputs(&channel, &stock, &patch)?);
+    if current(&out, &stamp) {
         println!("xtask: toolchain `{NAME}` is {channel} with tools/std as it is: nothing to do");
     } else {
         assemble(&stock, &patch, &out, &stamp, &|from, to| fs::hard_link(from, to))?;
         println!("xtask: assembled `{NAME}` from {channel} and tools/std at {}", out.display());
     }
-    run(Command::new("rustup").args(["toolchain", "link", NAME]).arg(&out))?;
-    let sysroot = Command::new(out.join("bin/rustc")).args(["--print", "sysroot"]).output()?;
-    let sysroot = PathBuf::from(String::from_utf8_lossy(&sysroot.stdout).trim());
-    if sysroot != out.canonicalize()? {
-        return Err(format!("`{NAME}`'s rustc finds the sysroot {}, not its own", sysroot.display()).into());
+    check_sysroot(&out, Command::new(out.join("bin/rustc")))?;
+    let listed = Command::new("rustup").args(["toolchain", "list", "-v"]).output()?;
+    if !listed.status.success() {
+        return Err(
+            format!("`rustup toolchain list` failed: {}", String::from_utf8_lossy(&listed.stderr).trim()).into()
+        );
+    }
+    match claim(linked(&String::from_utf8_lossy(&listed.stdout)).as_deref(), &out) {
+        Claim::Ours => {}
+        Claim::Take => run(Command::new("rustup").args(["toolchain", "link", NAME]).arg(&out))?,
+        Claim::Other(at) => println!(
+            "xtask: `{NAME}` stays linked to {}; `rustup toolchain link {NAME} {}` makes it this one",
+            at.display(),
+            out.display()
+        ),
     }
     Ok(())
 }
@@ -59,27 +75,45 @@ fn pinned_nightly(toml: &str) -> R<String> {
 fn stock_dir(channel: &str) -> R<PathBuf> {
     let found = Command::new("rustup").args(["which", "--toolchain", channel, "rustc"]).output()?;
     let rustc = PathBuf::from(String::from_utf8_lossy(&found.stdout).trim());
-    let dir = rustc.parent().and_then(Path::parent).filter(|_| found.status.success());
-    match dir {
-        Some(dir) if dir.join(LIBRARY).is_dir() => Ok(dir.to_path_buf()),
-        _ => Err(format!(
-            "{channel} with rust-src is not installed: `rustup toolchain install {channel} --component rust-src`"
-        )
-        .into()),
-    }
+    found.status.success().then(|| stock_of(&rustc)).flatten().ok_or_else(|| {
+        format!("{channel} with rust-src is not installed: `rustup toolchain install {channel} --component rust-src`")
+            .into()
+    })
 }
 
-/// A hex SHA-256 of `channel` and every file under `patch`, by path, so a change to either
-/// assembles again.
-pub(crate) fn stamp(channel: &str, patch: &Path) -> R<String> {
-    let mut input = channel.as_bytes().to_vec();
+/// The toolchain `rustc` is the driver of, if it has `rust-src`.
+fn stock_of(rustc: &Path) -> Option<PathBuf> {
+    rustc.parent().and_then(Path::parent).filter(|dir| dir.join(LIBRARY).is_dir()).map(Path::to_path_buf)
+}
+
+/// What an assembly is made from, each by a name: the channel, the rules assembling it, the
+/// components the stock toolchain has installed, and every file under `patch`, by path.
+fn inputs(channel: &str, stock: &Path, patch: &Path) -> R<Vec<(String, Vec<u8>)>> {
+    let components = match fs::read(stock.join("lib/rustlib/components")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        read => read?,
+    };
+    let mut inputs =
+        vec![("channel".into(), channel.into()), ("rules".into(), RULES.into()), ("components".into(), components)];
     for file in files_under(patch)? {
-        let rel = file.strip_prefix(patch)?.to_string_lossy().into_owned();
-        let bytes = fs::read(&file)?;
-        input.extend_from_slice(format!("\0{rel}\0{}\0", bytes.len()).as_bytes());
-        input.extend_from_slice(&bytes);
+        inputs.push((format!("tools/std/{}", file.strip_prefix(patch)?.to_string_lossy()), fs::read(&file)?));
     }
-    Ok(libcrypto::sha256::sha256(&input).iter().map(|b| format!("{b:02x}")).collect())
+    Ok(inputs)
+}
+
+/// A hex SHA-256 of `inputs`, each name and length before its bytes.
+pub(crate) fn stamp(inputs: &[(String, Vec<u8>)]) -> String {
+    let mut all = Vec::new();
+    for (name, bytes) in inputs {
+        all.extend_from_slice(format!("\0{name}\0{}\0", bytes.len()).as_bytes());
+        all.extend_from_slice(bytes);
+    }
+    libcrypto::sha256::sha256(&all).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether the assembly at `out` was made from the inputs `stamp` is of.
+fn current(out: &Path, stamp: &str) -> bool {
+    fs::read_to_string(out.join(STAMP)).is_ok_and(|s| s == stamp)
 }
 
 /// Every file under `dir`, sorted; none if it does not exist.
@@ -96,7 +130,7 @@ fn files_under(dir: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Assemble the toolchain at `out` from `stock` and `patch`, linking files with `link`. Built beside
-/// it and renamed into place, so one that fails leaves the last assembly as it was.
+/// it and swapped in by renames, so `out` is always one whole assembly, or for an instant none.
 pub(crate) fn assemble(
     stock: &Path,
     patch: &Path,
@@ -104,9 +138,11 @@ pub(crate) fn assemble(
     stamp: &str,
     link: &dyn Fn(&Path, &Path) -> io::Result<()>,
 ) -> R<()> {
-    let new = out.with_extension("new");
-    if new.exists() {
-        fs::remove_dir_all(&new)?;
+    let (new, old) = (out.with_extension("new"), out.with_extension("old"));
+    for stale in [&new, &old] {
+        if stale.exists() {
+            fs::remove_dir_all(stale)?;
+        }
     }
     let built = build(stock, patch, &new, stamp, link);
     if built.is_err() {
@@ -114,12 +150,21 @@ pub(crate) fn assemble(
         return built;
     }
     if out.exists() {
-        fs::remove_dir_all(out)?;
+        fs::rename(out, &old)?;
     }
-    fs::rename(&new, out)?;
+    if let Err(e) = fs::rename(&new, out) {
+        let _ = fs::rename(&old, out);
+        return Err(e.into());
+    }
+    if old.exists() {
+        let removed = fs::remove_dir_all(&old);
+        removed.map_err(|e| format!("the last assembly, moved to {}, was not removed: {e}", old.display()))?;
+    }
     Ok(())
 }
 
+/// Build an assembly at `new`: the stock toolchain's parts linked, its source copied, the diffs
+/// applied, `tools/std/library/` laid over it, and the stamp written last.
 fn build(stock: &Path, patch: &Path, new: &Path, stamp: &str, link: &dyn Fn(&Path, &Path) -> io::Result<()>) -> R<()> {
     let source = stock.join(SOURCE);
     for part in PARTS.iter().map(|p| stock.join(p)).filter(|p| p.exists()) {
@@ -128,7 +173,7 @@ fn build(stock: &Path, patch: &Path, new: &Path, stamp: &str, link: &dyn Fn(&Pat
     mirror(&source, &new.join(SOURCE), Path::new(""), &|from, to| fs::copy(from, to).map(|_| ()))?;
     let library = new.join(LIBRARY);
     for diff in files_under(&patch.join("patches"))? {
-        apply(&library, &diff)?;
+        apply(&library, &diff, Command::new("git"))?;
     }
     let whole = patch.join("library");
     for file in files_under(&whole)? {
@@ -161,17 +206,20 @@ fn mirror(from: &Path, to: &Path, skip: &Path, link: &dyn Fn(&Path, &Path) -> io
     Ok(())
 }
 
-/// Apply `diff` to `library`, as if no repository held it, and require every file it names to have
-/// changed. `tools/build-cache` is inside this repository, where `git apply` takes a patch's paths
-/// from its root, applies nothing and succeeds: git's word is no proof, the files are.
-fn apply(library: &Path, diff: &Path) -> R<()> {
+/// Apply `diff` to `library` with `git`, as if no repository held it, and require every file it
+/// names to have changed. Inside a repository, as `tools/build-cache` is or `GIT_DIR` may say,
+/// `git apply` takes a patch's paths from its root, applies nothing and succeeds.
+fn apply(library: &Path, diff: &Path, mut git: Command) -> R<()> {
     let named = named_files(&fs::read_to_string(diff)?);
+    if named.is_empty() {
+        return Err(format!("{} names no file: each needs its `diff --git` header", diff.display()).into());
+    }
     let before: Vec<_> = named.iter().map(|n| fs::read(library.join(n)).ok()).collect();
     let ceiling = library.parent().ok_or("a library with no parent")?;
-    let mut git = Command::new("git");
-    let applied = git.current_dir(library).env("GIT_CEILING_DIRECTORIES", ceiling).arg("apply").arg(diff).status()?;
+    git.current_dir(library).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE");
+    let applied = git.env("GIT_CEILING_DIRECTORIES", ceiling).arg("apply").arg(diff).status()?;
     let changed = named.iter().zip(&before).all(|(n, was)| fs::read(library.join(n)).ok() != *was);
-    if named.is_empty() || !applied.success() || !changed {
+    if !applied.success() || !changed {
         return Err(format!("{} did not apply to {}", diff.display(), library.display()).into());
     }
     Ok(())
@@ -195,6 +243,54 @@ fn named_files(diff: &str) -> Vec<String> {
     named.sort();
     named.dedup();
     named
+}
+
+/// Require `rustc`, the assembly's, to report `out` as its sysroot. Run without the inherited
+/// `LD_LIBRARY_PATH`: rustup sets it to the lib of the toolchain `cargo` ran under, and the stock
+/// nightly's holds a driver library of the same name, which would be loaded in place of ours.
+fn check_sysroot(out: &Path, mut rustc: Command) -> R<()> {
+    let ran = rustc.env_remove("LD_LIBRARY_PATH").args(["--print", "sysroot"]).output()?;
+    if !ran.status.success() {
+        let why = String::from_utf8_lossy(&ran.stderr);
+        return Err(format!("`{NAME}`'s rustc failed ({}): {}", ran.status, why.trim()).into());
+    }
+    let sysroot = PathBuf::from(String::from_utf8_lossy(&ran.stdout).trim());
+    if sysroot != out.canonicalize()? {
+        return Err(format!("`{NAME}`'s rustc finds the sysroot {}, not its own", sysroot.display()).into());
+    }
+    Ok(())
+}
+
+/// Where `rustup toolchain list -v` says [`NAME`] is linked, if it is.
+fn linked(listing: &str) -> Option<PathBuf> {
+    listing.lines().find_map(|line| {
+        let rest = line.strip_prefix(NAME)?.strip_prefix(' ')?.trim_start();
+        let path = match rest.strip_prefix('(') {
+            Some(flagged) => flagged.split_once(')')?.1.trim_start(),
+            None => rest,
+        };
+        Some(PathBuf::from(path))
+    })
+}
+
+/// What to do with [`NAME`]: it is this checkout's already; it is unlinked or its assembly is gone,
+/// so take it; or it is another checkout's live one, left alone, as a worktree that took it would
+/// leave it dangling when removed.
+#[derive(Debug, PartialEq)]
+enum Claim {
+    Ours,
+    Take,
+    Other(PathBuf),
+}
+
+/// What to do with [`NAME`], linked to `linked`, for the assembly at `out`.
+fn claim(linked: Option<&Path>, out: &Path) -> Claim {
+    let out = out.canonicalize().ok();
+    match linked {
+        Some(at) if out.is_some() && at.canonicalize().ok() == out => Claim::Ours,
+        Some(at) if at.join("bin/rustc").exists() => Claim::Other(at.to_path_buf()),
+        _ => Claim::Take,
+    }
 }
 
 #[cfg(test)]

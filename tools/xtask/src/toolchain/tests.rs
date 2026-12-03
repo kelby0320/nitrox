@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const PATCH: &str = "diff --git a/std/build.rs b/std/build.rs\n--- a/std/build.rs\n+++ b/std/build.rs\n\
@@ -22,7 +22,7 @@ impl Fixture {
         std::os::unix::fs::symlink("libdriver.so", f.dir.join("stock/lib/libdriver.so.1")).unwrap();
         f.write("stock/lib/rustlib/src/rust/library/std/build.rs", "a\nb\n");
         f.write("stock/lib/rustlib/src/rust/library/std/src/replaced.rs", "old");
-        f.write("stock/lib/rustlib/src/rust/library/core/src/lib.rs", "core");
+        f.write("stock/lib/rustlib/src/rust/library/core/src/lib.rs", "core\n");
         f.write("stock/share/doc/big.html", "docs");
         f.write("patch/patches/0001-x.diff", PATCH);
         f.write("patch/library/std/src/sys/pal/nitrox/mod.rs", "new");
@@ -94,6 +94,8 @@ fn a_file_no_link_reaches_is_copied() {
     f.assemble("s1", &|_, _| Err(io::Error::from(io::ErrorKind::CrossesDevices))).unwrap();
     assert_ne!(inode(f.at("out/bin/rustc")), inode(f.at("stock/bin/rustc")));
     assert_eq!(read(f.at("out/bin/rustc")), "rustc");
+    let driver = fs::symlink_metadata(f.at("out/lib/libdriver.so.1")).unwrap();
+    assert!(driver.file_type().is_symlink(), "a symbolic link stays one, not a copy of its file");
 }
 
 #[test]
@@ -108,17 +110,156 @@ fn a_patch_that_does_not_apply_fails_and_leaves_the_last_assembly() {
 }
 
 #[test]
-fn the_stamp_follows_the_channel_and_every_file_of_the_patch() {
+fn the_stamp_follows_every_input_an_assembly_is_made_from() {
     let f = Fixture::new();
-    let patch = f.at("patch");
-    let first = stamp("nightly-a", &patch).unwrap();
-    assert_eq!(stamp("nightly-a", &patch).unwrap(), first);
-    assert_ne!(stamp("nightly-b", &patch).unwrap(), first, "another nightly");
+    let (stock, patch) = (f.at("stock"), f.at("patch"));
+    let of = |channel: &str| stamp(&inputs(channel, &stock, &patch).unwrap());
+    let first = of("nightly-a");
+    assert_eq!(of("nightly-a"), first);
+    assert_ne!(of("nightly-b"), first, "another nightly");
+    f.write("stock/lib/rustlib/components", "rustc\nmiri\n");
+    let installed = of("nightly-a");
+    assert_ne!(installed, first, "a component installed");
     f.write("patch/library/std/src/sys/pal/nitrox/mod.rs", "new!");
-    let edited = stamp("nightly-a", &patch).unwrap();
-    assert_ne!(edited, first, "a file edited");
+    let edited = of("nightly-a");
+    assert_ne!(edited, installed, "a file edited");
     fs::rename(f.at("patch/patches/0001-x.diff"), f.at("patch/patches/0009-x.diff")).unwrap();
-    assert_ne!(stamp("nightly-a", &patch).unwrap(), edited, "a patch's order changed");
+    assert_ne!(of("nightly-a"), edited, "a patch's order changed");
+    let rules = ("rules".to_string(), RULES.as_bytes().to_vec());
+    assert!(inputs("nightly-a", &stock, &patch).unwrap().contains(&rules) && RULES.contains("fn assemble("));
+}
+
+#[test]
+fn an_assembly_is_current_for_its_own_stamp_alone() {
+    let f = Fixture::new();
+    assert!(!current(&f.at("out"), "s1"), "none yet");
+    f.assemble("s1", &hard).unwrap();
+    assert!(current(&f.at("out"), "s1"));
+    assert!(!current(&f.at("out"), "s2"));
+}
+
+#[test]
+fn an_assembly_replaces_the_last() {
+    let f = Fixture::new();
+    f.assemble("s1", &hard).unwrap();
+    f.write("patch/library/std/src/sys/pal/nitrox/mod.rs", "newer");
+    f.assemble("s2", &hard).unwrap();
+    assert_eq!(read(f.at("out/.nitrox-stamp")), "s2");
+    assert_eq!(read(f.at("out/lib/rustlib/src/rust/library/std/src/sys/pal/nitrox/mod.rs")), "newer");
+    assert!(!f.at("out.new").exists() && !f.at("out.old").exists());
+}
+
+#[test]
+fn what_a_killed_run_left_is_cleared_first() {
+    let f = Fixture::new();
+    f.assemble("s1", &hard).unwrap();
+    f.write("out.new/bin/stale", "stale");
+    f.write("out.old/stale", "stale");
+    f.assemble("s2", &hard).unwrap();
+    assert!(!f.at("out/bin/stale").exists(), "a half-built assembly is not built on");
+    assert!(!f.at("out.new").exists() && !f.at("out.old").exists());
+}
+
+#[test]
+fn a_last_assembly_that_cannot_be_removed_leaves_the_new_one_whole() {
+    let f = Fixture::new();
+    f.assemble("s1", &hard).unwrap();
+    let locked = "lib/rustlib/src/rust/library/core/src";
+    fs::set_permissions(f.at(&format!("out/{locked}")), fs::Permissions::from_mode(0o555)).unwrap();
+    let privileged = fs::write(f.at(&format!("out/{locked}/probe")), "").is_ok();
+    let swapped = f.assemble("s2", &hard);
+    let _ = fs::set_permissions(f.at(&format!("out.old/{locked}")), fs::Permissions::from_mode(0o755));
+    assert_eq!(read(f.at("out/.nitrox-stamp")), "s2", "{swapped:?}");
+    assert_eq!(read(f.at("out/bin/rustc")), "rustc");
+    assert!(!f.at("out.new").exists());
+    if !privileged {
+        let refused = swapped.unwrap_err().to_string();
+        assert!(refused.contains("out.old, was not removed"), "{refused}");
+    }
+}
+
+#[test]
+fn a_patch_that_changes_nothing_is_refused() {
+    let f = Fixture::new();
+    let same = "diff --git a/core/src/lib.rs b/core/src/lib.rs\n--- a/core/src/lib.rs\n+++ b/core/src/lib.rs\n\
+                @@ -1 +1 @@\n-core\n+core\n";
+    f.write("patch/patches/0002-same.diff", same);
+    let refused = f.assemble("s1", &hard).unwrap_err().to_string();
+    assert!(refused.contains("0002-same.diff did not apply"), "{refused}");
+}
+
+#[test]
+fn a_patch_without_its_header_is_refused() {
+    let f = Fixture::new();
+    f.write(
+        "patch/patches/0002-bare.diff",
+        "--- a/core/src/lib.rs\n+++ b/core/src/lib.rs\n@@ -1 +1 @@\n-core\n+core!\n",
+    );
+    let refused = f.assemble("s1", &hard).unwrap_err().to_string();
+    assert!(refused.contains("0002-bare.diff names no file"), "{refused}");
+}
+
+#[test]
+fn a_patch_applies_whatever_repository_git_is_pointed_at() {
+    let f = Fixture::new();
+    let other = f.at("other");
+    assert!(Command::new("git").args(["init", "-q"]).arg(&other).status().unwrap().success());
+    let library = f.at("stock/lib/rustlib/src/rust/library");
+    let mut hooked = Command::new("git");
+    hooked.env("GIT_DIR", other.join(".git")).env("GIT_WORK_TREE", &f.dir);
+    apply(&library, &f.at("patch/patches/0001-x.diff"), hooked).unwrap();
+    assert_eq!(read(library.join("std/build.rs")), "a\nnitrox\nb\n");
+}
+
+#[test]
+fn a_stock_toolchain_is_found_by_its_driver_only_with_its_source() {
+    let f = Fixture::new();
+    assert_eq!(stock_of(&f.at("stock/bin/rustc")), Some(f.at("stock")));
+    fs::remove_dir_all(f.at("stock/lib/rustlib/src")).unwrap();
+    assert_eq!(stock_of(&f.at("stock/bin/rustc")), None, "no rust-src");
+}
+
+/// A `rustc` as `sh` runs `body`: executing a script just written races another test's fork.
+fn rustc(f: &Fixture, name: &str, body: &str) -> Command {
+    f.write(name, body);
+    let mut sh = Command::new("sh");
+    sh.arg(f.at(name));
+    sh
+}
+
+#[test]
+fn the_sysroot_is_asked_without_the_inherited_library_path() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.at("out")).unwrap();
+    let out = f.at("out").canonicalize().unwrap();
+    let by_path = format!("if [ -n \"$LD_LIBRARY_PATH\" ]; then echo /stock; else echo {}; fi", out.display());
+    let mut under_rustup = rustc(&f, "by-path.sh", &by_path);
+    under_rustup.env("LD_LIBRARY_PATH", "/stock/lib");
+    check_sysroot(&out, under_rustup).unwrap();
+    let refused = check_sysroot(&out, rustc(&f, "other.sh", "echo /elsewhere")).unwrap_err().to_string();
+    assert!(refused.contains("finds the sysroot /elsewhere"), "{refused}");
+    let failed = check_sysroot(&out, rustc(&f, "broken.sh", "echo boom >&2; exit 3")).unwrap_err().to_string();
+    assert!(failed.contains("boom"), "its reason kept: {failed}");
+}
+
+#[test]
+fn the_name_is_taken_only_when_unlinked_or_its_assembly_is_gone() {
+    let f = Fixture::new();
+    f.assemble("s1", &hard).unwrap();
+    f.write("elsewhere/bin/rustc", "rustc");
+    let (out, other) = (f.at("out"), f.at("elsewhere"));
+    assert_eq!(claim(None, &out), Claim::Take);
+    assert_eq!(claim(Some(&out), &out), Claim::Ours);
+    assert_eq!(claim(Some(&other), &out), Claim::Other(other.clone()));
+    assert_eq!(claim(Some(&f.at("gone")), &out), Claim::Take, "dangling");
+}
+
+#[test]
+fn the_name_is_read_from_rustups_listing() {
+    let listing = "stable-x86_64 (active, default) /r/stable\nnitrox-old /r/x\nnitrox /home/a b/toolchain\n";
+    assert_eq!(linked(listing), Some(PathBuf::from("/home/a b/toolchain")));
+    assert_eq!(linked("nitrox (active) /r/n\n"), Some(PathBuf::from("/r/n")));
+    assert_eq!(linked("stable /r/s\nnitroxen /r/x\n"), None);
 }
 
 #[test]

@@ -60,7 +60,9 @@ The pinned nightly's `library/` as ported programs build it
 ([`toolchain.md`](../docs/architecture/toolchain.md)): `patches/` holds one `git diff` a change,
 with its `diff --git` header, applied in name order, and `library/` new files whole. **Never edit
 `tools/build-cache/toolchain/`**: its files are hard links to the stock toolchain's. A nightly bump
-redoes the patches; CI's `cargo xtask toolchain` fails on one that no longer applies.
+redoes the patches; CI's `cargo xtask toolchain` fails on one that no longer applies. **A build
+`xtask` runs names the assembly by its path** (`cargo +<path>`), never as `nitrox`: that name is
+one per machine, and may be another checkout's.
 
 ## Tests
 

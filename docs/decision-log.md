@@ -39428,7 +39428,8 @@ patched from `tools/std/`, in `tools/build-cache/toolchain/`, and links it with 
 sysroot from where its driver library was loaded, which through symbolic links is the stock
 toolchain, as the plan said, and through hard links is ours. On one filesystem the links cost
 nothing; a file a link is refused, on another, is copied. **The source is copied** (82 MB) and then
-patched, as a write through a hard link would change the stock toolchain's file. The documentation,
+patched, as `tools/std/library/`'s files are written over it in place, which through a hard link
+would rewrite the stock toolchain's file (`git apply` replaces a file instead). The documentation,
 921 MB, is left out. The whole assembly takes under a second, **so CI is not to cache it**: it
 assembles on every run, which also fails a nightly bump a patch no longer fits.
 
@@ -39437,13 +39438,30 @@ takes a patch's paths from the repository's root, applies nothing and exits 0. T
 `GIT_CEILING_DIRECTORIES` so git finds no repository, and requires every file a patch names to have
 changed. A reverse apply, tried first as the proof, passed as silently, for the same reason.
 
-**`std` does not build yet**, stock or patched: seven of its `sys` modules have no arm for `nitrox`
-(the locks, the allocator, randomness, I/O errors, thread-local keys). That platform layer is
+**`nitrox` is never taken from another checkout** (the maintainer's call, on review): the name is
+one per machine, and every review agent and gate worktree runs CI's host steps, this one among
+them, so last-run-wins would leave it pointing into a removed worktree. It is linked when unlinked
+or when the assembly it names is gone, and otherwise left. A build `xtask` runs names its own
+checkout's assembly by path, `cargo +<path>`, which rustup takes. Rejected: dropping the name, which
+the plan's `cargo +nitrox` stands on; last-run-wins with a warning, which still dangles.
+
+**The stamp covers what an assembly is made from**: the channel, the stock's installed components,
+the assembler's own source and `tools/std/`, so a component added or a rule changed assembles
+again. The last assembly is renamed aside, not deleted, before the new one is renamed in, and its
+`rustc` is asked for its sysroot without the `LD_LIBRARY_PATH` rustup exports, before linking.
+
+**`std` does not build yet**, stock or patched: eight of its `sys` modules have no arm for `nitrox`
+(the four locks, the allocator, randomness, I/O errors, thread-local keys). That platform layer is
 Part B.2's.
 
 **Held by** host tests of the assembly from a fixture inside the repository (links, the copied and
 patched source, a file overlaid on one the stock has, the documentation left out, a refused link
-copied, a failed patch leaving the last assembly, the stamp, a patch's files by its headers), and by
-CI's run against the installed nightly. Controls: the ceiling removed fails on the files' proof,
+copied, a failed patch leaving the last assembly, the stamp, a patch's files by its headers; and
+since review a patch that changes nothing, one with no header, git pointed at another repository,
+an assembly over the last, a killed run's leftovers, a last assembly that cannot be removed, the
+sysroot asked under rustup's library path, the name's rule), and by CI's run against the installed
+nightly. Controls: the ceiling removed fails on the files' proof,
 and with the proof removed too on the content; the source hard-linked fails the copy check; a hunk's
-`+++ b/` line taken for a header fails; and four more.
+`+++ b/` line taken for a header fails; no copy fallback, a failed build left behind, a stamp
+without paths, and the documentation mirrored each fail. The review's fixes add fifteen more,
+each failing its test by name.
