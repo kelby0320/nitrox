@@ -135,6 +135,9 @@ So, of the five:
   `CRATES` in `tools/xtask/src/toolchain.rs` and to the patch's manifest together.
 - **`cargo xtask ports` is the proof** that they still build as `std`'s: it builds `std`, and a
   program with it, on every run of CI.
+- **A change to one reaches `std` when the toolchain is next assembled**, by `cargo xtask
+  toolchain` or `ports`, which runs it. A hand `cargo +nitrox` builds with the last assembly's copy,
+  which `abi-sync-check` does not read.
 
 ## Async-first
 

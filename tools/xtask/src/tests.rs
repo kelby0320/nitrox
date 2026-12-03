@@ -365,6 +365,25 @@ fn markers_in_line_finds_every_plain_word_marker_and_no_others() {
     assert_eq!(markers_in_line("// TODO(unclosed"), Vec::<&str>::new());
 }
 
+/// A patch's own lines are those it adds: its context and what it removes are the stock `std`'s, so a
+/// marker there is upstream's, not a deferral of ours. Markers assembled, as above.
+#[test]
+fn a_patch_counts_only_the_lines_it_adds() {
+    use super::{markers_in_line, own_line};
+
+    let m = |name: &str| format!("TODO{}{}{}", '(', name, ')');
+    let patch = [
+        format!("--- a/std/x.rs // {}", m("old-header")),
+        format!("+++ b/std/x.rs // {}", m("new-header")),
+        format!(" // {}: the stock source's", m("context")),
+        format!("-// {}: what the patch removes", m("removed")),
+        format!("+// {}: what it adds", m("added")),
+    ];
+    let counted: Vec<&str> = patch.iter().filter(|l| own_line(true, l)).flat_map(|l| markers_in_line(l)).collect();
+    assert_eq!(counted, ["added"]);
+    assert!(patch.iter().all(|l| own_line(false, l)), "every line of a source file is its own");
+}
+
 /// The doc-to-code direction's extractor on the shapes that decide what it enforces. **The
 /// fixture assembles its markers rather than spelling them**: `check-deferrals` scans this
 /// directory, so a literal marker here would be one.
@@ -761,4 +780,20 @@ fn a_context_menu_line_reads_its_point_and_what_it_is_for() {
     assert_eq!(parse_context_menu("-3,7 for a"), Some((-3, 7, "a")), "a point left of the window");
     assert_eq!(parse_context_menu("200,150"), None, "for nothing");
     assert_eq!(parse_context_menu("200 for a"), None, "half a point");
+}
+
+/// `clean` empties every workspace in the repository but `tools`, whose build is the xtask running it.
+#[test]
+fn clean_empties_every_workspace_but_the_tools() {
+    let mut workspaces: Vec<String> = fs::read_dir(repo_root())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|dir| dir.join("Cargo.toml").is_file())
+        .map(|dir| dir.file_name().unwrap().to_string_lossy().into_owned())
+        .filter(|name| name != "tools")
+        .collect();
+    workspaces.sort();
+    let mut cleaned = crate::build::CLEANED.to_vec();
+    cleaned.sort();
+    assert_eq!(cleaned, workspaces);
 }

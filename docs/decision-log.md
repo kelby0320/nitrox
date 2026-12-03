@@ -39487,10 +39487,13 @@ segment"), as the plan found.
 
 **`ports/` at the repository's root** (the maintainer's call), for programs that use `std`: under
 `userspace/` they would inherit its configuration and nightly pin. **`cargo xtask ports`** builds
-the workspace with our toolchain by its path and `-Z build-std=std,panic_abort`, then reads each
-binary and requires a static `ET_EXEC` for x86_64, its entry in an executable segment, its headers
-in the first loaded segment, where `__ehdr_start` points, and a non-empty `PT_TLS` whose template is
-loaded. CI runs it after the toolchain; from a clean target it takes about twenty seconds.
+the workspace's members with our toolchain by its path and `-Z build-std=std,panic_abort`, then
+reads each binary and requires a static `ET_EXEC` for x86_64 whose segments the kernel's loader
+maps (page-congruent, within the user half and clear of its stack, sharing no page, within its load
+and image limits, which a test holds to the kernel's source), its entry in an executable segment's
+file bytes, its headers in the first loaded segment, where `__ehdr_start` points, and a non-empty
+`PT_TLS` whose template lies in a segment's file bytes at its own offset: the loader zeroes the
+rest. CI runs it after the toolchain; from a clean target it takes about twenty seconds.
 
 **`std` stands on five of our crates**, `libkern`, `libheap`, `libos`, `librsproto` and `libfs`,
 each with a `rustc-dep-of-std` feature taking `core` and `alloc` as `rustc-std-workspace-*`.
@@ -39517,8 +39520,10 @@ collects everything away: a `std` hello linked to an empty image. So `ports/hell
 which is the stock `std`'s; `check-nightly` reads `ports`. CI formats `ports/` and `std`'s new files.
 
 **Held by** host tests: the toolchain copying the five crates, refusing an assembly missing one, and
-its stamp following an edit to one and not to another crate; the ELF checks, each rule at the value
-either side of its bound. Controls, each failing by name: the crates not copied, a missing one not
+its stamp following an edit to one and not to another crate or to a crate's build output; the ELF
+checks, each rule at the value either side of its bound, the loader's included; the ports read from
+the workspace's members; `clean` emptying every workspace but `tools`; a patch's markers read from
+its added lines alone. Controls, each failing by name: the crates not copied, a missing one not
 refused, the crates unstamped, all of `userspace` stamped; each ELF rule removed in turn; an
 untracked `TODO` in a port, a new `std` file and a patch's added line (one in its context passes);
 the `std-start` markers removed; a `#![feature]` in a port. Against the real build: the old native

@@ -32,6 +32,7 @@ impl Fixture {
             f.write(&format!("userspace/{name}/src/lib.rs"), name);
         }
         f.write("userspace/libother/Cargo.toml", "not std's");
+        f.write("userspace/libos/target/debug/built", "a build's output");
         f
     }
 
@@ -136,6 +137,8 @@ fn the_stamp_follows_every_input_an_assembly_is_made_from() {
     assert_ne!(crate_edited, reordered, "a crate std depends on edited");
     f.write("userspace/libother/Cargo.toml", "edited, and not std's");
     assert_eq!(of("nightly-a"), crate_edited, "a crate std does not depend on");
+    f.write("userspace/libos/target/debug/built", "built again");
+    assert_eq!(of("nightly-a"), crate_edited, "a build's output in one it does");
     let rules = ("rules".to_string(), RULES.as_bytes().to_vec());
     assert!(
         inputs("nightly-a", &stock, &patch, &userspace).unwrap().contains(&rules) && RULES.contains("fn assemble(")
@@ -152,6 +155,7 @@ fn the_crates_std_depends_on_are_copied_into_its_library() {
         assert_ne!(inode(f.at(&copied)), inode(f.at(&format!("userspace/{name}/src/lib.rs"))), "a copy");
     }
     assert!(!f.at(&format!("out/{LIBRARY}/{CRATES_AT}/libother")).exists(), "only std's");
+    assert!(!f.at(&format!("out/{LIBRARY}/{CRATES_AT}/libos/target")).exists(), "not a build's output");
 }
 
 #[test]

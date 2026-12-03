@@ -7,7 +7,12 @@ const HEADERS_END: u64 = 64 + 4 * 56;
 
 /// An ELF of `kind` with `entry` and `headers`, the program headers right after the ELF header.
 fn elf(kind: u16, entry: u64, headers: &[Header]) -> Vec<u8> {
-    let mut b = vec![0u8; 0x3000];
+    sized(0x3000, kind, entry, headers)
+}
+
+/// [`elf`], `len` bytes long.
+fn sized(len: usize, kind: u16, entry: u64, headers: &[Header]) -> Vec<u8> {
+    let mut b = vec![0u8; len];
     b[..6].copy_from_slice(b"\x7fELF\x02\x01");
     b[16..18].copy_from_slice(&kind.to_le_bytes());
     b[18..20].copy_from_slice(&EM_X86_64.to_le_bytes());
@@ -69,6 +74,9 @@ fn the_entry_must_be_in_an_executable_segment() {
     assert!(refused(ET_EXEC, 0x402010, &[TEXT, DATA, TLS]).contains("in no executable segment"), "in data");
     assert!(check_linked(&elf(ET_EXEC, 0x400fff, &[TEXT, DATA, TLS])).is_ok(), "its last byte");
     assert!(refused(ET_EXEC, 0x401000, &[TEXT, DATA, TLS]).contains("in no executable segment"), "one past");
+    let short = (PT_LOAD, 5, 0, 0x400000, 0x400, 0x1000);
+    assert!(check_linked(&elf(ET_EXEC, 0x4003ff, &[short, DATA, TLS])).is_ok(), "its last file byte");
+    assert!(refused(ET_EXEC, 0x400400, &[short, DATA, TLS]).contains("in no executable segment"), "zeroed, not loaded");
 }
 
 #[test]
@@ -76,10 +84,53 @@ fn a_program_needs_its_tls_template_loaded() {
     assert!(refused(ET_EXEC, ENTRY, &[TEXT, DATA]).contains("no `PT_TLS`"));
     let empty = (PT_TLS, 4, 0, 0, 0, 0);
     assert!(refused(ET_EXEC, ENTRY, &[TEXT, DATA, empty]).contains("an empty `PT_TLS`"));
-    let past_data = (PT_TLS, 4, 0x2100, 0x402100, 0x101, 0x110);
-    assert!(refused(ET_EXEC, ENTRY, &[TEXT, DATA, past_data]).contains("in no loaded segment"));
-    let to_its_end = (PT_TLS, 4, 0x2100, 0x402100, 0x100, 0x110);
-    assert!(check_linked(&elf(ET_EXEC, ENTRY, &[TEXT, DATA, to_its_end])).is_ok(), "the template's last byte");
+    let not_loaded = "not in the file bytes of a loaded segment";
+    let to_the_file_end = (PT_TLS, 4, 0x20d0, 0x4020d0, 0x30, 0x50);
+    assert!(check_linked(&elf(ET_EXEC, ENTRY, &[TEXT, DATA, to_the_file_end])).is_ok(), "DATA's last file byte");
+    let one_past = (PT_TLS, 4, 0x20d1, 0x4020d1, 0x30, 0x50);
+    assert!(refused(ET_EXEC, ENTRY, &[TEXT, DATA, one_past]).contains(not_loaded), "one byte zeroed, not copied");
+    let zeroed = (PT_TLS, 4, 0x2100, 0x402100, 0x80, 0x80);
+    assert!(refused(ET_EXEC, ENTRY, &[TEXT, DATA, zeroed]).contains(not_loaded), "all in the zeroed rest");
+    let elsewhere = (PT_TLS, 4, 0x2001, 0x402000, 0x30, 0x50);
+    assert!(refused(ET_EXEC, ENTRY, &[TEXT, DATA, elsewhere]).contains(not_loaded), "its offset another's bytes");
+}
+
+/// Each layout below the kernel's loader refuses (`kernel/src/mm/elf.rs`), and its neighbour it takes.
+#[test]
+fn what_the_kernels_loader_refuses_is_refused() {
+    let takes = |headers: &[Header]| check_linked(&elf(ET_EXEC, ENTRY, headers)).map(|_| ());
+    let refuses = |headers: &[Header], why: &str| {
+        let refused = refused(ET_EXEC, ENTRY, headers);
+        assert!(refused.contains("loader refuses it") && refused.contains(why), "{refused}");
+    };
+    let headers_page = (PT_LOAD, 4, 0, 0x400000, 0x200, 0x200);
+    let text_after = (PT_LOAD, 5, 0x200, 0x400200, 0x400, 0x400);
+    refuses(&[headers_page, text_after, DATA, TLS], "shares a page");
+    let text_a_page_on = (PT_LOAD, 5, 0x1200, 0x401200, 0x400, 0x400);
+    assert!(check_linked(&elf(ET_EXEC, 0x401300, &[headers_page, text_a_page_on, DATA, TLS])).is_ok());
+    refuses(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, 0x500010, 0x10, 0x10)], "not page-congruent");
+    takes(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2010, 0x500010, 0x10, 0x10)]).unwrap();
+    refuses(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, 0x500000, 0x11, 0x10)], "more file bytes");
+    refuses(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2ff1, 0x502ff1, 0x10, 0x10)], "more file bytes");
+    takes(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2ff0, 0x502ff0, 0x10, 0x10)]).unwrap();
+    takes(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, USER_MAP_END - PAGE, 0x10, PAGE)]).unwrap();
+    refuses(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, USER_MAP_END - PAGE, 0x10, PAGE + 1)], "leaves the user half");
+    refuses(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, STACK_TOP - PAGE, 0x10, 0x10)], "or the stack");
+    takes(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, STACK_TOP, 0x10, 0x10)]).unwrap();
+    let rest = MAX_LOAD_BYTES - 2 * PAGE;
+    takes(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, 0x1000_0000, 0, rest)]).unwrap();
+    refuses(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, 0x1000_0000, 0, rest + 1)], "claim more than");
+}
+
+#[test]
+fn an_image_spawn_cannot_take_or_read_is_refused() {
+    let at_most = MAX_IMAGE_BYTES as usize;
+    assert!(check_linked(&sized(at_most, ET_EXEC, ENTRY, &[TEXT, DATA, TLS])).is_ok());
+    let over = check_linked(&sized(at_most + 1, ET_EXEC, ENTRY, &[TEXT, DATA, TLS])).unwrap_err();
+    assert!(over.contains("a spawn takes"), "{over}");
+    let mut wide = elf(ET_EXEC, ENTRY, &[TEXT, DATA, TLS]);
+    wide[54] = 64;
+    assert!(check_linked(&wide).unwrap_err().contains("program headers of 64 bytes"));
 }
 
 #[test]
@@ -92,7 +143,57 @@ fn what_is_not_an_x86_64_elf_is_refused() {
 }
 
 #[test]
-fn the_ports_are_the_directories_holding_a_manifest() {
-    let names = programs(&repo_root().join("ports")).unwrap();
-    assert!(names.contains(&"hello".to_string()) && !names.contains(&"target".to_string()), "{names:?}");
+fn the_ports_are_the_workspaces_members_alone() {
+    let dir = repo_root().join(format!("tools/target/xtask-ports-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for name in ["listed", "unlisted"] {
+        fs::create_dir_all(dir.join(name)).unwrap();
+        fs::write(dir.join(name).join("Cargo.toml"), "[package]\n").unwrap();
+    }
+    fs::write(dir.join("Cargo.toml"), "[workspace]\n# the members cargo builds\nmembers = [\"listed\"]\n").unwrap();
+    let ports = ports_in(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(ports.unwrap(), ["listed"], "a directory cargo does not build is no port");
+    assert_eq!(members("members = [\n  \"a\",\n  \"b\",\n]\n").unwrap(), ["a", "b"], "over lines");
+    assert!(members("[workspace]\n").is_err());
+    assert!(ports_in(&repo_root().join("ports")).unwrap().contains(&"hello".to_string()));
+}
+
+#[test]
+fn a_port_with_no_program_is_named() {
+    let missing = read_program(&repo_root().join("tools/target/no-such-release"), "gone").unwrap_err().to_string();
+    assert!(missing.contains("ports/gone: no program at") && missing.contains("no-such-release/gone"), "{missing}");
+}
+
+/// The right-hand side of `const <name>` in the kernel's `file`.
+fn kernel_const(file: &str, name: &str) -> String {
+    let text = fs::read_to_string(repo_root().join("kernel/src").join(file)).unwrap();
+    let decl = text.lines().find(|l| l.contains(&format!("const {name}:"))).unwrap_or_else(|| panic!("{name}"));
+    decl.split_once('=').unwrap().1.trim().trim_end_matches(';').to_string()
+}
+
+/// A product of integer literals, hexadecimal or decimal.
+fn value(expr: &str) -> u64 {
+    let number = |t: &str| {
+        let t = t.trim().replace('_', "");
+        t.strip_prefix("0x").map_or_else(|| t.parse(), |h| u64::from_str_radix(h, 16)).unwrap()
+    };
+    expr.split('*').map(number).product()
+}
+
+#[test]
+fn the_loaders_bounds_are_the_kernels() {
+    assert_eq!(value(&kernel_const("mm/mod.rs", "PAGE_SIZE")), PAGE);
+    let abi = "arch/x86_64/abi.rs";
+    assert_eq!(kernel_const(abi, "USER_MAP_END"), "USER_VIRT_END - PAGE_SIZE as u64");
+    assert_eq!(value(&kernel_const(abi, "USER_VIRT_END")) - PAGE, USER_MAP_END);
+    assert_eq!(value(&kernel_const(abi, "DEFAULT_USER_STACK_TOP")), STACK_TOP);
+    assert_eq!(value(&kernel_const(abi, "DEFAULT_USER_STACK_SIZE")), STACK_SIZE);
+    assert_eq!(kernel_const("mm/elf.rs", "MAX_LOAD_BYTES"), "MemoryObject::MAX_SIZE as u64");
+    assert_eq!(value(&kernel_const("object/memory_object.rs", "MAX_SIZE")), MAX_LOAD_BYTES);
+    assert_eq!(value(&kernel_const("libkern/spawn.rs", "SPAWN_IMAGE_MAX")), MAX_IMAGE_BYTES);
+    assert_eq!(value(&kernel_const("mm/elf.rs", "ELF64_PHDR_SIZE")), PHDR_SIZE);
+    let elf = fs::read_to_string(repo_root().join("kernel/src/mm/elf.rs")).unwrap();
+    assert!(elf.contains("DEFAULT_USER_STACK_SIZE as STACK_SIZE, DEFAULT_USER_STACK_TOP as STACK_TOP"));
+    assert!(elf.contains("VirtAddr::new(STACK_TOP - STACK_SIZE), VirtAddr::new(STACK_TOP)"), "its stack");
 }

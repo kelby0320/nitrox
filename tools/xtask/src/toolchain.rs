@@ -28,6 +28,8 @@ const LIBRARY: &str = "lib/rustlib/src/rust/library";
 /// patched manifest finds them.
 const CRATES: [&str; 5] = ["libkern", "libheap", "libos", "librsproto", "libfs"];
 const CRATES_AT: &str = "nitrox";
+/// A build's output in a crate, which is not the crate's own: neither copied nor stamped.
+const BUILT: &str = "target";
 
 /// What an assembly was made from, written into it last.
 const STAMP: &str = ".nitrox-stamp";
@@ -104,10 +106,16 @@ fn inputs(channel: &str, stock: &Path, patch: &Path, userspace: &Path) -> R<Vec<
     for file in files_under(patch)? {
         inputs.push((format!("tools/std/{}", file.strip_prefix(patch)?.to_string_lossy()), fs::read(&file)?));
     }
-    for file in CRATES.iter().map(|c| files_under(&userspace.join(c))).collect::<io::Result<Vec<_>>>()?.concat() {
+    for file in CRATES.iter().map(|c| crate_files(&userspace.join(c))).collect::<io::Result<Vec<_>>>()?.concat() {
         inputs.push((format!("userspace/{}", file.strip_prefix(userspace)?.to_string_lossy()), fs::read(&file)?));
     }
     Ok(inputs)
+}
+
+/// A crate's own files: everything under `dir` but its [`BUILT`] output.
+fn crate_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let built = dir.join(BUILT);
+    Ok(files_under(dir)?.into_iter().filter(|file| !file.starts_with(&built)).collect())
 }
 
 /// A hex SHA-256 of `inputs`, each name and length before its bytes.
@@ -204,7 +212,8 @@ fn build(
         if !from.join("Cargo.toml").is_file() {
             return Err(format!("{} has no Cargo.toml, and `std` depends on it", from.display()).into());
         }
-        mirror(&from, &library.join(CRATES_AT).join(name), Path::new(""), &|from, to| fs::copy(from, to).map(|_| ()))?;
+        let built = from.join(BUILT);
+        mirror(&from, &library.join(CRATES_AT).join(name), &built, &|from, to| fs::copy(from, to).map(|_| ()))?;
     }
     fs::write(new.join(STAMP), stamp)?;
     Ok(())

@@ -2,6 +2,10 @@
 
 use crate::*;
 
+/// Where markers are read: the source that ships, `std`'s patch (its `.rs` files and the lines its
+/// diffs add), the ports, and xtask.
+const SOURCES: [&str; 5] = ["kernel/src", "userspace", "tools/xtask/src", "tools/std", "ports"];
+
 /// `cargo xtask check-deferrals`: every `TODO(<tag>)` in the shipping source has an entry in
 /// `docs/rationale/deferred-decisions.md`, and every open entry has a marker in the source.
 ///
@@ -12,10 +16,6 @@ use crate::*;
 /// **A placeholder is spelt `TODO(<tag>)`, angle brackets included, in this crate's prose**:
 /// the bare form would count as a real marker named `tag`, and a real tag in an example would back
 /// its entry after the real marker went; [`markers_in_line`] skips the bracketed form.
-/// Where markers are read: the source that ships, `std`'s patch (its `.rs` files and the lines its
-/// diffs add), the ports, and xtask.
-const SOURCES: [&str; 5] = ["kernel/src", "userspace", "tools/xtask/src", "tools/std", "ports"];
-
 pub(crate) fn cmd_check_deferrals() -> R<()> {
     let doc_path = repo_root().join("docs").join("rationale").join("deferred-decisions.md");
     let doc = fs::read_to_string(&doc_path).map_err(|e| format!("read {}: {e}", doc_path.display()))?.to_lowercase();
@@ -27,11 +27,7 @@ pub(crate) fn cmd_check_deferrals() -> R<()> {
         visit_files_skipping(&src_root, &["target"], &["rs", "diff"], &mut |path| {
             let text = fs::read_to_string(path)?;
             let patch = path.extension().is_some_and(|e| e == "diff");
-            for (i, line) in text.lines().enumerate() {
-                // A patch's own lines are those it adds: its context is the stock `std`'s.
-                if patch && !(line.starts_with('+') && !line.starts_with("+++")) {
-                    continue;
-                }
+            for (i, line) in text.lines().enumerate().filter(|(_, l)| own_line(patch, l)) {
                 for tag in markers_in_line(line) {
                     if !tags.iter().any(|t| t == tag) {
                         tags.push(tag.to_string());
@@ -116,6 +112,12 @@ pub(crate) fn markers_in_line(line: &str) -> Vec<&str> {
 
 /// Marker exempting one deferral entry from the doc-to-code direction.
 pub(crate) const NO_CODE_SITE: &str = "<!-- check-deferrals: no-code-site -->";
+
+/// Whether `line` is the source's own: every line of a `.rs` file, and of a patch only those it
+/// adds, as its context and what it removes are the stock `std`'s.
+pub(crate) fn own_line(patch: bool, line: &str) -> bool {
+    !patch || (line.starts_with('+') && !line.starts_with("+++"))
+}
 
 /// Every `TODO(<tag>)` in the document's **open** section, paired with whether its line
 /// exempts it from needing a code marker.

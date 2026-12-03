@@ -260,11 +260,14 @@ pub(crate) fn cmd_fetch_limine() -> R<PathBuf> {
     Ok(dir)
 }
 
+/// The workspaces `clean` empties: every one in the repository but `tools`, whose build is the
+/// xtask running it.
+pub(crate) const CLEANED: [&str; 3] = ["kernel", "userspace", "ports"];
+
 pub(crate) fn cmd_clean() -> R<()> {
-    let kernel_dir = repo_root().join("kernel");
-    run(Command::new("cargo").arg("clean").current_dir(&kernel_dir))?;
-    let userspace_dir = repo_root().join("userspace");
-    run(Command::new("cargo").arg("clean").current_dir(&userspace_dir))?;
+    for workspace in CLEANED {
+        run(Command::new("cargo").arg("clean").current_dir(repo_root().join(workspace)))?;
+    }
     let cache = build_cache();
     if cache.exists() {
         fs::remove_dir_all(&cache)?;

@@ -12,7 +12,10 @@ B.1). Its `std` builds for `x86_64-unknown-nitrox`, and a program links with it,
   `alloc` with `-Z build-std` for `x86_64-unknown-nitrox`, a custom hard-float target (decision
   log, 2026-07-21). No crate uses a nightly feature: `cargo xtask check-nightly` holds that.
 - **A ported program**, one that uses `std`: ours, `cargo +nitrox` by hand and by its path from
-  `xtask`. Ports live in `ports/`, built by `cargo xtask ports`.
+  `xtask`. Ports live in `ports/`, built by `cargo xtask ports`. **A hand build takes the toolchain
+  as it was last assembled**, its copies of `libkern` and the rest the checkout's as they were
+  then: `cargo xtask toolchain` brings it up to date, and `ports` runs that first.
+  `abi-sync-check` holds `userspace/libkern` to the kernel, not the copy.
 - **One target spec for all of them**, `userspace/x86_64-unknown-nitrox.json`, carrying the link
   and its script ([`userspace-build.md`](../conventions/userspace-build.md)), so a port needs no
   build configuration of ours.
@@ -88,9 +91,13 @@ word again.
 name. **It carries no build configuration of ours**, as a crate from crates.io would not: `cargo
 xtask ports` builds it with our toolchain by its path, `-Z build-std=std,panic_abort` and the target
 spec, then reads each binary and requires it to link as a Nitrox program must: `ET_EXEC` for
-x86_64, no interpreter, its entry in an executable segment, its ELF and program headers in the first
-loaded segment (where `__ehdr_start` points), and a non-empty `PT_TLS` whose template is loaded. CI
-runs it after the toolchain step; from a clean target it takes about twenty seconds.
+x86_64 with no interpreter; segments the kernel's loader maps, each page-congruent with its offset,
+within the user half and clear of its stack, sharing no page, claiming 16 MiB at most in an image a
+spawn takes; its entry in an executable segment's file bytes; its ELF and program headers in the
+first loaded segment (where `__ehdr_start` points); and a non-empty `PT_TLS` whose template lies in
+a segment's file bytes, at its own offset. The loader's bounds are mirrored in `ports.rs`, and a
+test holds them to the kernel's source. The ports are the workspace's `members`. CI runs it after
+the toolchain step; from a clean target it takes about twenty seconds.
 
 **Without an entry, lld keeps nothing**: a `std` program with no `_start` linked to an empty image,
 `std` and its crates collected away, so `ports/hello` declares its own `_start` until the platform
