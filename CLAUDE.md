@@ -20,12 +20,12 @@ These shape every decision; deviation requires explicit discussion:
 ## Language and toolchain rules
 
 - **Rust throughout**, built with Cargo and `cargo xtask`, booted by **Limine**.
-- **No nightly language or library features**: no `#![feature(...)]` in `kernel/` or `userspace/`,
-  held by `cargo xtask check-nightly`.
-- **Stable, with one narrow exception.** The kernel and tools build on an exact stable, pinned
-  in `rust-toolchain.toml`, for the built-in `x86_64-unknown-none`. Userspace pins an exact nightly
-  only to `-Z build-std` its hard-float custom target, `x86_64-unknown-nitrox`: a target, not a
-  licence (decision log, 2026-07-21).
+- **No nightly language or library features**: no `#![feature(...)]` in `kernel/`, `userspace/`
+  or `ports/`, held by `cargo xtask check-nightly`.
+- **Stable, with one narrow exception.** The kernel and tools build on an exact stable, pinned in
+  `rust-toolchain.toml`. Userspace pins an exact nightly only to `-Z build-std` its hard-float
+  target, `x86_64-unknown-nitrox`: a target, not a licence (decision log, 2026-07-21). `ports/`
+  builds on that nightly with `std` patched, ours: [`toolchain.md`](docs/architecture/toolchain.md).
 - **Assembly is emitted from Rust**, not NASM: `core::arch::asm!`, `global_asm!`, and `#[unsafe(naked)]` + `naked_asm!` (all stable since Rust 1.88). The exception entry stubs, the GDT/TSS load, the user-memory copy routines, and the thread context switch are all in-tree Rust asm. There is no assembler in the build — `build.rs` only passes the linker script. (Earlier drafts reserved NASM for the entry stub and context switch; both turned out cleaner as Rust-emitted asm — see `docs/decision-log.md` 2026-05-13 and 2026-05-29 — so NASM is not used. Re-evaluate only if a routine genuinely cannot be expressed via `asm!`/`naked_asm!`.)
 
 ## Build commands
@@ -104,6 +104,7 @@ committing, and a delegated commit says so: `Implemented-By: implementer (Sonnet
 ```
 kernel/            no_std kernel; target x86_64-unknown-none
 userspace/         services and libraries; target x86_64-unknown-nitrox
+ports/             programs that use `std`, on our toolchain (`cargo xtask ports`)
 tools/             host-native build utilities (xtask, image builder)
 docs/
   architecture/    subsystems that EXIST — what they do and how they relate
@@ -118,8 +119,7 @@ docs/
   decision-log.md  the running record of decisions and their reasoning
 ```
 
-**Which describe the system as it is today** — reading the wrong class as current is how you end
-up confidently wrong:
+**Which describe the system as it is today** — reading the wrong class as current misleads:
 
 - **`spec/`, `reference/`, `architecture/`, `conventions/`, `manual/` describe current behaviour.**
   When one disagrees with the source, the source wins and the doc is a bug: fix it in the same change.

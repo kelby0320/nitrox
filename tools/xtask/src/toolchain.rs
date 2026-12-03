@@ -24,6 +24,13 @@ const PARTS: [&str; 4] = ["bin", "lib", "libexec", "etc"];
 const SOURCE: &str = "lib/rustlib/src";
 const LIBRARY: &str = "lib/rustlib/src/rust/library";
 
+/// The userspace crates `std` stands on, copied whole into its library's `nitrox/`, where the
+/// patched manifest finds them.
+const CRATES: [&str; 5] = ["libkern", "libheap", "libos", "librsproto", "libfs"];
+const CRATES_AT: &str = "nitrox";
+/// A build's output in a crate, which is not the crate's own: neither copied nor stamped.
+const BUILT: &str = "target";
+
 /// What an assembly was made from, written into it last.
 const STAMP: &str = ".nitrox-stamp";
 
@@ -36,13 +43,13 @@ pub(crate) fn cmd_toolchain() -> R<()> {
     let root = repo_root();
     let channel = pinned_nightly(&fs::read_to_string(root.join("userspace/rust-toolchain.toml"))?)?;
     let stock = stock_dir(&channel)?;
-    let patch = root.join("tools/std");
+    let (patch, userspace) = (root.join("tools/std"), root.join("userspace"));
     let out = build_cache().join("toolchain");
-    let stamp = stamp(&inputs(&channel, &stock, &patch)?);
+    let stamp = stamp(&inputs(&channel, &stock, &patch, &userspace)?);
     if current(&out, &stamp) {
         println!("xtask: toolchain `{NAME}` is {channel} with tools/std as it is: nothing to do");
     } else {
-        assemble(&stock, &patch, &out, &stamp, &|from, to| fs::hard_link(from, to))?;
+        assemble(&stock, &patch, &userspace, &out, &stamp, &|from, to| fs::hard_link(from, to))?;
         println!("xtask: assembled `{NAME}` from {channel} and tools/std at {}", out.display());
     }
     check_sysroot(&out, Command::new(out.join("bin/rustc")))?;
@@ -87,8 +94,9 @@ fn stock_of(rustc: &Path) -> Option<PathBuf> {
 }
 
 /// What an assembly is made from, each by a name: the channel, the rules assembling it, the
-/// components the stock toolchain has installed, and every file under `patch`, by path.
-fn inputs(channel: &str, stock: &Path, patch: &Path) -> R<Vec<(String, Vec<u8>)>> {
+/// components the stock toolchain has installed, and every file under `patch` and each of the
+/// [`CRATES`] in `userspace`, by path.
+fn inputs(channel: &str, stock: &Path, patch: &Path, userspace: &Path) -> R<Vec<(String, Vec<u8>)>> {
     let components = match fs::read(stock.join("lib/rustlib/components")) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         read => read?,
@@ -98,7 +106,16 @@ fn inputs(channel: &str, stock: &Path, patch: &Path) -> R<Vec<(String, Vec<u8>)>
     for file in files_under(patch)? {
         inputs.push((format!("tools/std/{}", file.strip_prefix(patch)?.to_string_lossy()), fs::read(&file)?));
     }
+    for file in CRATES.iter().map(|c| crate_files(&userspace.join(c))).collect::<io::Result<Vec<_>>>()?.concat() {
+        inputs.push((format!("userspace/{}", file.strip_prefix(userspace)?.to_string_lossy()), fs::read(&file)?));
+    }
     Ok(inputs)
+}
+
+/// A crate's own files: everything under `dir` but its [`BUILT`] output.
+fn crate_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let built = dir.join(BUILT);
+    Ok(files_under(dir)?.into_iter().filter(|file| !file.starts_with(&built)).collect())
 }
 
 /// A hex SHA-256 of `inputs`, each name and length before its bytes.
@@ -129,11 +146,13 @@ fn files_under(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Assemble the toolchain at `out` from `stock` and `patch`, linking files with `link`. Built beside
-/// it and swapped in by renames, so `out` is always one whole assembly, or for an instant none.
+/// Assemble the toolchain at `out` from `stock`, `patch` and `userspace`'s [`CRATES`], linking files
+/// with `link`. Built beside it and swapped in by renames, so `out` is always one whole assembly, or
+/// for an instant none.
 pub(crate) fn assemble(
     stock: &Path,
     patch: &Path,
+    userspace: &Path,
     out: &Path,
     stamp: &str,
     link: &dyn Fn(&Path, &Path) -> io::Result<()>,
@@ -144,7 +163,7 @@ pub(crate) fn assemble(
             fs::remove_dir_all(stale)?;
         }
     }
-    let built = build(stock, patch, &new, stamp, link);
+    let built = build(stock, patch, userspace, &new, stamp, link);
     if built.is_err() {
         let _ = fs::remove_dir_all(&new);
         return built;
@@ -164,8 +183,15 @@ pub(crate) fn assemble(
 }
 
 /// Build an assembly at `new`: the stock toolchain's parts linked, its source copied, the diffs
-/// applied, `tools/std/library/` laid over it, and the stamp written last.
-fn build(stock: &Path, patch: &Path, new: &Path, stamp: &str, link: &dyn Fn(&Path, &Path) -> io::Result<()>) -> R<()> {
+/// applied, `tools/std/library/` laid over it, the [`CRATES`] copied in, and the stamp written last.
+fn build(
+    stock: &Path,
+    patch: &Path,
+    userspace: &Path,
+    new: &Path,
+    stamp: &str,
+    link: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> R<()> {
     let source = stock.join(SOURCE);
     for part in PARTS.iter().map(|p| stock.join(p)).filter(|p| p.exists()) {
         mirror(&part, &new.join(part.strip_prefix(stock)?), &source, link)?;
@@ -180,6 +206,14 @@ fn build(stock: &Path, patch: &Path, new: &Path, stamp: &str, link: &dyn Fn(&Pat
         let to = library.join(file.strip_prefix(&whole)?);
         fs::create_dir_all(to.parent().ok_or("a file with no directory")?)?;
         fs::copy(&file, &to)?;
+    }
+    for name in CRATES {
+        let from = userspace.join(name);
+        if !from.join("Cargo.toml").is_file() {
+            return Err(format!("{} has no Cargo.toml, and `std` depends on it", from.display()).into());
+        }
+        let built = from.join(BUILT);
+        mirror(&from, &library.join(CRATES_AT).join(name), &built, &|from, to| fs::copy(from, to).map(|_| ()))?;
     }
     fs::write(new.join(STAMP), stamp)?;
     Ok(())

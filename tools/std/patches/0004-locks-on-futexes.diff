@@ -1,0 +1,60 @@
+diff --git a/std/src/sys/sync/condvar/mod.rs b/std/src/sys/sync/condvar/mod.rs
+index 83cf0ae..6d65212 100644
+--- a/std/src/sys/sync/condvar/mod.rs
++++ b/std/src/sys/sync/condvar/mod.rs
+@@ -7,6 +7,7 @@ cfg_select! {
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "motor",
++        target_os = "nitrox",
+         target_os = "fuchsia",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+diff --git a/std/src/sys/sync/mutex/mod.rs b/std/src/sys/sync/mutex/mod.rs
+index e3d6ad1..972c741 100644
+--- a/std/src/sys/sync/mutex/mod.rs
++++ b/std/src/sys/sync/mutex/mod.rs
+@@ -6,6 +6,7 @@ cfg_select! {
+         target_os = "freebsd",
+         target_os = "openbsd",
+         target_os = "motor",
++        target_os = "nitrox",
+         target_os = "dragonfly",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+diff --git a/std/src/sys/sync/once/mod.rs b/std/src/sys/sync/once/mod.rs
+index 5796c6d..3df39ec 100644
+--- a/std/src/sys/sync/once/mod.rs
++++ b/std/src/sys/sync/once/mod.rs
+@@ -15,6 +15,7 @@ cfg_select! {
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "freebsd",
+         target_os = "motor",
++        target_os = "nitrox",
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "fuchsia",
+diff --git a/std/src/sys/sync/rwlock/mod.rs b/std/src/sys/sync/rwlock/mod.rs
+index 8603fca..a833ba7 100644
+--- a/std/src/sys/sync/rwlock/mod.rs
++++ b/std/src/sys/sync/rwlock/mod.rs
+@@ -10,6 +10,7 @@ cfg_select! {
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+        target_os = "motor",
++       target_os = "nitrox",
+     ) => {
+         mod futex;
+         pub use futex::RwLock;
+diff --git a/std/src/sys/sync/thread_parking/mod.rs b/std/src/sys/sync/thread_parking/mod.rs
+index 9d5a0a9..c581a51 100644
+--- a/std/src/sys/sync/thread_parking/mod.rs
++++ b/std/src/sys/sync/thread_parking/mod.rs
+@@ -9,6 +9,7 @@ cfg_select! {
+         target_os = "dragonfly",
+         target_os = "fuchsia",
+         target_os = "motor",
++        target_os = "nitrox",
+         target_os = "hermit",
+     ) => {
+         mod futex;

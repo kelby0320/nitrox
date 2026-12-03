@@ -1,0 +1,6 @@
+# Programs that use `std`, built by `cargo xtask ports` with our toolchain, `nitrox`, named by its
+# path, for `x86_64-unknown-nitrox`. As a port from crates.io would, they carry no build
+# configuration of ours: the target spec carries the link.
+[workspace]
+resolver = "3"
+members = ["hello"]

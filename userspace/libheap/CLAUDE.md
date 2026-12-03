@@ -39,10 +39,12 @@ smallest surface under it.
 ## The engine / registration split (keep it)
 
 `HeapEngine<S: ArenaSource>` (the reusable allocator) is deliberately separate from
-`Heap` (the thin `GlobalAlloc` newtype) and the `ENGINE` static. This is the std-port
-seam: a future `std::sys::alloc` forwards to the same `HeapEngine`. **Don't collapse
-the engine into the `GlobalAlloc` impl** — that would re-weld the allocator to the
-single global-allocator slot std needs to own.
+`Heap` (the thin `GlobalAlloc` newtype) and the `ENGINE` static. This is the `std` seam:
+`std`'s `System` on Nitrox (`tools/std/library/std/src/sys/alloc/nitrox.rs`) calls `Heap`, so a
+ported program's heap is the same engine, and libheap is one of `std`'s dependencies
+(`userspace/CLAUDE.md`, *What `std` stands on*). **Don't collapse the engine into the
+`GlobalAlloc` impl** — that would re-weld the allocator to the single global-allocator slot a
+program owns.
 
 `ArenaSource` is the other half of the seam: the target `SyscallSource` is
 `cfg(not(test))`; a `std::alloc`-backed source under `test` runs the identical engine

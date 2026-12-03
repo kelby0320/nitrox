@@ -46,10 +46,8 @@ rules:
 
 ## Build
 
-Bin-only, bare target — mirrors `userspace/parent` exactly: `.cargo/config.toml`
-(static, non-PIE, `x86_64-unknown-none`), `build.rs` (passes `user.ld` via
-`rustc-link-arg`), `user.ld` (fixed low-half ET_EXEC). Spawned by the kernel via the
-embedded `ImageId::Eshell`.
+Bin-only, for `x86_64-unknown-nitrox`, whose spec carries the static, non-PIE link to a fixed
+low-half ET_EXEC. Spawned by `init` from the initramfs, `/initramfs/sbin/eshell`.
 
 ## Forbidden
 

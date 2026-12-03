@@ -29,10 +29,9 @@ and the slice plan all live there.
 
 ## Build environment
 
-- **`#![no_std]` + `#![no_main]`.** The userspace target (`x86_64-unknown-nitrox`), static
-  non-PIE ET_EXEC via `user.ld` + `.cargo/config.toml` (mirrors the other userspace
-  bins). Spawned by `init` from `/bin/service-mgr`, the profile server's projection of the
-  store.
+- **`#![no_std]` + `#![no_main]`.** The userspace target (`x86_64-unknown-nitrox`), whose spec
+  makes it a static non-PIE ET_EXEC. Spawned by `init` from `/bin/service-mgr`, the profile
+  server's projection of the store.
 - **Stable Rust only.**
 - **Layering:** unlike `init`/`eshell`, service-mgr **is** allowed the stateful
   runtime — it runs after the ecosystem is coming up, not in the pre-allocator

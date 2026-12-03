@@ -1,0 +1,7 @@
+# Stands in for the toolchain's own `rustc-std-workspace-core` here, where nothing builds `std`: a
+# crate `std` depends on names `core` through it, and in `std`'s workspace the real one answers.
+[package]
+name = "rustc-std-workspace-core"
+version = "1.99.0"
+edition = "2024"
+publish = false

@@ -53,8 +53,8 @@ is the 2026-07-31 `logging-service` bug, found from a hung shell three subsystem
   real need appears", and this is one: without it the *parent* cannot give the child its
   environment, which is the whole basis of Milestone 3.5. The alternative — a second,
   allocation-free encoding path in `libstream` — would have cost more than it saved.
-  `#![no_std]`/`#![no_main]` stay: `std` is not ported, and there is no runtime to hand a
-  `main`.
+  `#![no_std]`/`#![no_main]` stay: `std` is for the programs in `ports/`, built on our
+  toolchain, and the system's crates stay `no_std` (`userspace/CLAUDE.md`).
 - **`libkern` + `librsproto` + `libstream` + `libheap` + `libsession`, and `libos`.** libos
   is to be every userspace crate's syscall layer (decision log, 2026-10-27), and the old "no
   `libos`" rule is lifted: it is `no_std` with an alloc-free core, `libkern` is its only

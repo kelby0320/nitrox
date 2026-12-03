@@ -28,6 +28,7 @@ mod live_image;
 mod manual;
 mod miri;
 mod mouse_trace;
+mod ports;
 mod preview;
 mod qemu;
 mod qmp;
@@ -478,6 +479,7 @@ fn main() -> ExitCode {
         Some("abi-sync-check") => cmd_abi_sync_check(),
         Some("fetch-limine") => cmd_fetch_limine().map(|_| ()),
         Some("toolchain") => toolchain::cmd_toolchain(),
+        Some("ports") => ports::cmd_ports(),
         Some("clean") => cmd_clean(),
         Some("help") | Some("--help") | Some("-h") | None => {
             help::print_help();
@@ -532,6 +534,11 @@ fn limine_conf() -> PathBuf {
 
 /// Recursively visit every `.rs` file under `dir`, pruning directories named in `skip`.
 fn visit_rs_files_skipping(dir: &Path, skip: &[&str], f: &mut dyn FnMut(&Path) -> R<()>) -> R<()> {
+    visit_files_skipping(dir, skip, &["rs"], f)
+}
+
+/// Every file under `dir` with one of `extensions`, past the directories named in `skip`.
+fn visit_files_skipping(dir: &Path, skip: &[&str], extensions: &[&str], f: &mut dyn FnMut(&Path) -> R<()>) -> R<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
@@ -539,8 +546,8 @@ fn visit_rs_files_skipping(dir: &Path, skip: &[&str], f: &mut dyn FnMut(&Path) -
             if skip.contains(&name) {
                 continue;
             }
-            visit_rs_files_skipping(&path, skip, f)?;
-        } else if path.extension().is_some_and(|e| e == "rs") {
+            visit_files_skipping(&path, skip, extensions, f)?;
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.contains(&e)) {
             f(&path)?;
         }
     }

@@ -200,7 +200,7 @@ fn check_userspace_lib(dir: &str) -> R<()> {
 
 /// Build the userspace crate in `userspace/<dir>`, then verify each of `bins` produced an ELF. A
 /// crate holding several programs names them, since its directory does not match the bin name.
-/// Run from the crate's directory, whose `.cargo/config.toml` selects the target and link flags.
+/// Run from the crate's directory; the target's spec carries the link.
 fn build_userspace_crate(dir: &str, bins: &[&str], features: Option<&str>) -> R<()> {
     let crate_dir = repo_root().join("userspace").join(dir);
     let mut c = userspace_cargo();
@@ -260,11 +260,14 @@ pub(crate) fn cmd_fetch_limine() -> R<PathBuf> {
     Ok(dir)
 }
 
+/// The workspaces `clean` empties: every one in the repository but `tools`, whose build is the
+/// xtask running it.
+pub(crate) const CLEANED: [&str; 3] = ["kernel", "userspace", "ports"];
+
 pub(crate) fn cmd_clean() -> R<()> {
-    let kernel_dir = repo_root().join("kernel");
-    run(Command::new("cargo").arg("clean").current_dir(&kernel_dir))?;
-    let userspace_dir = repo_root().join("userspace");
-    run(Command::new("cargo").arg("clean").current_dir(&userspace_dir))?;
+    for workspace in CLEANED {
+        run(Command::new("cargo").arg("clean").current_dir(repo_root().join(workspace)))?;
+    }
     let cache = build_cache();
     if cache.exists() {
         fs::remove_dir_all(&cache)?;

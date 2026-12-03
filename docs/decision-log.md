@@ -39465,3 +39465,68 @@ and with the proof removed too on the content; the source hard-linked fails the 
 `+++ b/` line taken for a header fails; no copy fallback, a failed build left behind, a stamp
 without paths, and the documentation mirrored each fail. The review's fixes add fifteen more,
 each failing its test by name.
+
+## 2026-12-03 — Phase 7 Part B.2: the target, and what `std` stands on
+
+**One link script for every program, the target spec's** (the maintainer's call).
+`x86_64-unknown-nitrox.json` carries it inline (`link-script`), with a static, non-PIE link,
+`code-model` small, 4 KiB pages and native thread-locals, so a ported program needs no build
+configuration of ours. The script loads the ELF and program headers with the text, puts the TLS
+template in `PT_TLS` and keeps notes. A native crate's own `-T` could not stay beside it: lld takes
+both scripts and merges them, with no error, into a layout neither describes (measured, a second
+`PT_LOAD` below the first). So the 26 native `user.ld` files, identical but for comments, go with
+their `build.rs` files and per-crate link flags, and every gate reran on the relinked binaries.
+Rejected: a second spec for ported programs, two specs for one OS that would drift.
+
+**The script declares its program headers.** Left to itself, lld gives the headers a read-only
+segment that shares the text's page, which the kernel's loader refuses as an overlap. A program
+without thread-locals or notes carries those two headers empty. **Measured**: with no script at
+all, lld's own layout also loads the headers and makes a `PT_TLS`, at `0x200000`; what could not
+link a `std` program was the native script ("has an STT_TLS symbol but doesn't have a PT_TLS
+segment"), as the plan found.
+
+**`ports/` at the repository's root** (the maintainer's call), for programs that use `std`: under
+`userspace/` they would inherit its configuration and nightly pin. **`cargo xtask ports`** builds
+the workspace's members with our toolchain by its path and `-Z build-std=std,panic_abort`, then
+reads each binary and requires a static `ET_EXEC` for x86_64 whose segments the kernel's loader
+maps (page-congruent, within the user half and clear of its stack, sharing no page, within its load
+and image limits, which a test holds to the kernel's source), its entry in an executable segment's
+file bytes, its headers in the first loaded segment, where `__ehdr_start` points, and a non-empty
+`PT_TLS` whose template lies in a segment's file bytes at its own offset: the loader zeroes the
+rest. CI runs it after the toolchain; from a clean target it takes about twenty seconds.
+
+**`std` stands on five of our crates**, `libkern`, `libheap`, `libos`, `librsproto` and `libfs`,
+each with a `rustc-dep-of-std` feature taking `core` and `alloc` as `rustc-std-workspace-*`.
+`std`'s workspace patches those names to its own; userspace's patches them to two stand-ins in
+`userspace/std-workspace/`, so no crates.io crate is added. `cargo xtask toolchain` copies the five
+into the library's `nitrox/`, where the patched manifest names them, and its stamp covers them.
+`-Z build-std` resolved the new path dependencies with no change to `std`'s lockfile (measured).
+None of the five may take an external crate, or one outside the five.
+
+**The platform layer is all `std` needs to build**, which is more than the plan's B.2: every `sys`
+module must have an arm, and the locks' only placeholders, the `no_threads` arms, refuse to compile
+on a target with threads. So `nitrox` joins `std`'s futex arms for the mutex, condvar, rwlock, once
+and thread parker, over A.2's word waits through `libos`, and the thread-local guard arm Hermit's
+and Xous's share, both pulled from C.2 and C.3, which keep their gates. The allocator is
+`libheap::Heap`; an I/O error's code is a `KError`'s, its kind the one `libos` gives it; randomness
+takes `std`'s `unsupported` arm until D.5 (`TODO(std-random)`). Every other module takes the
+catch-all.
+
+**No program runs yet.** `std` has no `_start` until B.3 (`TODO(std-start)`), and with no entry lld
+collects everything away: a `std` hello linked to an empty image. So `ports/hello` declares its own
+`_start`, counts a thread-local and prints a line, and is linked, not run.
+
+**`check-deferrals` reads `tools/std` and `ports`**, a patch's added lines but not its context,
+which is the stock `std`'s; `check-nightly` reads `ports`. CI formats `ports/` and `std`'s new files.
+
+**Held by** host tests: the toolchain copying the five crates, refusing an assembly missing one, and
+its stamp following an edit to one and not to another crate or to a crate's build output; the ELF
+checks, each rule at the value either side of its bound, the loader's included; the ports read from
+the workspace's members; `clean` emptying every workspace but `tools`; a patch's markers read from
+its added lines alone. Controls, each failing by name: the crates not copied, a missing one not
+refused, the crates unstamped, all of `userspace` stamped; each ELF rule removed in turn; an
+untracked `TODO` in a port, a new `std` file and a patch's added line (one in its context passes);
+the `std-start` markers removed; a `#![feature]` in a port. Against the real build: the old native
+script in the spec fails the link, a position-independent spec fails the check, the spec without
+native thread-locals and the toolchain without the locks' patch fail to build `std`, and `libfs`'s
+feature without `core` fails to build it.

@@ -1,0 +1,12 @@
+diff --git a/std/src/sys/thread_local/mod.rs b/std/src/sys/thread_local/mod.rs
+index d48bb1c..e304455 100644
+--- a/std/src/sys/thread_local/mod.rs
++++ b/std/src/sys/thread_local/mod.rs
+@@ -118,6 +118,7 @@ pub(crate) mod guard {
+         any(
+             target_os = "hermit",
+             target_os = "xous",
++            target_os = "nitrox",
+         ) => {
+             // `std` is the only runtime, so it just calls the destructor functions
+             // itself when the time comes.

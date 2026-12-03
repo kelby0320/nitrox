@@ -4,10 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
 # The raw syscall surface + ABI types. libos is the typed/async layer over it.
 libkern = { path = "../libkern" }
 
 [features]
+# Built as a dependency of `std`, which names `core` and `alloc` through its own workspace.
+rustc-dep-of-std = ["dep:core", "libkern/rustc-dep-of-std"]
 # The kernel's model under `sys`, for a crate's host tests: `libos = { ..., features = ["mock"] }`
 # among its dev-dependencies. Only an unwinding build takes it: the model needs `std`, which a
 # binary, aborting and with its own panic handler, cannot link, so every binary keeps the real calls.

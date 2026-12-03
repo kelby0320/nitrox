@@ -69,6 +69,8 @@ pub(crate) fn print_help() {
            fetch-limine  download the pinned Limine binary tarball\n  \
            toolchain     assemble `nitrox`, the pinned nightly with `std` patched from tools/std,\n  \
            \x20             and link it with rustup: `cargo +nitrox`\n  \
+           ports         build ports/, the `std` programs, with that toolchain by its path, and\n  \
+           \x20             check each links static, its headers and TLS template loaded\n  \
            clean         remove build outputs and caches\n  \
            help          show this message\n\
          \n\

@@ -9,6 +9,7 @@ edition = "2024"
 # in IpcMsg.handles, managed by the caller. Under `cargo test` it builds as a host
 # `std` crate so the round-trip logic is unit-tested.
 [dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
 # The session clients (`Dir`, `Desktop`, `Clipboard`) drive real IPC, so they need libos and the ABI —
 # but only under the `io` feature, so the codec core keeps its no-dependency,
 # host-testable shape. Off by default; a bin that talks to a directory server
@@ -20,5 +21,7 @@ libos = { path = "../libos", optional = true }
 libos = { path = "../libos", features = ["mock"] }
 
 [features]
+# Built as a dependency of `std`, which names `core` and `alloc` through its own workspace.
+rustc-dep-of-std = ["dep:core", "libkern?/rustc-dep-of-std", "libos?/rustc-dep-of-std"]
 # The syscall-backed directory-session client (`session::Dir`).
 io = ["dep:libkern", "dep:libos"]
