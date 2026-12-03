@@ -51,6 +51,7 @@ before M7 Part D was `selftest`-gated.
 
 ## Build
 
-A bare-target bin crate: it needs `.cargo/config.toml` **and** `build.rs` + `user.ld`, not just
-a `Cargo.toml`. Without them the ELF is `ET_DYN`, the kernel's loader rejects PIE, and the
-symptom is `SYS_PROCESS_SPAWN` returning `InvalidArgument` long after a clean build.
+A bare-target bin crate, built by `cargo xtask` for `x86_64-unknown-nitrox`, whose spec carries
+the static, non-PIE link. A build for any other target comes out `ET_DYN`, the kernel's loader
+rejects PIE, and the symptom is `SYS_PROCESS_SPAWN` returning `InvalidArgument` long after a
+clean build.

@@ -12,17 +12,26 @@ use crate::*;
 /// **A placeholder is spelt `TODO(<tag>)`, angle brackets included, in this crate's prose**:
 /// the bare form would count as a real marker named `tag`, and a real tag in an example would back
 /// its entry after the real marker went; [`markers_in_line`] skips the bracketed form.
+/// Where markers are read: the source that ships, `std`'s patch (its `.rs` files and the lines its
+/// diffs add), the ports, and xtask.
+const SOURCES: [&str; 5] = ["kernel/src", "userspace", "tools/xtask/src", "tools/std", "ports"];
+
 pub(crate) fn cmd_check_deferrals() -> R<()> {
     let doc_path = repo_root().join("docs").join("rationale").join("deferred-decisions.md");
     let doc = fs::read_to_string(&doc_path).map_err(|e| format!("read {}: {e}", doc_path.display()))?.to_lowercase();
 
     let mut violations: Vec<String> = Vec::new();
     let mut tags: Vec<String> = Vec::new();
-    for ws in ["kernel/src", "userspace", "tools/xtask/src"] {
+    for ws in SOURCES {
         let src_root = repo_root().join(ws);
-        visit_rs_files_skipping(&src_root, &["target"], &mut |path| {
+        visit_files_skipping(&src_root, &["target"], &["rs", "diff"], &mut |path| {
             let text = fs::read_to_string(path)?;
+            let patch = path.extension().is_some_and(|e| e == "diff");
             for (i, line) in text.lines().enumerate() {
+                // A patch's own lines are those it adds: its context is the stock `std`'s.
+                if patch && !(line.starts_with('+') && !line.starts_with("+++")) {
+                    continue;
+                }
                 for tag in markers_in_line(line) {
                     if !tags.iter().any(|t| t == tag) {
                         tags.push(tag.to_string());
@@ -52,9 +61,10 @@ pub(crate) fn cmd_check_deferrals() -> R<()> {
         }
         violations.push(format!(
             "deferred-decisions.md: TODO({tag}) is an open entry with no TODO({tag}) marker \
-             anywhere in kernel/src, userspace or tools/xtask/src — put one where someone \
+             anywhere in {} — put one where someone \
              changing that code will trip over it, or mark the entry `{NO_CODE_SITE}` if the \
-             feature genuinely has no code site yet"
+             feature genuinely has no code site yet",
+            SOURCES.join(", ")
         ));
     }
 

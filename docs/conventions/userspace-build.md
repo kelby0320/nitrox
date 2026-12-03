@@ -17,23 +17,27 @@ The kernel ELF loader (`kernel/src/mm/elf.rs`) accepts only `ET_EXEC`
 segments (`p_vaddr % PAGE == p_offset % PAGE`), all below `USER_MAP_END` — a page under
 `USER_VIRT_END`, the top page of the user half never mapped — claiming 16 MiB at most in all,
 with an entry point in the user half, in an image of 4 MiB less a page at most.
-Rust's `x86_64-unknown-none` defaults toward PIE, so the crate forces:
+**The target spec carries all of it**, `userspace/x86_64-unknown-nitrox.json`, for every program,
+native or ported (since 2026-12-03): `relocation-model` static, `code-model` small, no PIE, a page
+size of 4 KiB, native thread-locals, and the link script itself (`link-script`). The script puts
+the program at `0x400000` with page-aligned segments, the ELF and program headers loaded with the
+text (so `__ehdr_start` is the image's base), the TLS template in `PT_TLS`, and notes kept, in a
+`PT_NOTE`. A program without thread-locals or notes carries those two headers empty.
 
-- `.cargo/config.toml` (in the crate dir, so it doesn't affect sibling
-  crates): `relocation-model=static`, `code-model=small`,
-  `link-arg=-no-pie`, `link-arg=-static`, `link-arg=-zmax-page-size=0x1000`.
-- A `user.ld` linker script (fixed low base, `ENTRY(_start)`, page-aligned
-  segments, `/DISCARD/` of `.interp`/`.dynamic`/`.got`), passed via a
-  `build.rs` `-T` arg (mirrors `kernel/build.rs`; a relative `-T` in the
-  config would not resolve from the linker's cwd).
+- **A crate names the target and nothing else**: its `.cargo/config.toml` holds `[build] target`,
+  for a `cargo build` in its directory; `cargo xtask` passes `--target` itself.
+- **Never pass a second script with `-T`.** lld takes both and merges them, with no error, into a
+  layout neither describes: a native `user.ld` on top of the target's gave a second `PT_LOAD` below
+  the first (measured 2026-12-03).
 
-Verify the output: `readelf -h <elf>` → `Type: EXEC`; `readelf -l <elf>` →
-no `INTERP`, each `LOAD` has `VirtAddr % 0x1000 == Offset % 0x1000`.
+Verify the output: `readelf -h <elf>` → `Type: EXEC`; `readelf -l <elf>` → no `INTERP`, the first
+`LOAD` at offset 0, each `LOAD` with `VirtAddr % 0x1000 == Offset % 0x1000`. `cargo xtask ports`
+checks this, and the TLS template, of every program that uses `std`.
 
 ## Build ordering, the store, and the initramfs
 
 Programs are **not embedded in the kernel**. `cargo xtask build` builds each userspace
-program (run from its crate dir, so its `.cargo/config.toml` selects the custom target);
+program for the custom target;
 `cargo xtask image` then places the built ELFs. Because the kernel no longer
 `include_bytes!`s userspace artifacts, its compile no longer depends on them — but always
 build via `cargo xtask` so the ELFs exist before the image is assembled.

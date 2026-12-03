@@ -20,6 +20,8 @@ That's it. No higher-level abstractions, no async executor, no typed handles, no
 - **No `alloc`.** This crate must work before any allocator is initialized. Used by init and the kernel itself's userspace test harness, both of which run before there's a heap.
 - **Stable Rust only.**
 - **No external crates.** Same rule as the kernel. Anything `libkern` needs must be implemented in `libkern` or be in `core`.
+- **A dependency of `std`**, through its `rustc-dep-of-std` feature: `std` makes its calls through
+  `libkern` and `libos` (`userspace/CLAUDE.md`, *What `std` stands on*).
 
 The "no `alloc`" rule is the most-violated rule for newcomers. Don't import `Vec`, `String`, `Box`, or `BTreeMap`. Don't write `cfg(feature = "alloc")` to add them either — `libkern` is no-alloc, period. If you need a dynamic structure, the layer above (`libos`) is the right place.
 

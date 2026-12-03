@@ -58,7 +58,11 @@ thing to catch in review** — it makes CI resolve something nobody tested.
 
 The pinned nightly's `library/` as ported programs build it
 ([`toolchain.md`](../docs/architecture/toolchain.md)): `patches/` holds one `git diff` a change,
-with its `diff --git` header, applied in name order, and `library/` new files whole. **Never edit
+with its `diff --git` header, applied in name order, and `library/` new files whole, the platform
+layer among them. Cut a patch against a git copy of the stock library with the earlier patches
+applied, so its context is what it meets. A `TODO(<tag>)` there, in a new file or a line a diff
+adds, is held by `check-deferrals` like any other; the new files are formatted by `rustfmt`, in
+CI. **Never edit
 `tools/build-cache/toolchain/`**: its files are hard links to the stock toolchain's. A nightly bump
 redoes the patches; CI's `cargo xtask toolchain` fails on one that no longer applies. **A build
 `xtask` runs names the assembly by its path** (`cargo +<path>`), never as `nitrox`: that name is

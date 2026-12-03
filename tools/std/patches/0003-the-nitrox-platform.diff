@@ -1,0 +1,66 @@
+diff --git a/std/src/sys/alloc/mod.rs b/std/src/sys/alloc/mod.rs
+index 73d3578..1bc13da 100644
+--- a/std/src/sys/alloc/mod.rs
++++ b/std/src/sys/alloc/mod.rs
+@@ -85,6 +85,10 @@ cfg_select! {
+         mod motor;
+         use motor as imp;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        use nitrox as imp;
++    }
+     all(target_vendor = "fortanix", target_env = "sgx") => {
+         mod sgx;
+         use sgx as imp;
+diff --git a/std/src/sys/io/error/mod.rs b/std/src/sys/io/error/mod.rs
+index 1b6bfea..415dc1a 100644
+--- a/std/src/sys/io/error/mod.rs
++++ b/std/src/sys/io/error/mod.rs
+@@ -7,6 +7,10 @@ cfg_select! {
+         mod motor;
+         pub use motor::*;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use nitrox::*;
++    }
+     all(target_vendor = "fortanix", target_env = "sgx") => {
+         mod sgx;
+         pub use sgx::*;
+diff --git a/std/src/sys/pal/mod.rs b/std/src/sys/pal/mod.rs
+index 88d9d42..24ba1d8 100644
+--- a/std/src/sys/pal/mod.rs
++++ b/std/src/sys/pal/mod.rs
+@@ -24,6 +24,10 @@ cfg_select! {
+         mod motor;
+         pub use self::motor::*;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use self::nitrox::*;
++    }
+     target_os = "trusty" => {
+         mod trusty;
+         pub use self::trusty::*;
+diff --git a/std/src/sys/random/mod.rs b/std/src/sys/random/mod.rs
+index e5a66dc..f4444ed 100644
+--- a/std/src/sys/random/mod.rs
++++ b/std/src/sys/random/mod.rs
+@@ -107,6 +107,8 @@ cfg_select! {
+         all(target_family = "wasm", target_os = "unknown"),
+         target_os = "xous",
+         target_os = "vexos",
++        // TODO(std-random): Nitrox's comes from `/dev/entropy`, through the namespace.
++        target_os = "nitrox",
+     ) => {
+         // FIXME: finally remove std support for wasm32-unknown-unknown
+         // FIXME: add random data generation to xous
+@@ -123,6 +125,7 @@ cfg_select! {
+     all(target_os = "wasi", not(target_env = "p1")),
+     target_os = "xous",
+     target_os = "vexos",
++    target_os = "nitrox",
+ )))]
+ pub fn hashmap_random_keys() -> (u64, u64) {
+     let mut buf = [0; 16];

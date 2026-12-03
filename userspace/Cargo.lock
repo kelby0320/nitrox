@@ -218,6 +218,8 @@ dependencies = [
  "libkern",
  "libos",
  "librsproto",
+ "rustc-std-workspace-alloc",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]
@@ -238,6 +240,7 @@ name = "libheap"
 version = "0.1.0"
 dependencies = [
  "libkern",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]
@@ -258,6 +261,9 @@ dependencies = [
 [[package]]
 name = "libkern"
 version = "0.1.0"
+dependencies = [
+ "rustc-std-workspace-core",
+]
 
 [[package]]
 name = "libline"
@@ -283,6 +289,7 @@ name = "libos"
 version = "0.1.0"
 dependencies = [
  "libkern",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]
@@ -301,6 +308,7 @@ version = "0.1.0"
 dependencies = [
  "libkern",
  "libos",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]
@@ -494,6 +502,14 @@ dependencies = [
  "libos",
  "librsproto",
 ]
+
+[[package]]
+name = "rustc-std-workspace-alloc"
+version = "1.99.0"
+
+[[package]]
+name = "rustc-std-workspace-core"
+version = "1.99.0"
 
 [[package]]
 name = "service-mgr"

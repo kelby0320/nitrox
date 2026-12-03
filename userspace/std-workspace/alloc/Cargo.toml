@@ -1,0 +1,7 @@
+# Stands in for the toolchain's own `rustc-std-workspace-alloc` here, where nothing builds `std`: a
+# crate `std` depends on names `alloc` through it, and in `std`'s workspace the real one answers.
+[package]
+name = "rustc-std-workspace-alloc"
+version = "1.99.0"
+edition = "2024"
+publish = false

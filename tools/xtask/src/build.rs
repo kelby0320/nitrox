@@ -200,7 +200,7 @@ fn check_userspace_lib(dir: &str) -> R<()> {
 
 /// Build the userspace crate in `userspace/<dir>`, then verify each of `bins` produced an ELF. A
 /// crate holding several programs names them, since its directory does not match the bin name.
-/// Run from the crate's directory, whose `.cargo/config.toml` selects the target and link flags.
+/// Run from the crate's directory; the target's spec carries the link.
 fn build_userspace_crate(dir: &str, bins: &[&str], features: Option<&str>) -> R<()> {
     let crate_dir = repo_root().join("userspace").join(dir);
     let mut c = userspace_cargo();

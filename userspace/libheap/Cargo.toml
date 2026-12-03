@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
 # The raw syscall surface. Used only by the target `SyscallSource` (the arena
 # backing); under `cargo test` libheap is a host `std` crate and the syscall path
 # is `cfg`'d out, so this dependency is inert in tests.
@@ -12,3 +13,7 @@ libkern = { path = "../libkern" }
 [lib]
 name = "libheap"
 path = "src/lib.rs"
+
+[features]
+# Built as a dependency of `std`, which names `core` and `alloc` through its own workspace.
+rustc-dep-of-std = ["dep:core", "libkern/rustc-dep-of-std"]

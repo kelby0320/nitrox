@@ -2417,6 +2417,19 @@ again, on the laptop or in a gate.
 
 **iovec-style scatter/gather user access.** All current copy primitives operate on contiguous buffers. Scatter/gather (vectored I/O equivalents) isn't initially needed. Trigger: a syscall whose performance benefits from it.
 
+**`std` starts no program on Nitrox yet — `TODO(std-start)`.** The platform layer in
+`tools/std/` builds `std`, and a program linked with it, but has no `_start`: nothing sets the main
+thread's TLS block, reads the setup message or calls `main`, so `ports/hello` declares its own
+`_start` and is linked, never run. Its `abort_internal` is still a trap, which on Nitrox suspends the
+thread for good rather than ending the process. Trigger: Phase 7 Part B.3, which starts a program,
+gives it stdout, and makes an exit and an abort end it.
+
+**`std`'s randomness on Nitrox — `TODO(std-random)`.** `nitrox` joins `std`'s `unsupported`
+random arm: `fill_bytes` panics, and `HashMap`'s keys come from a stack and a heap address, which
+an attacker who can guess the layout can predict. The bytes are to come from `/dev/entropy`,
+which a program reaches through its namespace, from the setup message. Trigger: Phase 7 Part D.5,
+or a ported program that asks for random bytes.
+
 **Per-thread CPU accounting (`ProcessCpu` / `ThreadCpu` clocks) — `TODO(sched-acct)`.**
 `sys_clock_read` services `Monotonic` and `Realtime`; the two CPU-time clocks return
 `Unsupported` because the scheduler does not accumulate per-thread run time. The natural
@@ -2772,7 +2785,8 @@ work, mirror it here.
 
 `cargo xtask check-deferrals` enforces **both directions** of that, since 2026-08-18:
 
-- every `TODO(<tag>)` in `kernel/src`, `userspace` or `tools/xtask/src` names an entry here;
+- every `TODO(<tag>)` in `kernel/src`, `userspace`, `tools/xtask/src`, `tools/std` (the lines
+  its diffs add) or `ports` names an entry here;
 - every tagged entry in the **open** section above has a marker somewhere in that code.
 
 Until then it asked only the first question, and the second is where the rot was — 9 of the 28

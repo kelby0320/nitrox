@@ -27,6 +27,11 @@ impl Fixture {
         f.write("patch/patches/0001-x.diff", PATCH);
         f.write("patch/library/std/src/sys/pal/nitrox/mod.rs", "new");
         f.write("patch/library/std/src/replaced.rs", "replaced");
+        for name in CRATES {
+            f.write(&format!("userspace/{name}/Cargo.toml"), name);
+            f.write(&format!("userspace/{name}/src/lib.rs"), name);
+        }
+        f.write("userspace/libother/Cargo.toml", "not std's");
         f
     }
 
@@ -41,7 +46,7 @@ impl Fixture {
     }
 
     fn assemble(&self, stamp: &str, link: &dyn Fn(&Path, &Path) -> io::Result<()>) -> R<()> {
-        assemble(&self.at("stock"), &self.at("patch"), &self.at("out"), stamp, link)
+        assemble(&self.at("stock"), &self.at("patch"), &self.at("userspace"), &self.at("out"), stamp, link)
     }
 }
 
@@ -112,8 +117,8 @@ fn a_patch_that_does_not_apply_fails_and_leaves_the_last_assembly() {
 #[test]
 fn the_stamp_follows_every_input_an_assembly_is_made_from() {
     let f = Fixture::new();
-    let (stock, patch) = (f.at("stock"), f.at("patch"));
-    let of = |channel: &str| stamp(&inputs(channel, &stock, &patch).unwrap());
+    let (stock, patch, userspace) = (f.at("stock"), f.at("patch"), f.at("userspace"));
+    let of = |channel: &str| stamp(&inputs(channel, &stock, &patch, &userspace).unwrap());
     let first = of("nightly-a");
     assert_eq!(of("nightly-a"), first);
     assert_ne!(of("nightly-b"), first, "another nightly");
@@ -124,9 +129,37 @@ fn the_stamp_follows_every_input_an_assembly_is_made_from() {
     let edited = of("nightly-a");
     assert_ne!(edited, installed, "a file edited");
     fs::rename(f.at("patch/patches/0001-x.diff"), f.at("patch/patches/0009-x.diff")).unwrap();
-    assert_ne!(of("nightly-a"), edited, "a patch's order changed");
+    let reordered = of("nightly-a");
+    assert_ne!(reordered, edited, "a patch's order changed");
+    f.write("userspace/libos/src/lib.rs", "libos, edited");
+    let crate_edited = of("nightly-a");
+    assert_ne!(crate_edited, reordered, "a crate std depends on edited");
+    f.write("userspace/libother/Cargo.toml", "edited, and not std's");
+    assert_eq!(of("nightly-a"), crate_edited, "a crate std does not depend on");
     let rules = ("rules".to_string(), RULES.as_bytes().to_vec());
-    assert!(inputs("nightly-a", &stock, &patch).unwrap().contains(&rules) && RULES.contains("fn assemble("));
+    assert!(
+        inputs("nightly-a", &stock, &patch, &userspace).unwrap().contains(&rules) && RULES.contains("fn assemble(")
+    );
+}
+
+#[test]
+fn the_crates_std_depends_on_are_copied_into_its_library() {
+    let f = Fixture::new();
+    f.assemble("s1", &hard).unwrap();
+    for name in CRATES {
+        let copied = format!("out/{LIBRARY}/{CRATES_AT}/{name}/src/lib.rs");
+        assert_eq!(read(f.at(&copied)), name);
+        assert_ne!(inode(f.at(&copied)), inode(f.at(&format!("userspace/{name}/src/lib.rs"))), "a copy");
+    }
+    assert!(!f.at(&format!("out/{LIBRARY}/{CRATES_AT}/libother")).exists(), "only std's");
+}
+
+#[test]
+fn an_assembly_missing_a_crate_std_depends_on_is_refused() {
+    let f = Fixture::new();
+    fs::remove_dir_all(f.at("userspace/librsproto")).unwrap();
+    let refused = f.assemble("s1", &hard).unwrap_err().to_string();
+    assert!(refused.contains("librsproto has no Cargo.toml"), "{refused}");
 }
 
 #[test]

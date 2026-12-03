@@ -6,7 +6,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
-Part A is built; B.1 2026-12-02.**
+Part A is built; B.1 2026-12-02, B.2 2026-12-03.**
 
 ---
 
@@ -248,6 +248,32 @@ session's and application's from named members. The maintainer's call:
 - **`userspace/CLAUDE.md`'s dependency rules** say "`no_std`, with `alloc` at most" and "anything
   reaching for `std` will not build". A ported program is the exception, and the rules say so in
   this sub-part, with the root `CLAUDE.md`'s toolchain paragraph.
+
+**Built 2026-12-03** ([`toolchain.md`](../architecture/toolchain.md)). Where it departs:
+- **One link script for every program, the target spec's** (the maintainer's call): a native
+  crate's own `-T` on top of a target-carried script is not refused, lld merges the two into a
+  layout neither describes, so the 26 native `user.ld` files, identical but for comments, their
+  `build.rs` files and their link flags are gone. The spec declares its program headers, as lld
+  left to itself gives the headers a read-only segment on the text's page, which the loader would
+  refuse as an overlap; a program without thread-locals or notes carries those two headers empty.
+  **Measured**: with no script at all, lld's own layout also loads the headers and makes a
+  `PT_TLS`, at `0x200000`; it was the native script that could not link a `std` program.
+- **`ports/` at the repository's root** (the maintainer's call), outside userspace's
+  configuration and pin, built by a new `cargo xtask ports`, which then checks each binary's link
+  (`ET_EXEC`, its entry, its headers and TLS template loaded). CI runs it, about twenty seconds.
+- **The platform layer is more of `std` than the plan's B.2**: `std` does not build until every
+  `sys` module has an arm, and its lock arms have no placeholder on a target with threads (the
+  `no_threads` ones refuse to compile). So `nitrox` joins the futex arms now, over A.2's calls
+  through libos, and the thread-local guard arm Hermit's and Xous's share; C.2 and C.3 keep their
+  gates. The allocator is `libheap::Heap`, an I/O error a `KError`'s code, and randomness `std`'s
+  `unsupported` arm until D.5 (`TODO(std-random)`).
+- **The five crates are copied into the toolchain** by `cargo xtask toolchain`, and the stamp
+  covers them. Their `rustc-dep-of-std` feature takes `core` and `alloc` through
+  `rustc-std-workspace-*`, which userspace's workspace patches to two stand-ins of its own, so no
+  crates.io crate is added. `std`'s lockfile did not change: `-Z build-std` resolved the new path
+  dependencies without it.
+- **No program runs yet**: with no entry, lld collects everything away, and `std` has no `_start`
+  until B.3 (`TODO(std-start)`), so `ports/hello` declares its own and is linked, not run.
 
 ### B.3 A first `std` program
 

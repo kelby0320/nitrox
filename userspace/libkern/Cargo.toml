@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
+
+[features]
+# Built as a dependency of `std`, which names `core` and `alloc` through its own workspace.
+rustc-dep-of-std = ["dep:core"]

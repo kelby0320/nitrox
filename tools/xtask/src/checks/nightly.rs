@@ -8,10 +8,10 @@ use crate::*;
 /// reach for `#![feature(...)]`.
 pub(crate) fn cmd_check_nightly() -> R<()> {
     let mut violations: Vec<String> = Vec::new();
-    // The two workspaces that ship *in* Nitrox. `tools/` is host tooling, outside the stable-Rust
-    // rule. `target/` is pruned because build-std rebuilds `core` from a vendored checkout that
-    // legitimately uses nightly features.
-    for ws in ["kernel/src", "userspace"] {
+    // The workspaces that ship *in* Nitrox, the ports among them. `tools/` is host tooling, outside
+    // the stable-Rust rule, and `tools/std` is `std`'s own source. `target/` is pruned because
+    // build-std rebuilds `core` from a vendored checkout that legitimately uses nightly features.
+    for ws in ["kernel/src", "userspace", "ports"] {
         let src_root = repo_root().join(ws);
         visit_rs_files_skipping(&src_root, &["target"], &mut |path| {
             let text = fs::read_to_string(path)?;

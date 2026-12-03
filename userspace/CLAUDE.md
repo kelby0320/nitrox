@@ -7,10 +7,12 @@ Userspace workspace constraints. Loaded when Claude Code reads files under `user
 - **Target: `x86_64-unknown-nitrox`** — the custom spec at
   `userspace/x86_64-unknown-nitrox.json`, landed 2026-07-21. Freestanding ELF like the
   old `x86_64-unknown-none`, but with a **hard-float ABI** (SSE2 baseline, `target_os =
-  "nitrox"`). Each bin crate's `.cargo/config.toml` points at it and adds the
-  static/non-PIE link flags the kernel's ELF loader requires (it rejects `ET_DYN` and
-  dynamic interpreters). Build through `cargo xtask`, which passes the `-Z build-std`
-  the custom spec needs; a bare `cargo build` here will fail without it.
+  "nitrox"`). **The spec carries the link**: static and non-PIE, as the kernel's ELF loader
+  requires (it rejects `ET_DYN` and dynamic interpreters), with its script inline; each bin
+  crate's `.cargo/config.toml` only names the target, and no crate passes a `-T` of its own
+  ([`userspace-build.md`](../docs/conventions/userspace-build.md)). Build through `cargo xtask`,
+  which passes the `-Z build-std` the custom spec needs; a bare `cargo build` here will fail
+  without it.
 - **AVX2 is opt-in per function**, not a baseline. The target compiles to SSE2 so the
   binaries run on any x86_64; reach wider vectors with `#[target_feature(enable =
   "avx2")]` guarded by a runtime CPUID check, the way ecosystem crates do. (The kernel
@@ -21,7 +23,8 @@ Userspace workspace constraints. Loaded when Claude Code reads files under `user
   the custom target. `#![feature(...)]` is forbidden and CI fails on it
   (`cargo xtask check-nightly`). If you want a nightly feature, the answer is no —
   see the decision log, 2026-07-21.
-- The `std` crate is not yet ported. When it lands, this guidance changes — until then, every userspace crate is `no_std`-with-alloc.
+- **`std` builds, for the programs in `ports/`**, on our toolchain, `nitrox`, from `tools/std/`
+  ([`toolchain.md`](../docs/architecture/toolchain.md)). Every crate here stays `no_std`-with-alloc.
 
 ## External dependencies
 
@@ -34,7 +37,8 @@ Every dependency must clear all of:
 
 - **Pure Rust.** No C, no build script that compiles native code, no `bindgen`. There is no
   libc here and no linker beyond `rust-lld`.
-- **`no_std`, with `alloc` at most.** Anything reaching for `std` will not build.
+- **`no_std`, with `alloc` at most.** Anything reaching for `std` will not build here. A ported
+  program, under `ports/`, is the exception: it uses `std`, built on our toolchain.
 - **It builds for `x86_64-unknown-nitrox`** under `-Z build-std` — *verified by building it*,
   not by reading the crate's `no_std` badge. The first two candidates both needed a
   non-obvious feature flag to work (`ab_glyph` wants `libm`; `fontdue` wants `hashbrown`) and
@@ -116,6 +120,21 @@ There is **no `librt` crate** — the Go-style fiber scheduler and a standalone 
 `libline` (the line discipline: what a byte does to a line being typed, and what to write so the screen keeps up) is a fourth: `alloc` only, depending on nothing. `tty-server` drives it in canonical mode, `nxsh` reads raw and drives it to edit its own prompt, and the coreutils pager decodes the keys it reads with `Keys`. It was `tty-server`'s library half until the shell called more of it than the server did (pre-Phase-7 Part C.2), which is the rule above applied again. `eshell` keeps its own copy: it has no `alloc`.
 
 **`libos` is to be every userspace crate's syscall layer** (the decision log, 2026-10-27), and this is the rule the transition works toward: code reaches the kernel through libos, or through a library built on it, and a raw `libkern` syscall outside `libkern` and `libos` is an exception the maintainer agrees to. Three are agreed: `eshell`, the recovery shell, and `libheap`, the allocator under everything, both on `libkern` by choice; and the test harness's refusals, a call that passes what a safe wrapper cannot express, as there the call is the test. The libraries make none since pre-Phase-7 Part E.2, the system's servers and supervisors none since E.3, nor the desktop and the programs since E.4, nor the test harness since E.5 but for its refusals, which live in modules named `refused` (35 of the other 47 link libos directly): **`cargo xtask check-syscalls` holds each crate or module to its count** in `tools/xtask/raw-syscalls.toml`, failing a rise, so new code reaches the kernel through libos. libos keeps what makes it safe for supervisors and PID 1: `no_std` with an alloc-free core, `libkern` its only dependency, and nothing to start up. **The holes in libos that the decision log listed, the condition for any crate moving onto it, are fixed** (pre-Phase-7 Part I, group R): `block_on` no longer spins on a wait that keeps failing, an `Op` reads no waker but `block_on`'s, and a dropped I/O waits out its device before the buffer it borrowed is the caller's again.
+
+## What `std` stands on
+
+**`libkern`, `libheap`, `libos`, `librsproto` and `libfs` are dependencies of `std`** on Nitrox:
+`cargo xtask toolchain` copies the five into our toolchain's library, where `std`'s patched manifest
+names them, each with its `rustc-dep-of-std` feature. That feature takes `core` and `alloc` as
+`std`'s workspace provides them, under the names `rustc-std-workspace-core` and `-alloc`; here, where
+nothing builds `std`, `std-workspace/` stands in for both through the workspace's `[patch.crates-io]`.
+So, of the five:
+
+- **None takes an external crate**: `std` builds offline, from the crates its source vendors.
+- **None depends on a crate outside the five**: only the five are copied. A sixth is added to
+  `CRATES` in `tools/xtask/src/toolchain.rs` and to the patch's manifest together.
+- **`cargo xtask ports` is the proof** that they still build as `std`'s: it builds `std`, and a
+  program with it, on every run of CI.
 
 ## Async-first
 

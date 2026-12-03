@@ -76,12 +76,15 @@ jobs:
       - name: cargo xtask check-unsafe
         run: cargo xtask check-unsafe
 
-      # Each workspace formatted by `cargo fmt` with its pinned toolchain and the root rustfmt.toml.
+      # Each workspace formatted by `cargo fmt` with its pinned toolchain and the root rustfmt.toml,
+      # and `std`'s new files in `tools/std`, which are in none.
       - name: cargo fmt --check
         run: |
           (cd kernel && cargo fmt --check)
           (cd tools && cargo fmt --check)
           (cd userspace && cargo fmt --check)
+          (cd ports && cargo fmt --check)
+          rustfmt --check $(find tools/std/library -name '*.rs')
 
       # New comments at most 0.15 of new code plus 3, and none citing a PR, review, phase or part.
       # A pull request is measured from its base branch, a push to main by the merge it made.
@@ -155,6 +158,11 @@ jobs:
       # fails here. Not cached, as it costs less than a cache's restore.
       - name: cargo xtask toolchain
         run: cargo xtask toolchain
+
+      # The programs that use `std`, built with that toolchain by its path and `std` with them, each
+      # held to its link: static, its headers and TLS template loaded. About twenty seconds.
+      - name: cargo xtask ports
+        run: cargo xtask ports
 
       # Host-side tests: kernel lib (compiled against the host triple via
       # an internal override in xtask) plus the tools workspace.
