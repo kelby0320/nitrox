@@ -34,8 +34,8 @@ cross-boundary layout, like [`SpawnArgs`](process-spawn-args.md) / `IpcMsg`).
   responsibility (an unmapped/non-executable entry simply faults the new thread,
   which is then contained by the suspend/terminate path).
 - **`user_sp`** — the new thread's initial `rsp`. The caller owns the stack: it
-  allocates + maps a region (e.g. via `sys_memory_create` + `sys_memory_map` with
-  `MAP_READ | MAP_WRITE`) and passes the **top** (stacks grow down). Must be a
+  maps a region `MAP_READ | MAP_WRITE` (anonymous memory, `sys_memory_map` of no object, as
+  libos's stacks are, or an object's) and passes the **top** (stacks grow down). Must be a
   non-null user-half address.
 - **`arg0`** — an opaque word delivered to the new thread at entry (in `rcx`),
   mirroring the spawn register-bootstrap ABI. `rdi`/`rsi`/`rdx` are zero for a

@@ -1,32 +1,39 @@
-//! Threads in this process, each on a [`Stack`] of its own.
+//! Threads in this process, each on a [`Stack`] of its own, or a [`Detachable`] in a mapping of its
+//! own.
 
 use libkern::{IoResult, RawHandle, RegisterValues, Rights, ThreadArgs};
 
 use crate::error::{Error, Result, check};
-use crate::handle::{Handle, MapReadWrite, Memory, Only, Thread, both};
+use crate::handle::{Handle, MapReadWrite, Only, Thread, both};
 use crate::memory::Mapping;
 use crate::sys;
 use crate::time::Deadline;
 use libkern::KError;
 
+mod detachable;
+pub use detachable::{Detachable, Run};
+
 /// Where a thread begins: `rdi`, `rsi` and `rdx` are `0`, and `rcx`, the fourth, its `arg0`.
 pub type Entry = extern "C" fn(u64, u64, u64, u64) -> !;
 
-/// A thread's stack: a mapping of its own, above a page the kernel leaves unmapped.
+/// A thread's stack: anonymous memory of its own, above a page the kernel leaves unmapped, each page
+/// taken as the thread first reaches it.
 pub struct Stack(Mapping<MapReadWrite>);
 
 impl Stack {
     /// `bytes` of stack, rounded up to a page.
     pub fn new(bytes: usize) -> Result<Stack> {
         let len = bytes.checked_next_multiple_of(4096).ok_or(Error::from(KError::TooLarge))?;
-        Ok(Stack(Handle::<Memory, MapReadWrite>::create(len)?.map(len)?))
+        Ok(Stack(Mapping::anonymous(len)?))
     }
-}
 
-impl Stack {
     /// Keep it mapped for the rest of the process's life, for a thread that may still run on it.
     fn keep(self) {
         let _kept = self.0.into_raw();
+    }
+
+    fn top(&self) -> u64 {
+        self.0.as_ptr() as u64 + self.0.len() as u64
     }
 }
 
@@ -45,7 +52,7 @@ pub fn start(entry: Entry, stack: Stack, arg0: u64) -> Result<Handle<Thread, Onl
 
 /// [`start`] on the CPUs whose bits are set in `cpus`; `0` is any.
 pub fn start_on(entry: Entry, stack: Stack, arg0: u64, cpus: u8) -> Result<Handle<Thread, Only>> {
-    let thread = create(entry, &stack, arg0, cpus)?;
+    let thread = create(entry, stack.top(), arg0, cpus)?;
     stack.keep();
     Ok(thread)
 }
@@ -59,7 +66,7 @@ pub struct Joinable {
 
 /// [`start_on`], keeping `stack` for [`Joinable::join`] to give back.
 pub fn spawn_on(entry: Entry, stack: Stack, arg0: u64, cpus: u8) -> Result<Joinable> {
-    let thread = create(entry, &stack, arg0, cpus)?;
+    let thread = create(entry, stack.top(), arg0, cpus)?;
     Ok(Joinable { thread, stack: Some(stack) })
 }
 
@@ -87,8 +94,8 @@ impl Drop for Joinable {
     }
 }
 
-fn create(entry: Entry, stack: &Stack, arg0: u64, cpus: u8) -> Result<Handle<Thread, Only>> {
-    let top = stack.0.as_ptr() as u64 + stack.0.len() as u64;
+/// A thread at `entry` on the stack below `top`, which its callers keep mapped until it has ended.
+fn create(entry: Entry, top: u64, arg0: u64, cpus: u8) -> Result<Handle<Thread, Only>> {
     let args = ThreadArgs {
         entry: entry as usize as u64,
         // The top: the kernel enters with `rsp` 8 below a 16-byte boundary, as after a `call`.
@@ -109,6 +116,12 @@ fn create(entry: Entry, stack: &Stack, arg0: u64, cpus: u8) -> Result<Handle<Thr
 /// End the calling thread with `status`. The process goes on while another of its threads does.
 pub fn exit(status: i32) -> ! {
     sys::thread_exit(status)
+}
+
+/// Give this thread's CPU to another thread ready on it, and run again in its turn; at once if none
+/// is ready.
+pub fn yield_now() {
+    sys::thread_yield();
 }
 
 /// Set the calling thread's TLS base, which is `0` until it does: what `fs:` addresses are from on
@@ -316,5 +329,12 @@ mod tests {
         sys::fail_next_thread(libkern::KError::NoAccess as i32);
         assert!(spawn_on(worker, Stack::new(4096).unwrap(), 0, 0).is_err());
         assert_eq!(sys::mappings(), 0, "nor on one spawned");
+    }
+
+    #[test]
+    fn a_yield_is_the_kernels() {
+        let before = sys::yields();
+        yield_now();
+        assert_eq!(sys::yields(), before + 1);
     }
 }

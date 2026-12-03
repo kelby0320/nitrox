@@ -496,6 +496,32 @@ fn fault_in_backs_one_anonymous_page_on_demand() {
     assert!(!is_mapped(&asp, va(PAGE * 6)));
 }
 
+/// **An anonymous mapping is placed as any other, a page free below it, and backed only where it is
+/// touched**: unmapped, it gives back the page that was.
+#[test]
+fn an_anonymous_mapping_is_placed_and_backed_on_first_touch() {
+    init_global_heap();
+    let asp = AddressSpace::new().unwrap();
+    let rw = Protection::WRITE | Protection::USER;
+    let first = asp.map_anonymous(Placement::Anywhere(PAGE * 4), rw).unwrap();
+    let second = asp.map_anonymous(Placement::Anywhere(PAGE * 2), rw).unwrap();
+    assert_eq!(first.pages(), 4);
+    assert!(second.start().as_u64() >= first.end().as_u64() + PAGE, "a free page between them");
+    assert!((0..4).all(|i| !is_mapped(&asp, va(first.start().as_u64() + PAGE * i))), "nothing backed");
+    let touched = va(first.start().as_u64() + PAGE);
+    assert_eq!(asp.fault_in(touched, FaultAccess::Write), FaultIn::Mapped);
+    assert!(is_mapped(&asp, touched) && !is_mapped(&asp, first.start()));
+    let freed = heap::frames_freed_by_this_thread();
+    let asked = asp.unmap_covering(first.start(), KVec::new()).err().map(|(_, pages)| pages);
+    assert_eq!(asked, Some(1), "room for the page it holds, not its four");
+    let mut room = KVec::new();
+    room.try_reserve(1).unwrap();
+    drop(asp.unmap_covering(first.start(), room).ok().flatten().expect("unmapped whole"));
+    assert_eq!(heap::frames_freed_by_this_thread() - freed, 1, "the one page touched");
+    let past = VAddrRange::new(va(USER_MAP_END - PAGE), va(USER_MAP_END + PAGE)).unwrap();
+    assert_eq!(asp.map_anonymous(past, rw), Err(MapError::NotUserHalf));
+}
+
 #[test]
 fn fault_in_with_no_covering_vma_is_no_vma() {
     init_global_heap();

@@ -37,6 +37,17 @@ both!([T: Mappable, M: MemMode] T, M {
     }
 });
 
+impl Mapping<MapReadWrite> {
+    /// **`len` bytes of anonymous memory**, rounded up to a page, wherever the kernel chooses, a page
+    /// left free below: each page is zeroed and taken on its first touch, so what is never touched
+    /// costs nothing, and those touched are given back with the mapping.
+    pub fn anonymous(len: usize) -> Result<Mapping<MapReadWrite>> {
+        let addr = check(sys::memory_map(0, 0, len as u64, MapReadWrite::map_rights(), 0))?;
+        let base = NonNull::new(addr as usize as *mut u8).ok_or(Error::from(KError::KernelError))?;
+        Ok(Mapping { base, len, _m: PhantomData })
+    }
+}
+
 /// `len` bytes of an object mapped into this process with mode `M`, unmapped on drop.
 pub struct Mapping<M> {
     base: NonNull<u8>,

@@ -4,7 +4,8 @@
 use libkern::abi::CRASH_ABORTED;
 use libkern::{RawHandle, Rights};
 use libos::boot::Start;
-use libos::{Channel, Deadline, Handle, Notice, Notify, Only, WaitSet};
+use libos::tls::Template;
+use libos::{Channel, Deadline, Handle, Namespace, Notice, Notify, NsReadOnly, Only, WaitSet};
 use libstream::channel::IpcPort;
 use libstream::setup::{environment_strings, receive_setup, setup_is_pending};
 
@@ -19,6 +20,8 @@ pub(crate) static ENV: Mutex<Vec<(OsString, OsString)>> = Mutex::new(Vec::new())
 pub(crate) static STDOUT: Mutex<Option<IpcPort>> = Mutex::new(None);
 /// The stage's stderr, likewise.
 pub(crate) static STDERR: Mutex<Option<IpcPort>> = Mutex::new(None);
+/// The namespace the program resolves names in, if it was given one.
+pub(crate) static ROOT: OnceLock<Handle<Namespace, NsReadOnly>> = OnceLock::new();
 
 const RUNTIME_STACK: usize = 16 * 1024;
 
@@ -38,11 +41,19 @@ struct Note {
 #[unsafe(link_section = ".note.nitrox.stdio")]
 static STDIO_NOTE: Note = Note { namesz: 7, descsz: 5, kind: 1, name: *b"Nitrox\0\0", desc: *b"bytes\0\0\0" };
 
+/// The program's TLS template, which every thread's block is a copy of.
+pub(crate) fn tls_template() -> Option<Template> {
+    unsafe extern "C" {
+        static __ehdr_start: u8;
+    }
+    // SAFETY: the link script loads this program's ELF and program headers where `__ehdr_start` is.
+    unsafe { Template::of_program(&raw const __ehdr_start) }
+}
+
 /// The program's entry, which the target's link script names: the kernel's bootstrap registers in.
 #[unsafe(no_mangle)]
 pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
     unsafe extern "C" {
-        static __ehdr_start: u8;
         fn main(argc: i32, argv: *const *const u8) -> i32;
     }
     // SAFETY: the kernel's bootstrap registers, read once, here.
@@ -51,8 +62,7 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
     if let Some(notify) = start.notify.take() {
         start_runtime(notify);
     }
-    // SAFETY: the link script loads this program's ELF and program headers where `__ehdr_start` is.
-    if let Some(template) = unsafe { libos::tls::Template::of_program(&raw const __ehdr_start) } {
+    if let Some(template) = tls_template() {
         // SAFETY: the template is the program's own, which nothing writes, and nothing on this
         // thread has read TLS yet.
         let tls = unsafe { libos::tls::Block::new(&template) }.and_then(|block| unsafe { block.install_for_good() });
@@ -63,6 +73,9 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
     // SAFETY: a field of a static; reading it is what links the note into every program.
     unsafe { core::ptr::read_volatile(&raw const STDIO_NOTE.kind) };
     take_setup(&mut start);
+    if let Some(root) = start.root.take() {
+        let _ = ROOT.set(root);
+    }
     // SAFETY: the program's `main`, which rustc makes around its `fn main`.
     let code = unsafe { main(0, core::ptr::null()) };
     libos::exit(code)

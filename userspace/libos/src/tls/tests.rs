@@ -53,7 +53,7 @@ fn a_block_holds_a_small_aligned_template_where_the_linker_reads_it() {
     // SAFETY: `image` is this test's and nothing writes it.
     let block = unsafe { Block::new(&template) }.unwrap();
     let mut read = [0u8; 13];
-    block.mapping.read_into((block.pointer() - 13 - block.mapping.as_ptr() as u64) as usize, &mut read).unwrap();
+    block._mapping.read_into((block.pointer() - 13 - block._mapping.as_ptr() as u64) as usize, &mut read).unwrap();
     assert_eq!(read[..], image[..], "at %fs:-13, as rust-lld compiles a[0]");
 }
 
@@ -64,10 +64,10 @@ fn a_block_holds_the_template_then_zeros_then_its_own_pointer() {
     // SAFETY: `image` is this test's and nothing writes it.
     let block = unsafe { Block::new(&template) }.unwrap();
     let mut bytes = [0xffu8; 0x58];
-    block.mapping.read_into(0, &mut bytes).unwrap();
+    block._mapping.read_into(0, &mut bytes).unwrap();
     assert_eq!(bytes[..0x30], image, "its initial bytes");
     assert!(bytes[0x30..0x50].iter().all(|&b| b == 0), "the rest zero");
-    assert_eq!(block.pointer(), block.mapping.as_ptr() as u64 + 0x50);
+    assert_eq!(block.pointer(), block._mapping.as_ptr() as u64 + 0x50);
     assert_eq!(u64::from_le_bytes(bytes[0x50..].try_into().unwrap()), block.pointer(), "the word holds its address");
     let pointer = block.pointer();
     // SAFETY: the model only records the base.

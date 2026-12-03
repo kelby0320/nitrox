@@ -1,5 +1,5 @@
-//! `sys_process_spawn` and `sys_process_exit`: a child process from an image, the handles it starts
-//! with, and a process's end.
+//! `sys_process_spawn`, `sys_process_exit` and `sys_process_terminate`: a child process from an
+//! image, the handles it starts with, a process's end, and a request for it.
 
 use super::*;
 use crate::libkern::KVec;
@@ -155,4 +155,19 @@ pub(super) fn sys_process_exit(status: i32, kind: u64) -> KError {
         crate::sched::EXIT_CLOSED.fetch_add(n as u64, core::sync::atomic::Ordering::Relaxed);
     }
     crate::sched::exit_process(ExitStatus { kind: kind as u32, code: status })
+}
+
+/// `sys_process_terminate(process)` — **ask** a process to exit (§11h).
+///
+/// Gated on `SIGNAL`, not `TERMINATE`: this is a *request*, and `TERMINATE` stays free to gate
+/// a forcible kill later. The authority is the handle: no pid is nameable anywhere in the
+/// syscall surface, so "you may terminate your own children" needs no check. `Unsupported` if
+/// the target has no notification channel (it cannot be asked).
+pub(super) fn sys_process_terminate(process_h: u64) -> SysResult {
+    let pid = crate::sched::current_owner_pid();
+    let ok = lookup_as::<Process>(process_h, pid, Rights::SIGNAL)?;
+    if !crate::sched::request_terminate(&ok) {
+        return Err(KError::Unsupported);
+    }
+    Ok(0)
 }

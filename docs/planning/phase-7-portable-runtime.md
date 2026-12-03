@@ -331,6 +331,15 @@ session's and application's from named members. The maintainer's call:
   which no thread waited, or a `sys_wake` that did nothing while waiters spun, fails.
 - **libheap's lock** may sleep on A.2 under contention, if C's gate measures it spinning.
 
+**Built 2026-12-03** ([`toolchain.md`](../architecture/toolchain.md), [`libos.md`](../architecture/libos.md)). Where it departs:
+- **A thread's stack is demand-paged, 2 MiB** (the maintainer's call): `sys_memory_map` of the null
+  handle is anonymous memory, at most 256 MiB, and every libos stack is one. The guard is the page
+  the kernel leaves free below every mapping it places.
+- **`yield_now` is a syscall, `sys_thread_yield`** (the maintainer's call).
+- **The dropper closes a detached thread's handle**; the thread unmaps its region and exits.
+- **The region's protocol is libos's `Detachable`**, held by host tests in both orders.
+- **libheap's lock was not changed**: the gate passed with it as it is, and measured nothing of it.
+
 ## Part D — `std`'s I/O
 
 - **D.1 `fs`**: `File` (open, create, read, write, seek, `set_len`, metadata, sync), `read_dir`,

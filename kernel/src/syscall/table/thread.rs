@@ -125,3 +125,10 @@ pub(super) fn sys_thread_set_tls(base: u64) -> SysResult {
     crate::sched::set_tls_base(base);
     Ok(0)
 }
+
+/// `sys_thread_yield()` — give the calling thread's CPU to the next thread ready on it, round-robin,
+/// and run again in its turn; at once if none is. Returns `0`.
+pub(super) fn sys_thread_yield() -> SysResult {
+    crate::sched::yield_now();
+    Ok(0)
+}

@@ -184,3 +184,45 @@ pub(super) fn a_std_program_asked_to_stop_stops_test(root: Root<'_>, notify: Opt
         _ => words::verdict_line(WHAT, None),
     }
 }
+
+/// The waits on a word that blocked, and the waiters a wake ended, in the whole system so far.
+fn word_counts(root: Root<'_>) -> Option<(u64, u64)> {
+    Some((words::sched_count(root, b"word_waits=")?, words::sched_count(root, b"word_wakes=")?))
+}
+
+/// **`std`'s threads and locks run**, on threads of their own: every check of `std-threads` passes, it
+/// ends `0`, and the kernel counts its threads' waits on a word that blocked, and the waiters wakes
+/// ended, each past a floor, so locks that spun, or wakes that woke no one, fail.
+pub(super) fn std_threads_and_locks_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's threads and locks run, waiting in the kernel";
+    // Half the ping-pong's 2000 rounds, each of which leaves one side blocked till the other wakes it.
+    const FLOOR: u64 = 1000;
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let (Some(before), Ok(cpus)) = (word_counts(root), libos::system::cpus(root)) else {
+        return words::verdict_line(WHAT, Some(b"no word counts, or no /proc/cpus"));
+    };
+    let started = ("/bin/std-threads", &["std-threads"][..], &Record::default());
+    let Some(ran) = run(root, notify, started, None, |kind, code| (kind, code) == (EXIT_NORMAL, 0)) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    let after = word_counts(root).unwrap_or(before);
+    let (waits, wakes) = (after.0 - before.0, after.1 - before.1);
+    Line::new().s(b"boot-probe: std-threads waited ").u(waits).s(b" times, woken ").u(wakes).end();
+    let mut want: Vec<u8> = b"mutex: 4 named threads added 80000\n\
+        condvar: 2000 rounds there and back\n\
+        rwlock: 3 readers saw 500 writes whole\n\
+        once: ran once for 8 threads\n\
+        condvar: a 30 ms wait timed out; a sleep and a yield returned\n\
+        stacks: 8 threads at once on 192 MiB each, 4 MiB deep\n\
+        detached: one while it ran, one after\n\
+        thread-locals: 26 dropped at their threads' ends\n\
+        cpus "
+        .to_vec();
+    want.extend_from_slice(alloc::format!("{cpus}\n").as_bytes());
+    match () {
+        _ if ran.out != want => failed(WHAT, b"not what it was to print", &ran),
+        _ if !ran.ours => failed(WHAT, b"no normal exit with 0", &ran),
+        _ if waits < FLOOR || wakes < FLOOR => failed(WHAT, b"too few waits or wakes in the kernel", &ran),
+        _ => words::verdict_line(WHAT, None),
+    }
+}

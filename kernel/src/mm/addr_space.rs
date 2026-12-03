@@ -42,6 +42,10 @@ const MMAP_MAX: u64 = USER_STACK_GUARD_BOTTOM;
 /// **The page an "anywhere" mapping keeps unmapped below itself and the mapping above**: a stack's.
 const MMAP_GAP: u64 = PAGE_SIZE as u64;
 
+/// **The largest anonymous mapping**, 256 MiB: its unmap walks each of its pages with interrupts
+/// masked, as it holds this lock, and this bounds that walk. A thread's stack takes what it touches.
+pub const ANONYMOUS_MAX: u64 = 256 << 20;
+
 /// **Where a mapping goes**, placed under the hold that inserts it, so two at once never meet.
 #[derive(Copy, Clone, Debug)]
 pub enum Placement {
@@ -246,6 +250,21 @@ impl AddressSpace {
             // Unreachable: overlap was pre-checked under the same lock.
             Err(b) => Err((b, MapError::Overlap)),
         }
+    }
+
+    /// Reserve an **anonymous** mapping where `at` places it, as [`map_vma_lazy`](Self::map_vma_lazy)
+    /// does a chosen range: each page is zeroed and mapped on first touch, so a thread's stack costs
+    /// what it touches. Allocates only the VMA's box.
+    pub fn map_anonymous(&self, at: impl Into<Placement>, prot: Protection) -> Result<VAddrRange, MapError> {
+        let at = at.into();
+        user_placement(at)?;
+        let mut boxed = KBox::try_new(Vma::new(placeholder(at), prot)).map_err(|_| MapError::OutOfMemory)?;
+        let mut guard = self.inner.lock();
+        let range = place(&guard.vma_tree, at)?;
+        boxed.range = range;
+        let inserted = guard.vma_tree.insert(boxed);
+        drop(guard);
+        inserted.map(|()| range).map_err(|_| MapError::Overlap)
     }
 
     /// Resolve a page fault at `addr` for `access` against this (currently loaded) address space.
@@ -523,10 +542,14 @@ impl AddressSpace {
         mut frames: KVec<Frame>,
     ) -> Result<Option<Unmapped>, (KVec<Frame>, u64)> {
         let mut guard = self.inner.lock();
-        // Only an anonymous mapping's frames come back; reserving for a mapped 2 GiB file would
-        // ask for more than the largest allocation and refuse the unmap.
+        // Only an anonymous mapping's frames come back, and only those its pages hold: reserving
+        // for a mapped 2 GiB file, or a stack's untouched pages, would ask for more than the
+        // largest allocation and refuse the unmap.
         let pages = match guard.vma_tree.find_covering(addr) {
-            Some(v) if matches!(v.backing, Backing::Anonymous) => v.range.pages(),
+            Some(v) if matches!(v.backing, Backing::Anonymous) => {
+                let page = |i: u64| VirtAddr::new(v.range.start().as_u64() + i * PAGE_SIZE as u64);
+                (0..v.range.pages()).filter(|&i| guard.tables.translate(page(i)).is_some()).count() as u64
+            }
             Some(_) => 0,
             None => return Ok(None),
         };

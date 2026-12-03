@@ -151,6 +151,32 @@ fn a_map_takes_no_more_than_its_object_holds() {
     global::close_all_owned_by(PID);
 }
 
+/// **A map of no object is anonymous memory**, read and write from its start, placed as any other,
+/// rounded up to a page, as large as `ANONYMOUS_MAX`: an offset, an executable map, no size and one
+/// page more are refused.
+#[test]
+fn a_map_of_no_object_is_anonymous_memory() {
+    const PID: u32 = 4502;
+    init_global_heap();
+    global::init_for_tests();
+    let (rw, page) = ((Rights::MAP_READ | Rights::MAP_WRITE).bits(), PAGE_SIZE as u64);
+    as_user(PID, SysCaps::empty(), || {
+        let map = |size, rights, offset| sys_memory_map(RawHandle::NULL.bits(), 0, size, rights, offset);
+        let first = map(3 * page + 1, rw, 0).unwrap() as u64;
+        let second = map(page, rw, 0).unwrap() as u64;
+        assert!(second >= first + 5 * page, "four pages, then a free one");
+        assert_eq!(sys_memory_unmap(first, 0), Ok(0));
+        assert_eq!(sys_memory_unmap(second, 0), Ok(0));
+        assert_eq!(map(page, rw, page), Err(KError::InvalidArgument), "an offset");
+        assert_eq!(map(page, rw | Rights::MAP_EXEC.bits(), 0), Err(KError::InvalidArgument), "executable");
+        assert_eq!(map(0, rw, 0), Err(KError::InvalidArgument), "no size");
+        let most = crate::mm::addr_space::ANONYMOUS_MAX;
+        assert_eq!(map(most + 1, rw, 0), Err(KError::TooLarge), "a page more, as rounded up");
+        let largest = map(most, rw, 0).unwrap() as u64;
+        assert_eq!(sys_memory_unmap(largest, 0), Ok(0), "untouched, its unmap reserves nothing");
+    });
+}
+
 /// **A child gets no syscap its parent lacks**, whatever it asks for: `parent & requested`. Its
 /// first install is refused, so it never starts, which a host test cannot let it do.
 #[test]

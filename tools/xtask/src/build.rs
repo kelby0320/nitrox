@@ -87,7 +87,7 @@ const TEST_CRATE_PROGRAMS: &[&str] = &["heartbeat"];
 
 /// The test programs that use `std`, members of the `ports` workspace, which `cargo xtask ports`
 /// builds and checks.
-pub(crate) const TEST_PORTS: &[&str] = &["std-hello", "std-panic", "std-overflow", "std-stop"];
+pub(crate) const TEST_PORTS: &[&str] = &["std-hello", "std-panic", "std-overflow", "std-stop", "std-threads"];
 
 /// Everything in the `test` package: [`TEST_PROGRAMS`], [`TEST_CRATE_PROGRAMS`], then [`TEST_PORTS`].
 pub(crate) fn test_package() -> Vec<&'static str> {
