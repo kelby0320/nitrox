@@ -67,6 +67,8 @@ pub(crate) fn print_help() {
            \x20               does not open by clearing DF and AC\n  \
            abi-sync-check  fail if userspace/libkern has drifted from the kernel ABI\n  \
            fetch-limine  download the pinned Limine binary tarball\n  \
+           toolchain     assemble `nitrox`, the pinned nightly with `std` patched from tools/std,\n  \
+           \x20             and link it with rustup: `cargo +nitrox`\n  \
            clean         remove build outputs and caches\n  \
            help          show this message\n\
          \n\

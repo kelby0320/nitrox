@@ -44,7 +44,7 @@ Nitrox is a from-scratch operating system targeting x86_64 (UEFI only) with aarc
 
 The design takes the things Unix got right — composable pipelines, treating system state as named resources, a powerful shell environment — and rebuilds them on a foundation that doesn't carry Unix's weaker patterns: signals, synchronous syscalls, a global VFS tree, ambient authority through UID/GID, and the cluster of compatibility constraints that come with POSIX. The result is closer in spirit to Plan 9, Fuchsia, and the seL4 capability literature than to Linux or BSD, while remaining a system designed to be used rather than a research artifact.
 
-The implementation language is Rust throughout — kernel, userspace services, and runtime libraries. The kernel is `#![no_std]` with no external crates (one planned future exception, ACPICA, documented in the [power management rationale](../rationale/why-phased-acpi.md)). The bootloader is Limine. The build system is Cargo plus an `xtask` workspace for tasks beyond Cargo's native capabilities.
+The implementation language is Rust throughout — kernel, userspace services, and runtime libraries. The kernel is `#![no_std]` with no external crates (one planned future exception, ACPICA, documented in the [power management rationale](../rationale/why-phased-acpi.md)). The bootloader is Limine. The build system is Cargo plus an `xtask` workspace for tasks beyond Cargo's native capabilities; which toolchain builds what, our own patched one for ported programs among them, is in [toolchain.md](toolchain.md).
 
 ## The two ideas the system rests on
 

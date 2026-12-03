@@ -150,6 +150,12 @@ jobs:
       - name: cargo xtask abi-sync-check
         run: cargo xtask abi-sync-check
 
+      # Our toolchain, the pinned nightly with `std` patched from `tools/std/`: assembled in about a
+      # second from the toolchain installed above, so a nightly whose source a patch no longer fits
+      # fails here. Not cached, as it costs less than a cache's restore.
+      - name: cargo xtask toolchain
+        run: cargo xtask toolchain
+
       # Host-side tests: kernel lib (compiled against the host triple via
       # an internal override in xtask) plus the tools workspace.
       #
