@@ -61,6 +61,26 @@ pub fn setup_is_pending(arg0: u64) -> bool {
     (arg0 & 0xFF) as u8 == BOOTSTRAP_VERSION && arg0 & SETUP_PENDING != 0
 }
 
+/// The environment as names and strings, for `std::env`: a number or a flag written out, an absent
+/// value empty, a list of strings joined by `:`, as `PATH` is. Bytes, a handle, a record or a table,
+/// or a list holding anything but strings, have no string and are left out.
+pub fn environment_strings(env: &Record) -> Vec<(String, String)> {
+    let string = |value: &Value| match value {
+        Value::Str(s) => Some(s.clone()),
+        Value::Int(n) => Some(alloc::format!("{n}")),
+        Value::Bool(b) => Some(alloc::format!("{b}")),
+        Value::Float(f) => Some(alloc::format!("{f}")),
+        Value::Null => Some(String::new()),
+        Value::List(items) => {
+            let parts: Option<Vec<&str>> = items.iter().map(Value::as_str).collect();
+            parts.map(|parts| parts.join(":"))
+        }
+        _ => None,
+    };
+    let fields = env.schema.fields.iter().zip(&env.values);
+    fields.filter_map(|(field, value)| Some((field.name.clone(), string(value)?))).collect()
+}
+
 /// Presence bit for `stdin` in a [`Streams`] bitmap.
 pub const STREAM_STDIN: u32 = 1 << 0;
 /// Presence bit for `stdout`.
@@ -388,6 +408,40 @@ mod io_stage {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_environment_reads_as_strings_where_its_values_have_one() {
+        use alloc::string::ToString;
+        let path: Arc<[Value]> = vec![Value::Str("/bin".into()), Value::Str("/usr/bin".into())].into();
+        let mixed: Arc<[Value]> = vec![Value::Str("/bin".into()), Value::Int(1)].into();
+        let fields = [
+            ("PWD", TypeTag::String, Value::Str("/home/a".into())),
+            ("DEPTH", TypeTag::Int, Value::Int(-2)),
+            ("SHOWN", TypeTag::Bool, Value::Bool(true)),
+            ("RATIO", TypeTag::Float, Value::Float(1.5)),
+            ("UNSET", TypeTag::Null, Value::Null),
+            ("PATH", TypeTag::List, Value::List(path)),
+            ("ODD", TypeTag::List, Value::List(mixed)),
+            ("BLOB", TypeTag::Bytes, Value::Bytes(vec![1])),
+        ];
+        let mut schema = Schema::new();
+        for (name, ty, _) in &fields {
+            schema = schema.field(name, *ty, TypeModifiers::NONE);
+        }
+        let env = Record { schema, values: fields.iter().map(|f| f.2.clone()).collect() };
+        let strings: Vec<(String, String)> = [
+            ("PWD", "/home/a"),
+            ("DEPTH", "-2"),
+            ("SHOWN", "true"),
+            ("RATIO", "1.5"),
+            ("UNSET", ""),
+            ("PATH", "/bin:/usr/bin"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        assert_eq!(environment_strings(&env), strings, "a list with a number, and bytes, have no string");
+    }
 
     #[test]
     fn a_claimed_terminal_with_no_handle_transferred_is_refused() {

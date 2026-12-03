@@ -3,7 +3,7 @@
 //! Each port is a member of the `ports` workspace, holding one program of its name.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::build::userspace_cargo;
 use crate::{R, build_cache, repo_root, run};
@@ -13,6 +13,7 @@ const EM_X86_64: u16 = 62;
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
 const PT_INTERP: u32 = 3;
+const PT_NOTE: u32 = 4;
 const PT_TLS: u32 = 7;
 const PF_X: u32 = 1;
 const PHDR_SIZE: u64 = 56;
@@ -37,14 +38,19 @@ pub(crate) fn cmd_ports() -> R<()> {
     cargo.args(["build", "--release", "--locked", "-Z", "build-std=std,panic_abort", "-Z", "json-target-spec"]);
     run(cargo.arg("--target").arg(root.join("userspace/x86_64-unknown-nitrox.json")).current_dir(&ports))?;
     for name in ports_in(&ports)? {
-        let elf = read_program(&ports.join("target/x86_64-unknown-nitrox/release"), &name)?;
+        let elf = read_program(&release_dir(), &name)?;
         let linked = check_linked(&elf).map_err(|e| format!("ports/{name}: {e}"))?;
         println!(
-            "xtask: ports/{name}: ET_EXEC, entry {:#x}, headers loaded, TLS {:#x} of {:#x} bytes ✓",
+            "xtask: ports/{name}: ET_EXEC, entry {:#x}, headers loaded, TLS {:#x} of {:#x} bytes, stdio note ✓",
             linked.entry, linked.tls_file, linked.tls_mem
         );
     }
     Ok(())
+}
+
+/// Where the ports' programs are built.
+pub(crate) fn release_dir() -> PathBuf {
+    repo_root().join("ports/target/x86_64-unknown-nitrox/release")
 }
 
 /// The ports in the workspace at `dir`: the members its manifest names, which are what cargo builds,
@@ -187,7 +193,31 @@ fn check_linked(elf: &[u8]) -> Result<Linked, String> {
     if !loads.iter().any(carries) {
         return Err("its `PT_TLS` template is not in the file bytes of a loaded segment".into());
     }
+    if !carries_stdio_note(elf, &segments) {
+        return Err("no `stdio: bytes` note: every program `std` links carries one".into());
+    }
     Ok(Linked { entry, tls_file: tls.filesz, tls_mem: tls.memsz })
+}
+
+/// Whether a `PT_NOTE` of `elf` holds the note `std` marks a program with: `Nitrox`'s type 1,
+/// `bytes` (`docs/spec/program-notes.md`), among any others.
+fn carries_stdio_note(elf: &[u8], segments: &[Segment]) -> bool {
+    let notes = segments.iter().filter(|s| s.kind == PT_NOTE);
+    notes.filter_map(|s| elf.get(s.offset as usize..s.offset.saturating_add(s.filesz) as usize)).any(|mut at| {
+        while let Some(head) = at.get(..12) {
+            let word = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as usize;
+            let (namesz, descsz, kind) = (word(0), word(4), word(8));
+            let desc_at = 12 + namesz.next_multiple_of(4);
+            let (Some(name), Some(desc)) = (at.get(12..12 + namesz), at.get(desc_at..desc_at + descsz)) else {
+                return false;
+            };
+            if (name, kind, desc) == (b"Nitrox\0".as_slice(), 1, b"bytes".as_slice()) {
+                return true;
+            }
+            at = at.get(desc_at + descsz.next_multiple_of(4)..).unwrap_or_default();
+        }
+        false
+    })
 }
 
 #[cfg(test)]

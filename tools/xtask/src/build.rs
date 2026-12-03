@@ -85,9 +85,13 @@ const TEST_PROGRAMS: &[&str] = &[
 /// **`heartbeat`**, the `always` service that runs for the whole boot of a test image.
 const TEST_CRATE_PROGRAMS: &[&str] = &["heartbeat"];
 
-/// Everything in the `test` package: [`TEST_PROGRAMS`], then [`TEST_CRATE_PROGRAMS`].
+/// The test programs that use `std`, members of the `ports` workspace, which `cargo xtask ports`
+/// builds and checks.
+pub(crate) const TEST_PORTS: &[&str] = &["std-hello", "std-panic", "std-overflow", "std-stop"];
+
+/// Everything in the `test` package: [`TEST_PROGRAMS`], [`TEST_CRATE_PROGRAMS`], then [`TEST_PORTS`].
 pub(crate) fn test_package() -> Vec<&'static str> {
-    TEST_PROGRAMS.iter().chain(TEST_CRATE_PROGRAMS).copied().collect()
+    TEST_PROGRAMS.iter().chain(TEST_CRATE_PROGRAMS).chain(TEST_PORTS).copied().collect()
 }
 
 pub(crate) fn cmd_build(mode: BuildMode) -> R<()> {
@@ -96,6 +100,7 @@ pub(crate) fn cmd_build(mode: BuildMode) -> R<()> {
         for prog in TEST_CRATE_PROGRAMS {
             build_userspace_bin(prog, None)?;
         }
+        crate::ports::cmd_ports()?;
     }
     // `None` in every mode: a feature flag nothing reads would still make the two builds' bytes
     // differ.

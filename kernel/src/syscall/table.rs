@@ -226,26 +226,10 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             crate::arch::debug_exit(a0 as u32);
             KError::Unsupported.as_isize()
         }
-        SYS_PROCESS_EXIT => sys_process_exit(a0 as i32),
+        SYS_PROCESS_EXIT => sys_process_exit(a0 as i32, a1).as_isize(),
         SYS_THREAD_EXIT => sys_thread_exit(a0 as i32),
         _ => KError::Unsupported.as_isize(),
     }
-}
-
-/// `sys_process_exit(status)` — terminate the calling **process** with `status`: its other threads
-/// end themselves, and the last out sends `ChildExited { pid, Normal(status) }` to the parent's
-/// notification channel (if any). Never returns.
-fn sys_process_exit(status: i32) -> ! {
-    // **Close our own handle table first, in syscall context** (no locks held, free to allocate
-    // and drop): `exit_process` takes `SCHED` and never returns, so dropping there is forbidden.
-    // An IPC endpoint's last reference nulls its peer, so this makes `PeerClosed` prompt. The
-    // reaper closes this pid again once the last thread is out, taking anything a sibling still
-    // mid-syscall installed.
-    if let Some((pid, _tid)) = crate::sched::current_pid_tid() {
-        let n = crate::handle::global::close_all_owned_by(pid);
-        crate::sched::EXIT_CLOSED.fetch_add(n as u64, core::sync::atomic::Ordering::Relaxed);
-    }
-    crate::sched::exit_process(ExitStatus { kind: ExitKind::Normal as u32, code: status })
 }
 
 /// `sys_process_terminate(process)` — **ask** a process to exit (§11h).
@@ -1273,7 +1257,7 @@ mod wait;
 use fill::complete_read_range_reply;
 use listing::sys_ns_enumerate;
 use memory::{sys_memory_create, sys_memory_map, sys_memory_unmap};
-use spawn::sys_process_spawn;
+use spawn::{sys_process_exit, sys_process_spawn};
 use submit::sys_io_submit;
 use thread::*;
 use time::*;

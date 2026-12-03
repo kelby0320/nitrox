@@ -1,4 +1,5 @@
-//! `sys_process_spawn`: a child process from an image, and the handles it starts with.
+//! `sys_process_spawn` and `sys_process_exit`: a child process from an image, the handles it starts
+//! with, and a process's end.
 
 use super::*;
 use crate::libkern::KVec;
@@ -135,4 +136,23 @@ pub(super) fn image_bytes(img: &ObjectRef) -> Result<KVec<u8>, KError> {
     }
     image_fits(mo.size())?;
     mo.copy_to_kvec().map_err(|_| KError::OutOfMemory)
+}
+
+/// `sys_process_exit(status, kind)` — end the calling **process**, read as `kind`: `Normal`, or
+/// `Crashed` for a fault or an abort; `Killed`, a supervisor's to say, and any other kind are refused,
+/// the only return. The last thread out sends `ChildExited { pid, status }` to the parent.
+pub(super) fn sys_process_exit(status: i32, kind: u64) -> KError {
+    let kind = match kind {
+        k if k == ExitKind::Normal as u64 => ExitKind::Normal,
+        k if k == ExitKind::Crashed as u64 => ExitKind::Crashed,
+        _ => return KError::InvalidArgument,
+    };
+    // **Close our own handles here, in syscall context**: `exit_process` holds `SCHED` and never
+    // returns, so nothing may drop there. This makes `PeerClosed` prompt; the reaper closes the pid
+    // again for whatever a sibling installed meanwhile.
+    if let Some((pid, _tid)) = crate::sched::current_pid_tid() {
+        let n = crate::handle::global::close_all_owned_by(pid);
+        crate::sched::EXIT_CLOSED.fetch_add(n as u64, core::sync::atomic::Ordering::Relaxed);
+    }
+    crate::sched::exit_process(ExitStatus { kind: kind as u32, code: status })
 }

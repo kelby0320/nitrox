@@ -76,7 +76,11 @@ exception-channel priority chain.
   parent blocked in `sys_wait` wakes promptly. The process's **last** thread out
   fires it: `sys_thread_exit` from that thread, or, after a `sys_process_exit`,
   whichever of the siblings it set on their way to end leaves last, with the
-  status `sys_process_exit` recorded.
+  status `sys_process_exit` recorded. A process ends itself `Normal` or
+  `Crashed` (`sys_process_exit`'s kind): a `std` program does the second on a
+  panic or an abort, `CRASH_ABORTED` its code, and when its runtime thread hears
+  one of its threads faulted, the exception's kind its code. A page fault, a run
+  into a stack's guard among them, is a `SegFault`: nothing sends `StackOverflow`.
 - **Deferred to Phase 2:** `PeerClosed` is produced (IPC slice); the debugger
   extras (`ResumeSkip` / `ModifyAndResume`, the 30 s auto-terminate timeout, the
   debugger exception-channel priority chain) and per-process queue-capacity

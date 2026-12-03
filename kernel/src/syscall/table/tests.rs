@@ -8,6 +8,7 @@ use crate::object::Process;
 
 mod acting;
 mod authority;
+mod exits;
 mod installs;
 mod joins;
 mod numbers;

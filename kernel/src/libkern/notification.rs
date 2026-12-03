@@ -75,6 +75,10 @@ pub enum FaultKind {
     UnknownFault = 0xFFFF_FFFF,
 }
 
+/// The `code` of an [`ExitKind::Crashed`] end a program chose itself, aborting, as `std`'s `abort`
+/// and its panics do: the exception range's last value, which no notification takes.
+pub const CRASH_ABORTED: i32 = 0x01FF;
+
 /// How a process/thread ended (the `kind` of an [`ExitStatus`]); the `ChildExited` ABI.
 #[repr(u32)]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -83,7 +87,8 @@ pub enum ExitKind {
     Normal = 0,
     /// Terminated by a supervisor; signal-equivalent in `code`.
     Killed = 1,
-    /// Crashed on a fault; the fault kind is in `code`.
+    /// Crashed: on a fault, the exception's kind in `code`, or by aborting, [`CRASH_ABORTED`]. A
+    /// supervisor's `Terminate` of a faulted thread passes its own `code`.
     Crashed = 2,
 }
 
@@ -225,12 +230,12 @@ mod tests {
 
     #[test]
     fn child_exited_writes_spec_offsets() {
-        let n = Notification::child_exited(42, ExitStatus { kind: ExitKind::Crashed as u32, code: -7 });
+        let n = Notification::child_exited(42, ExitStatus { kind: ExitKind::Crashed as u32, code: CRASH_ABORTED });
         let b = n.as_bytes();
         assert_eq!(u32::from_le_bytes(b[0..4].try_into().unwrap()), KIND_CHILD_EXITED);
         assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()), 42);
         assert_eq!(u32::from_le_bytes(b[8..12].try_into().unwrap()), ExitKind::Crashed as u32);
-        assert_eq!(i32::from_le_bytes(b[12..16].try_into().unwrap()), -7);
+        assert_eq!(i32::from_le_bytes(b[12..16].try_into().unwrap()), 0x01FF);
         assert!(!n.is_exception());
     }
 

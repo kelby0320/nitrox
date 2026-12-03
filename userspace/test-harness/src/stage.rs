@@ -430,6 +430,9 @@ const EXIT_WAITING: u64 = 0x4558_0001;
 const EXIT_RUNNING: u64 = 0x4558_0002;
 const EXIT_ALONE: u64 = 0x4558_0003;
 const EXIT_SPAWNING: u64 = 0x4558_0004;
+const EXIT_CRASHED: u64 = 0x4558_0005;
+/// The code `EXIT_CRASHED`'s child crashes with, its parent's to find.
+const CRASHED_CODE: i32 = 0x4352;
 
 /// The handle an exit child's second thread uses: a channel to wait on, or a counter's address.
 static EXIT_HANDLE: AtomicU64 = AtomicU64::new(0);
@@ -582,6 +585,7 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
         EXIT_RUNNING => exit_running(start.take_handle0()),
         EXIT_ALONE => exit_alone(),
         EXIT_SPAWNING => exit_spawning(start.take_handle0()),
+        EXIT_CRASHED => libos::crash(CRASHED_CODE),
         TLS_OWN => tls_children::own(start.take_handle0()),
         TLS_LOADER => tls_children::loader(start.take_handle0()),
         TLS_SPINNER => tls_children::spinner(start.take_handle0()),

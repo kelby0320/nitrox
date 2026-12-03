@@ -87,7 +87,10 @@ const ABI_FAMILIES: &[AbiFamily] = &[
         kernel_file: "kernel/src/libkern/input.rs",
         user_files: &["userspace/libkern/src/abi.rs"],
         shape: AbiShape::U16Const,
-        one_sided: &[("THREAD_END_HELD", "an exit status, not an input code; paired in ABI_PAIRS")],
+        one_sided: &[
+            ("THREAD_END_HELD", "an exit status, not an input code; paired in ABI_PAIRS"),
+            ("CRASH_ABORTED", "a crash's exit code, not an input code; paired in ABI_PAIRS"),
+        ],
         closed: Some(""),
     },
     AbiFamily {
@@ -224,6 +227,10 @@ const ABI_PAIRS: &[(&str, &str, &str, &str)] = &[
     ("kernel/src/rsproto.rs", "TOUCH_BY_ID_LEN", "userspace/librsproto/src/file.rs", "TOUCH_REQUEST_LEN"),
     ("kernel/src/object/namespace.rs", "NS_SUBTREE_BASE_MAX", "userspace/libusers/src/lib.rs", "HOME_MAX"),
     ("kernel/src/arch/x86_64/abi.rs", "USER_VIRT_END", "userspace/libkern/src/abi.rs", "USER_VIRT_END"),
+    ("kernel/src/libkern/notification.rs", "CRASH_ABORTED", "userspace/libkern/src/abi.rs", "CRASH_ABORTED"),
+    ("kernel/src/libkern/notification.rs", "ExitKind::Normal", "userspace/libkern/src/abi.rs", "EXIT_NORMAL"),
+    ("kernel/src/libkern/notification.rs", "ExitKind::Killed", "userspace/libkern/src/abi.rs", "EXIT_KILLED"),
+    ("kernel/src/libkern/notification.rs", "ExitKind::Crashed", "userspace/libkern/src/abi.rs", "EXIT_CRASHED"),
 ];
 
 /// What a file declares in one shape: each value read, and each name whose value was not.
@@ -342,6 +349,13 @@ fn parse_int(s: &str) -> Option<i128> {
 }
 
 fn extract_named(text: &str, want: &str) -> Option<i128> {
+    if let Some((ty, variant)) = want.split_once("::") {
+        let body = text.split_once(&format!("enum {ty} {{"))?.1.split_once('}')?.0;
+        return body.lines().find_map(|line| {
+            let (name, value) = line.trim().split_once('=')?;
+            (name.trim() == variant).then(|| parse_int(value.trim().trim_end_matches(',')))?
+        });
+    }
     for line in text.lines() {
         let t = line.trim();
         let rest = t.strip_prefix("pub ").unwrap_or(t);
@@ -552,6 +566,16 @@ fn check_kerror_decode_table(root: &Path) -> Result<usize, Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pair_names_an_enums_variant_as_type_and_variant() {
+        let text = "/// doc\npub enum Kind {\n    /// one\n    Normal = 0,\n    CrashedLater = 5,\n    Crashed = 2,\n}\nconst Crashed: u32 = 9;\n";
+        assert_eq!(extract_named(text, "Kind::Crashed"), Some(2), "by its whole name, not one it begins");
+        assert_eq!(extract_named(text, "Kind::Normal"), Some(0));
+        assert_eq!(extract_named(text, "Kind::Killed"), None, "no such variant");
+        assert_eq!(extract_named(text, "Other::Normal"), None, "no such enum");
+        assert_eq!(extract_named(text, "Crashed"), Some(9), "a plain name is a constant's");
+    }
 
     fn family(one_sided: &'static [(&'static str, &'static str)]) -> AbiFamily {
         AbiFamily {

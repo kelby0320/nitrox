@@ -3,4 +3,4 @@
 # configuration of ours: the target spec carries the link.
 [workspace]
 resolver = "3"
-members = ["hello"]
+members = ["std-hello", "std-panic", "std-overflow", "std-stop"]

@@ -327,6 +327,8 @@ version = "0.1.0"
 dependencies = [
  "libkern",
  "libos",
+ "rustc-std-workspace-alloc",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]

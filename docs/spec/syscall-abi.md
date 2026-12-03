@@ -478,14 +478,19 @@ Creates a new thread in the **calling process** and returns a `Thread` handle (`
 ```rust
 fn sys_thread_exit(status: i32) -> !
 ```
-Exits the **calling thread** with `status`. A `ChildExited { pid, Normal(status) }` fires to the parent's notification channel only if this was the process's last thread (sibling threads keep the process alive); after a `sys_process_exit` by another of its threads, its `status` is that call's, not this one's. Does not return. (Syscall number `18`.)
+Exits the **calling thread** with `status`. A `ChildExited { pid, Normal(status) }` fires to the parent's notification channel only if this was the process's last thread (sibling threads keep the process alive); after a `sys_process_exit` by another of its threads, its `status` and kind are that call's, not this one's. Does not return. (Syscall number `18`.)
 
 **A thread's end signals its `Thread` handle in `sys_wait`**, however it ends: this call, `sys_process_exit` (by it, or by a sibling, which ends it on its way back to ring 3), or a supervisor's `Terminate` of it suspended on a fault. A thread suspended on a fault has not ended. The signal is given under the scheduler hold the thread leaves its CPU in, past its last instruction in ring 3 and its last touch of its process's memory, so **a joiner may unmap the thread's stack the moment its wait returns**. Its exit status is not reported there.
 
 ```rust
-fn sys_process_exit(status: i32) -> !
+fn sys_process_exit(status: i32, kind: u64) -> isize
 ```
-Exits the **calling process** with `status`: the kernel closes the process's handles, records `status` (a second `sys_process_exit` racing the first exits with the first's), and sets every other thread of the process on its way to end: a blocked one is woken and its `sys_wait` never returns to it, a suspended one is resumed to terminate, and one running on another CPU is stopped by an interrupt. Each ends on its way back to ring 3, so whatever it held is let go. The last thread out delivers `ChildExited { pid, Normal(status) }` to the parent's notification channel (if any), and the process is reaped (freeing its address space). Does not return. (Syscall number `16`.)
+Exits the **calling process** with `status`, its end read as `kind`: `Normal` (`0`), or `Crashed`
+(`2`) for a program that ends itself on a fault or an abort, `status` then the exception's kind or
+`CRASH_ABORTED` (`0x01FF`, `notification-format.md`). `kind` is read whole, all 64 bits, as
+`sys_exception_resume`'s disposition is. `Killed` (`1`) is a supervisor's to say; it
+and any other kind are `InvalidArgument`, returned with nothing ended, the only way this call
+returns. Otherwise the kernel closes the process's handles, records `status` (a second `sys_process_exit` racing the first exits with the first's), and sets every other thread of the process on its way to end: a blocked one is woken and its `sys_wait` never returns to it, a suspended one is resumed to terminate, and one running on another CPU is stopped by an interrupt. Each ends on its way back to ring 3, so whatever it held is let go. The last thread out delivers `ChildExited { pid, kind(status) }` to the parent's notification channel (if any), and the process is reaped (freeing its address space). Does not return. (Syscall number `16`.)
 
 **A thread's CPUs are set when it is made** (`ThreadArgs::cpu_affinity`, `sys_thread_create`), and
 nothing changes them after (`TODO(thread-affinity)`).

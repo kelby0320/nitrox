@@ -1,0 +1,75 @@
+diff --git a/std/src/sys/args/mod.rs b/std/src/sys/args/mod.rs
+index 2659750..eb9c50b 100644
+--- a/std/src/sys/args/mod.rs
++++ b/std/src/sys/args/mod.rs
+@@ -7,6 +7,7 @@
+     target_family = "windows",
+     target_os = "hermit",
+     target_os = "motor",
++    target_os = "nitrox",
+     target_os = "uefi",
+     target_os = "wasi",
+     target_os = "xous",
+@@ -33,6 +34,10 @@ cfg_select! {
+         mod motor;
+         pub use motor::*;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use nitrox::*;
++    }
+     target_os = "uefi" => {
+         mod uefi;
+         pub use uefi::*;
+diff --git a/std/src/sys/env/mod.rs b/std/src/sys/env/mod.rs
+index 8985651..b719aa9 100644
+--- a/std/src/sys/env/mod.rs
++++ b/std/src/sys/env/mod.rs
+@@ -6,6 +6,7 @@
+     target_family = "unix",
+     target_os = "hermit",
+     target_os = "motor",
++    target_os = "nitrox",
+     all(target_vendor = "fortanix", target_env = "sgx"),
+     target_os = "solid_asp3",
+     target_os = "uefi",
+@@ -31,6 +32,10 @@ cfg_select! {
+         mod motor;
+         pub use motor::*;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use nitrox::*;
++    }
+     all(target_vendor = "fortanix", target_env = "sgx") => {
+         mod sgx;
+         pub use sgx::*;
+diff --git a/std/src/sys/exit.rs b/std/src/sys/exit.rs
+index c4fa3af..6f8338e 100644
+--- a/std/src/sys/exit.rs
++++ b/std/src/sys/exit.rs
+@@ -101,6 +101,9 @@ pub fn exit(code: i32) -> ! {
+         target_os = "motor" => {
+             moto_rt::process::exit(code)
+         }
++        target_os = "nitrox" => {
++            libos::exit(code)
++        }
+         all(target_vendor = "fortanix", target_env = "sgx") => {
+             crate::sys::pal::abi::exit_with_code(code as _)
+         }
+diff --git a/std/src/sys/stdio/mod.rs b/std/src/sys/stdio/mod.rs
+index 86d0f3f..adaef28 100644
+--- a/std/src/sys/stdio/mod.rs
++++ b/std/src/sys/stdio/mod.rs
+@@ -17,6 +17,10 @@ cfg_select! {
+         mod motor;
+         pub use motor::*;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use nitrox::*;
++    }
+     target_os = "solid_asp3" => {
+         mod solid;
+         pub use solid::*;

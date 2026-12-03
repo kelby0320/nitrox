@@ -3,7 +3,9 @@
 **Status:** Built. Userspace builds on the pinned nightly. Programs that use `std` build on our own
 toolchain, `nitrox`, which `cargo xtask toolchain` has assembled since 2026-12-02 (Phase 7 Part
 B.1). Its `std` builds for `x86_64-unknown-nitrox`, and a program links with it, since 2026-12-03
-(Part B.2); no program using it starts yet, which is Part B.3's.
+(Part B.2), and since 2026-12-03 (Part B.3) such a program starts, prints, ends, and crashes as a
+crash, which boot-probe runs four of to see. Files, stdin, time, threads and processes are Parts C
+and D's.
 
 ## What builds what
 
@@ -30,8 +32,8 @@ programs build on the pinned nightly with its `rust-src` library patched.
 - **`tools/std/`** holds the patch. Under `patches/` is one `git diff` per change against the pinned
   nightly's `library/`, applied in order of name. Under `library/` are new files, copied whole over
   the library after the diffs: the platform layer (below).
-- **`std` depends on five of our crates**, `libkern`, `libheap`, `libos`, `librsproto` and `libfs`,
-  each built with its `rustc-dep-of-std` feature. The assembly copies them from `userspace/` into
+- **`std` depends on six of our crates**, `libkern`, `libheap`, `libos`, `librsproto`, `libfs` and
+  `libstream`, each built with its `rustc-dep-of-std` feature. The assembly copies them from `userspace/` into
   the library's `nitrox/`, where the patched manifest names them, and `std`'s build resolves them
   with no change to its lockfile (`userspace/CLAUDE.md`, *What `std` stands on*).
 - **`cargo xtask toolchain`** assembles `tools/build-cache/toolchain/`, checks it, and links it
@@ -47,9 +49,8 @@ programs build on the pinned nightly with its `rust-src` library patched.
     with `GIT_CEILING_DIRECTORIES` so it finds none; the files are the proof. A patch with no
     `diff --git` header names no file, and is refused.
   - **A stamp of what it is made from**: the channel, the stock toolchain's installed components,
-    `toolchain.rs` itself, every file in `tools/std/`, and the five crates'. A run with none changed
-    does nothing
-    more than check and link. An assembly is built beside the last and swapped in by renames, so
+    `toolchain.rs` itself, every file in `tools/std/`, and the six crates'. A run with none changed
+    does nothing more than check and link. An assembly is built beside the last and swapped in by renames, so
     `toolchain` is always one whole assembly, or for an instant none; what a killed run left is
     cleared first.
   - **Its `rustc` must report its own sysroot** before it is linked, asked without the inherited
@@ -73,17 +74,40 @@ programs build on the pinned nightly with its `rust-src` library patched.
 
 | Module | `nitrox`'s | Through |
 |---|---|---|
-| `pal` | `pal/nitrox/`: `init`, `cleanup`, `abort_internal`, `unsupported` | no start yet: `TODO(std-start)` |
+| `pal` | `pal/nitrox/`: `_start` (`start.rs`, below), and `abort_internal` a crash | `libos::crash(CRASH_ABORTED)`: a panic's end too |
 | `sync`: mutex, condvar, rwlock, once, thread parking | `std`'s futex arms | `pal/nitrox/futex.rs`: `libos::word::{wait, wake}` (A.2) |
 | `alloc` | `alloc/nitrox.rs` | `libheap::Heap`, the engine every program's heap is |
 | `io::error` | `io/error/nitrox.rs`: a code is a `KError`'s wire value | its kind is `libos::Error::kind()`'s |
 | `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | the thread's end will run the destructors |
 | `random` | `std`'s `unsupported` arm | `fill_bytes` panics: `TODO(std-random)` |
+| `args`, `env` | `args/nitrox.rs`, `env/nitrox.rs` | the setup message's `argv` and environment, as strings (`libstream::setup::environment_strings`); `set_var` changes this copy |
+| `stdio` | `stdio/nitrox.rs`: stdout and stderr raw bytes, a message a write | the stage's channels, through `libstream`'s `IpcPort`; stdin reads nothing yet, `TODO(std-stdin)`; a panic's message on stderr |
+| `exit` | `libos::exit` | `std::process::exit`, and `main`'s return |
 
-Every other module takes `std`'s catch-all, `unsupported`: files, processes, stdio, arguments, the
-environment and time answer `Unsupported`, or nothing, until Parts B.3 and D. A futex wait whose
-deadline cannot be read times out; one the kernel refuses reads as a wake, so the lock looks at its
-word again.
+Every other module takes `std`'s catch-all, `unsupported`: files, processes, threads and time answer
+`Unsupported`, or nothing, until Parts C and D. A futex wait whose deadline cannot be read times
+out; one the kernel refuses reads as a wake, so the lock looks at its word again.
+
+### A program's start
+
+The target's link script makes `_start` the entry, and `std` defines it (`pal/nitrox/start.rs`):
+
+1. **A runtime thread**, first, so a fault in anything after it ends the program; one that cannot
+   start, or cannot wait, ends it crashed. It is the notification queue's one reader
+   (`libos::Notice`): asked to stop, it ends the process `Normal` `0`, as a native stage asked to
+   stop does; told one of its threads faulted, which leaves that thread suspended, it ends the
+   process `Crashed`, the exception's kind its code. It has no TLS block, and runs only `libos`,
+   which reads none. A `ChildExited` it drops, until D.6 routes one to its `Child`.
+2. **The main thread's TLS block**, made by `libos::tls` from the program's `PT_TLS`, which the
+   program headers loaded at `__ehdr_start` name: the template copied to end `size`, rounded up to
+   its alignment, below the thread pointer, where the linker reaches it, the rest zero, and at the
+   pointer a word holding itself, as x86-64 lays a block out. The block lives as long as the process.
+3. **The setup message**, when `arg0` says one is pending: its arguments, environment, stdout and
+   stderr kept for the arms above. One that cannot be read ends the program crashed.
+4. **`main`**, rustc's around the program's `fn main`, whose return is the exit.
+
+Every program `std` links carries the `stdio: bytes` note ([`program-notes.md`](../spec/program-notes.md)),
+read once from `_start` so it is linked.
 
 ## Ports
 
@@ -99,7 +123,13 @@ a segment's file bytes, at its own offset. The loader's bounds are mirrored in `
 test holds them to the kernel's source. The ports are the workspace's `members`. CI runs it after
 the toolchain step; from a clean target it takes about twenty seconds.
 
-**Without an entry, lld keeps nothing**: a `std` program with no `_start` linked to an empty image,
-`std` and its crates collected away, so `ports/hello` declares its own `_start` until the platform
-layer starts programs (`TODO(std-start)`). It counts a thread-local and prints a line, and is linked,
-not run.
+It also requires the `stdio: bytes` note of each. **Without an entry, lld keeps nothing**: a `std`
+program with no `_start` linked to an empty image, `std` and its crates collected away.
+
+**The test ports**, `std-hello`, `std-panic`, `std-overflow` and `std-stop`, are staged into the test
+image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
+ports` first. boot-probe runs each as a stage (`std_programs.rs`): `std-hello` prints its arguments,
+its environment and a thread-local starting at 100, then returns 72 from `main`; `std-panic` says
+why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs into its stack's guard and
+ends `Crashed` on the segment fault, which is how the kernel reports every page fault; and
+`std-stop`, parked for ever, ends `Normal` `0` once asked to stop.

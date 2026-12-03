@@ -34,7 +34,7 @@ Discriminants are 32-bit, organized into 256-value ranges per category:
 | Range | Category | Purpose |
 |---|---|---|
 | `0x0000` – `0x00FF` | Reserved | `Unknown` (forward-compat fallback) |
-| `0x0100` – `0x01FF` | Hardware exceptions | Faults caused by user code |
+| `0x0100` – `0x01FE` | Hardware exceptions | Faults caused by user code; `0x01FF` is no notification's, but `CRASH_ABORTED`, an abort's crash code beside the exceptions' |
 | `0x0200` – `0x02FF` | Process lifecycle | Child exits, peer disconnects |
 | `0x0300` – `0x03FF` | External | Termination requests, user-initiated events |
 | `0x0400` – `0x04FF` | Resource | Handle invalidation, resource-related events |
@@ -42,7 +42,7 @@ Discriminants are 32-bit, organized into 256-value ranges per category:
 | `0x0600` – `0xFEFF` | Reserved | Future categories |
 | `0xFF00` – `0xFFFF` | Vendor | Project-specific or experimental |
 
-Adding a new variant within an existing category uses a new value in that category's range. Adding a new category uses a fresh range.
+Adding a new variant within an existing category uses a new value in that category's range. Adding a new category uses a fresh range. **`0x01FF` stays free of every notification**: a crash's code is an exception's kind or `CRASH_ABORTED`, and the two must not meet.
 
 ## Variant catalog
 
@@ -89,6 +89,9 @@ StackOverflow {
 } = 0x0103,
 ```
 
+**`StackOverflow` is defined and never sent**: the kernel reports every page fault as a `SegFault`,
+a run into a stack's guard page among them.
+
 `FaultKind`:
 ```rust
 #[repr(u32)]
@@ -129,9 +132,16 @@ pub struct ExitStatus {
 pub enum ExitKind {
     Normal  = 0,  // exit code in `code`
     Killed  = 1,  // termination signal-equivalent in `code`
-    Crashed = 2,  // fault kind in `code`
+    Crashed = 2,  // what crashed it in `code`, below
 }
+
+pub const CRASH_ABORTED: i32 = 0x01FF;
 ```
+
+A process ends itself `Normal` or `Crashed` (`sys_process_exit`, `syscall-abi.md`). A crash's `code`
+is the kind of the exception that crashed it (`0x0100` range, above) when a fault did, or
+`CRASH_ABORTED` when the program aborted itself, as `std`'s `abort` and its panics do. A
+supervisor's `Terminate` of a faulted thread passes the `code` it chooses.
 
 ### External (`0x0300` range)
 
