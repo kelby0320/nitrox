@@ -11,10 +11,13 @@ use libstream::setup::{environment_strings, receive_setup, setup_is_pending};
 use crate::ffi::OsString;
 use crate::sync::{Mutex, OnceLock};
 
-/// What the program was handed: its arguments, its environment, its stdout and its stderr.
+/// The arguments the setup message brought.
 pub(crate) static ARGS: OnceLock<Vec<OsString>> = OnceLock::new();
+/// The environment it brought, as strings, which `set_var` changes.
 pub(crate) static ENV: Mutex<Vec<(OsString, OsString)>> = Mutex::new(Vec::new());
+/// The stage's stdout, `None` if it was handed none.
 pub(crate) static STDOUT: Mutex<Option<IpcPort>> = Mutex::new(None);
+/// The stage's stderr, likewise.
 pub(crate) static STDERR: Mutex<Option<IpcPort>> = Mutex::new(None);
 
 const RUNTIME_STACK: usize = 16 * 1024;
@@ -35,11 +38,18 @@ struct Note {
 #[unsafe(link_section = ".note.nitrox.stdio")]
 static STDIO_NOTE: Note = Note { namesz: 7, descsz: 5, kind: 1, name: *b"Nitrox\0\0", desc: *b"bytes\0\0\0" };
 
+/// The program's entry, which the target's link script names: the kernel's bootstrap registers in.
 #[unsafe(no_mangle)]
 pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
     unsafe extern "C" {
         static __ehdr_start: u8;
         fn main(argc: i32, argv: *const *const u8) -> i32;
+    }
+    // SAFETY: the kernel's bootstrap registers, read once, here.
+    let mut start = unsafe { Start::from_registers(rdi, rsi, rdx, rcx) };
+    // First, so a fault in anything after it ends the program.
+    if let Some(notify) = start.notify.take() {
+        start_runtime(notify);
     }
     // SAFETY: the link script loads this program's ELF and program headers where `__ehdr_start` is.
     if let Some(template) = unsafe { libos::tls::Template::of_program(&raw const __ehdr_start) } {
@@ -50,14 +60,9 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
             libos::crash(CRASH_ABORTED);
         }
     }
-    // SAFETY: the kernel's bootstrap registers, read once, here.
-    let mut start = unsafe { Start::from_registers(rdi, rsi, rdx, rcx) };
     // SAFETY: a field of a static; reading it is what links the note into every program.
     unsafe { core::ptr::read_volatile(&raw const STDIO_NOTE.kind) };
     take_setup(&mut start);
-    if let Some(notify) = start.notify.take() {
-        start_runtime(notify);
-    }
     // SAFETY: the program's `main`, which rustc makes around its `fn main`.
     let code = unsafe { main(0, core::ptr::null()) };
     libos::exit(code)
@@ -82,12 +87,12 @@ fn take_setup(start: &mut Start) {
     let _ = endpoint.map(Handle::into_raw);
 }
 
+/// Start the runtime thread, or end the program crashed: one that ran without it would ignore a stop,
+/// and a fault would leave its thread suspended, the program never ending.
 fn start_runtime(notify: Handle<Notify, Only>) {
-    let Ok(stack) = libos::thread::Stack::new(RUNTIME_STACK) else { return };
-    let raw = notify.into_raw();
-    if libos::thread::start(runtime, stack, raw.0).is_err() {
-        // SAFETY: the handle `into_raw` let go of, which the thread never started to take.
-        drop(unsafe { Handle::<Notify, Only>::from_raw(raw, Rights::WAIT) });
+    let Ok(stack) = libos::thread::Stack::new(RUNTIME_STACK) else { libos::crash(CRASH_ABORTED) };
+    if libos::thread::start(runtime, stack, notify.into_raw().0).is_err() {
+        libos::crash(CRASH_ABORTED);
     }
 }
 
@@ -99,7 +104,7 @@ extern "C" fn runtime(_: u64, _: u64, _: u64, raw: u64) -> ! {
     loop {
         let mut set = WaitSet::<1>::new();
         if set.add(&notify).is_err() || set.wait(Deadline::NEVER).is_err() {
-            libos::thread::exit(0);
+            libos::crash(CRASH_ABORTED);
         }
         while let Ok(Some(n)) = notify.recv() {
             match Notice::of(&n) {

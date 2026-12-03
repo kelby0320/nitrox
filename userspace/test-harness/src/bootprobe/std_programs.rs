@@ -3,7 +3,7 @@
 
 use super::*;
 use alloc::sync::Arc;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use libkern::KError;
 use libkern::abi::{CRASH_ABORTED, EXIT_CRASHED, EXIT_NORMAL, KIND_SEG_FAULT};
 use libos::{Notice, Notify, Spawn};
@@ -18,6 +18,7 @@ struct Ran {
     closed: bool,
     end: Option<(u32, i32)>,
     ours: bool,
+    exits: Vec<(u32, i32)>,
 }
 
 /// Run `path` as a stage, reading stdout and stderr until both close, asking it to stop once stdout
@@ -60,18 +61,23 @@ fn run(
             [(open[0], &out), (open[1], &err)].into_iter().filter(|w| w.0).try_for_each(|w| set.add(w.1).map(|_| ()));
         let _ = set.wait(Deadline::at(deadline.min(clock_ns() + 50 * MS)));
     }
-    let (end, found) = (Cell::new(None), Cell::new(false));
-    words::until(10_000, || {
+    let (exits, found) = (RefCell::new(Vec::new()), Cell::new(false));
+    let take = || {
         while let Ok(Some(n)) = notify.recv() {
             if let Notice::ChildExited { kind, code, .. } = Notice::of(&n) {
-                end.set(Some((kind, code)));
+                exits.borrow_mut().push((kind, code));
                 found.set(found.get() || ours(kind, code));
             }
         }
         found.get()
-    });
-    let [out, err] = written;
-    Some(Ran { out, err, closed: !open.iter().any(|&o| o), end: end.get(), ours: found.get() })
+    };
+    // A moment past its own exit, so a second one, which a run ends with none of, is seen.
+    if words::until(10_000, take) {
+        words::until(200, || take() && false);
+    }
+    let (exits, [out, err]) = (exits.into_inner(), written);
+    let end = exits.last().copied();
+    Some(Ran { out, err, closed: !open.iter().any(|&o| o), end, ours: found.get(), exits })
 }
 
 /// A failure, with what the program wrote and how it ended.
@@ -174,7 +180,7 @@ pub(super) fn a_std_program_asked_to_stop_stops_test(root: Root<'_>, notify: Opt
     match () {
         _ if ran.out != waiting => failed(WHAT, b"it did not say it was waiting", &ran),
         _ if !ran.closed => failed(WHAT, b"it had not ended in 10 s of being asked", &ran),
-        _ if !ran.ours => failed(WHAT, b"no normal exit with 0", &ran),
+        _ if ran.exits != [(EXIT_NORMAL, 0)] => failed(WHAT, b"not one normal exit with 0 alone", &ran),
         _ => words::verdict_line(WHAT, None),
     }
 }

@@ -39535,18 +39535,22 @@ feature without `core` fails to build it.
 
 **A process ends itself `Normal` or `Crashed`** (the maintainer's call): `sys_process_exit(code,
 kind)` takes a second argument, and `Killed`, a supervisor's to say, and any other kind are
-`InvalidArgument`, the call's one return. A crash's code is the exception's kind (`0x0100` range)
-for a fault, or `CRASH_ABORTED` (`0x01FF`) for an abort. Every native caller now passes `Normal`:
+`InvalidArgument`, the call's one return, the kind read whole as a `u64`. A crash's code is the
+exception's kind for a fault, or `CRASH_ABORTED` (`0x01FF`) for an abort, a value the notification
+spec now keeps from every notification. `abi-sync-check` pairs the exit kinds with `ExitKind`'s
+variants, which a pair may now name. Every native caller now passes `Normal`:
 `libkern::exit`'s `asm!` set only `rdi`, so the new argument would have read whatever `rsi` held,
 and a refusal returning into `noreturn` is undefined. Rejected: crashes only by fault (an abort
 trapping for the runtime thread to end, which needs that thread up and well), and a reserved range
 of normal codes every reader would have to know. `sys_process_exit` moved into the table's `spawn`
 module, as `table.rs` stood at its size entry.
 
-**`std` starts a program** (`pal/nitrox/start.rs`): the main thread's TLS block from `PT_TLS`, found
-through `__ehdr_start` (`libos::tls`, host-tested, which C.1's threads will reuse); the setup
-message's arguments, environment, stdout and stderr; a runtime thread that owns the notification
-queue; then rustc's `main`, whose return is the exit. **The runtime thread** ends the process
+**`std` starts a program** (`pal/nitrox/start.rs`): first a runtime thread that owns the
+notification queue, so a fault in anything after ends the program, and one that cannot start ends
+it crashed; the main thread's TLS block from `PT_TLS`, found through `__ehdr_start` (`libos::tls`,
+host-tested, which C.1's threads will reuse), its copy ending `size` rounded up to the template's
+own alignment below the thread pointer, where the linker reaches it; the setup message's arguments,
+environment, stdout and stderr; then rustc's `main`, whose return is the exit. **The runtime thread** ends the process
 `Normal` `0` when asked to stop, as a native stage does, and `Crashed` with the exception's kind when
 one of its threads faults; it has no TLS block and runs only `libos`, and drops a `ChildExited` until
 D.6. **An abort**, a panic's end among them, is `libos::crash(CRASH_ABORTED)`, as a trap on Nitrox

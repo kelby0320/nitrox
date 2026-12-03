@@ -64,15 +64,18 @@ impl Template {
         Template::from_headers(headers, count, entry)
     }
 
-    /// Where a block puts the thread pointer, and the bytes it takes: the copy padded to its alignment,
-    /// then the pointer's word. `None` for an alignment past a page, which a mapping's start may miss.
-    pub fn layout(&self) -> Option<(usize, usize)> {
-        let align = self.align.max(POINTER);
+    /// Where a block's copy starts, its thread pointer, and its bytes: the linker reaches the copy at
+    /// the pointer less `size` rounded up to the template's alignment, which with the pointer's word
+    /// aligns the pointer. `None` for an alignment past a page, which a mapping's start may miss.
+    pub fn layout(&self) -> Option<(usize, usize, usize)> {
+        let align = self.align.max(1);
         if !align.is_power_of_two() || align > PAGE {
             return None;
         }
-        let pointer = self.size.checked_add(align - 1)? & !(align - 1);
-        Some((pointer, pointer.checked_add(POINTER)?))
+        let below = self.size.checked_add(align - 1)? & !(align - 1);
+        let word = align.max(POINTER);
+        let pointer = below.checked_add(word - 1)? & !(word - 1);
+        Some((pointer - below, pointer, pointer.checked_add(POINTER)?))
     }
 }
 
@@ -89,12 +92,12 @@ impl Block {
     /// `template.image` names `template.image_len` readable bytes nothing writes meanwhile: the
     /// program's own template.
     pub unsafe fn new(template: &Template) -> Result<Block> {
-        let (pointer, len) = template.layout().ok_or(Error::from(KError::InvalidArgument))?;
+        let (image_at, pointer, len) = template.layout().ok_or(Error::from(KError::InvalidArgument))?;
         let object = Handle::<Memory, MapReadWrite>::create(len)?;
         let mut mapping = object.map(len)?;
         // SAFETY: as this fn's contract says.
         let image = unsafe { core::slice::from_raw_parts(template.image as *const u8, template.image_len) };
-        mapping.write_from(0, image)?;
+        mapping.write_from(image_at, image)?;
         let at = mapping.as_ptr() as u64 + pointer as u64;
         mapping.write_from(pointer, &at.to_le_bytes())?;
         Ok(Block { _object: object, mapping, pointer })

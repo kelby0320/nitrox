@@ -92,17 +92,18 @@ out; one the kernel refuses reads as a wake, so the lock looks at its word again
 
 The target's link script makes `_start` the entry, and `std` defines it (`pal/nitrox/start.rs`):
 
-1. **The main thread's TLS block**, made by `libos::tls` from the program's `PT_TLS`, which the
-   program headers loaded at `__ehdr_start` name: the template copied, the rest zero, and at the
-   thread pointer a word holding itself, as x86-64 lays a block out. The block lives as long as the
-   process.
-2. **The setup message**, when `arg0` says one is pending: its arguments, environment, stdout and
+1. **A runtime thread**, first, so a fault in anything after it ends the program; one that cannot
+   start, or cannot wait, ends it crashed. It is the notification queue's one reader
+   (`libos::Notice`): asked to stop, it ends the process `Normal` `0`, as a native stage asked to
+   stop does; told one of its threads faulted, which leaves that thread suspended, it ends the
+   process `Crashed`, the exception's kind its code. It has no TLS block, and runs only `libos`,
+   which reads none. A `ChildExited` it drops, until D.6 routes one to its `Child`.
+2. **The main thread's TLS block**, made by `libos::tls` from the program's `PT_TLS`, which the
+   program headers loaded at `__ehdr_start` name: the template copied to end `size`, rounded up to
+   its alignment, below the thread pointer, where the linker reaches it, the rest zero, and at the
+   pointer a word holding itself, as x86-64 lays a block out. The block lives as long as the process.
+3. **The setup message**, when `arg0` says one is pending: its arguments, environment, stdout and
    stderr kept for the arms above. One that cannot be read ends the program crashed.
-3. **A runtime thread**, the notification queue's one reader (`libos::Notice`): asked to stop, it ends
-   the process `Normal` `0`, as a native stage asked to stop does; told one of its threads faulted,
-   which leaves that thread suspended, it ends the process `Crashed`, the exception's kind its code.
-   It has no TLS block, and runs only `libos`, which reads none. A `ChildExited` it drops, until D.6
-   routes one to its `Child`.
 4. **`main`**, rustc's around the program's `fn main`, whose return is the exit.
 
 Every program `std` links carries the `stdio: bytes` note ([`program-notes.md`](../spec/program-notes.md)),

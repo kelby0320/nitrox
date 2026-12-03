@@ -31,15 +31,30 @@ fn the_template_is_the_non_empty_pt_tls() {
 }
 
 #[test]
-fn a_block_puts_the_pointer_past_the_copy_at_its_alignment() {
+fn a_blocks_copy_ends_where_the_linker_reaches_it_below_the_pointer() {
     let of = |size, align| Template { image: 0, image_len: 0, size, align }.layout();
-    assert_eq!(of(0x50, 8), Some((0x50, 0x58)));
-    assert_eq!(of(0x51, 8), Some((0x58, 0x60)), "rounded up to the alignment");
-    assert_eq!(of(0x51, 0), Some((0x58, 0x60)), "the pointer's word aligns it at least");
-    assert_eq!(of(0x51, 64), Some((0x80, 0x88)));
-    assert_eq!(of(0x10, PAGE), Some((PAGE, PAGE + 8)), "a page, which a mapping's start meets");
+    assert_eq!(of(0x50, 8), Some((0, 0x50, 0x58)));
+    assert_eq!(of(0x51, 8), Some((0, 0x58, 0x60)), "rounded up to the alignment");
+    assert_eq!(of(13, 1), Some((3, 16, 24)), "the copy 13 below a pointer its word aligns");
+    assert_eq!(of(13, 4), Some((0, 16, 24)), "16 below, as rounded to 4");
+    assert_eq!(of(0x51, 0), Some((7, 0x58, 0x60)), "no alignment, as 1");
+    assert_eq!(of(0x51, 64), Some((0, 0x80, 0x88)));
+    assert_eq!(of(0x10, PAGE), Some((0, PAGE, PAGE + 8)), "a page below, which a mapping's start meets");
     assert_eq!(of(0x10, 2 * PAGE), None, "past a page");
     assert_eq!(of(0x10, 24), None, "not a power of two");
+}
+
+/// **A thread-local is read where the linker put it**: byte `k` of a template of `size` at the
+/// pointer less `size` rounded to the template's alignment, which for 13 bytes aligned to 1 is 13.
+#[test]
+fn a_block_holds_a_small_aligned_template_where_the_linker_reads_it() {
+    let image: Vec<u8> = (1..=13).collect();
+    let template = Template { image: image.as_ptr() as u64, image_len: 13, size: 13, align: 1 };
+    // SAFETY: `image` is this test's and nothing writes it.
+    let block = unsafe { Block::new(&template) }.unwrap();
+    let mut read = [0u8; 13];
+    block.mapping.read_into((block.pointer() - 13 - block.mapping.as_ptr() as u64) as usize, &mut read).unwrap();
+    assert_eq!(read[..], image[..], "at %fs:-13, as rust-lld compiles a[0]");
 }
 
 #[test]

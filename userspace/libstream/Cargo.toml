@@ -5,8 +5,9 @@ edition = "2024"
 
 # `libstream` — typed structured streams (the TSM1 wire format; see
 # `docs/spec/typed-stream-format.md`). The wire core (`wire.rs`) is `core + alloc`
-# only, with **no dependencies** — so it stays transport-agnostic and host-tests
-# cleanly (`cargo test -p libstream --target <host>`), exactly like `libcrypto`.
+# only, with **no dependencies** by default — so it stays transport-agnostic and host-tests
+# cleanly (`cargo test -p libstream --target <host>`), exactly like `libcrypto`. Built for `std`,
+# it names `core` and `alloc` as `std`'s workspace provides them (`rustc-dep-of-std`).
 [dependencies]
 core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
 alloc = { version = "1.0.0", optional = true, package = "rustc-std-workspace-alloc" }

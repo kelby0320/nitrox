@@ -257,4 +257,11 @@ fn a_program_carries_the_stdio_note() {
     assert!(refused(&edited(20, b"typed")), "other words");
     assert!(with_notes(&stdio_note()[..25]).is_ok(), "only its padding cut");
     assert!(refused(&stdio_note()[..24]), "its words cut short");
+    let elsewhere = elf(
+        ET_EXEC,
+        ENTRY,
+        &[TEXT, DATA, TLS, (PT_NOTE, 4, 0x2900, 0x402900, 0, 0), (6, 4, NOTES_AT as u64, 0x402800, 28, 28)],
+    );
+    let found = check_linked(&elsewhere).unwrap_err();
+    assert!(found.contains("no `stdio: bytes` note"), "its bytes in a segment that is no note: {found}");
 }

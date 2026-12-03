@@ -76,7 +76,7 @@ pub enum FaultKind {
 }
 
 /// The `code` of an [`ExitKind::Crashed`] end a program chose itself, aborting, as `std`'s `abort`
-/// and its panics do: beside the exception kinds (`0x0100` range) a crash on a fault carries.
+/// and its panics do: the exception range's last value, which no notification takes.
 pub const CRASH_ABORTED: i32 = 0x01FF;
 
 /// How a process/thread ended (the `kind` of an [`ExitStatus`]); the `ChildExited` ABI.

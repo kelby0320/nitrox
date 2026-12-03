@@ -197,7 +197,7 @@ pub fn crash(code: i32) -> ! {
 pub enum Notice {
     /// It is asked to exit (`TerminateRequested`).
     Stop,
-    /// One of its threads faulted and is suspended: the exception's kind (`0x0100` range).
+    /// One of its threads faulted and is suspended: the exception's kind (`0x0100`–`0x01FE`).
     Fault(u32),
     /// One of its children ended.
     ChildExited {
@@ -218,7 +218,7 @@ impl Notice {
         let word = |at: usize| u32::from_le_bytes([n.body[at], n.body[at + 1], n.body[at + 2], n.body[at + 3]]);
         match n.kind {
             libkern::abi::KIND_TERMINATE_REQUESTED => Notice::Stop,
-            kind @ 0x0100..0x0200 => Notice::Fault(kind),
+            kind @ 0x0100..=0x01fe => Notice::Fault(kind),
             libkern::abi::KIND_CHILD_EXITED => {
                 Notice::ChildExited { pid: word(0), kind: word(4), code: word(8) as i32 }
             }
@@ -431,7 +431,8 @@ mod tests {
         };
         assert_eq!(at(libkern::abi::KIND_TERMINATE_REQUESTED, &[]), Notice::Stop);
         assert_eq!(at(0x0100, &[]), Notice::Fault(0x0100), "the exceptions' first");
-        assert_eq!(at(0x01ff, &[]), Notice::Fault(0x01ff), "and their last");
+        assert_eq!(at(0x01fe, &[]), Notice::Fault(0x01fe), "and their last");
+        assert_eq!(at(0x01ff, &[]), Notice::Other(0x01ff), "CRASH_ABORTED's, which no notification takes");
         assert_eq!(at(0x00ff, &[]), Notice::Other(0x00ff));
         assert_eq!(at(0x0200 + 0x10, &[]), Notice::Other(0x0210));
         let exited = at(libkern::abi::KIND_CHILD_EXITED, &[7, 2, 0x01ff]);
