@@ -8,9 +8,8 @@
 //! service-mgr keeps one end and can send a graceful `CTRL_OP_SHUTDOWN`. A requested shutdown is
 //! never restarted, even under `policy = always`.
 //!
-//! That channel is also how a child's exit is **attributed**: `KIND_CHILD_EXITED` names a pid
-//! and nothing maps a process handle to one, so the discriminator is which endpoint closed. See
-//! `TODO(child-exit-attribution)`.
+//! That channel is also how a child's exit is **attributed**: which endpoint closed, not the pid
+//! `KIND_CHILD_EXITED` names, which its handle's stat says. See `TODO(child-exit-attribution)`.
 
 #![no_std]
 #![no_main]
@@ -884,14 +883,14 @@ impl Mgr {
         }
     }
 
-    /// **Which child exited is decided by its control channel closing**, not by the
-    /// notification: `KIND_CHILD_EXITED` names a pid, and nothing maps a handle to one
-    /// (`TODO(child-exit-attribution)`). The code is taken from the notification queue in arrival
-    /// order, and **the close can come first**: `sys_process_exit` closes a child's handles
-    /// before it queues the notification, so a wake with more deaths than codes waits for the
-    /// rest, up to [`reaping::CODE_GRACE_NS`], answering resolves meanwhile. A death still without
-    /// a code is a failure. The channels in `read` are looked at, and every open one not found dead
-    /// again whenever codes come that no death found explains ([`wake::deaths`]).
+    /// **Which child exited is decided by its control channel closing**, not by the pid
+    /// `KIND_CHILD_EXITED` names (`TODO(child-exit-attribution)`). The code is taken from the
+    /// notification queue in arrival order, and **the close can come first**: `sys_process_exit`
+    /// closes a child's handles before it queues the notification, so a wake with more deaths than
+    /// codes waits for the rest, up to [`reaping::CODE_GRACE_NS`], answering resolves meanwhile. A
+    /// death still without a code is a failure. The channels in `read` are looked at, and every
+    /// open one not found dead again whenever codes come that no death found explains
+    /// ([`wake::deaths`]).
     fn poll(&mut self, ctrls: &[wake::Ctrl], read: &[usize], codes: &mut Vec<i32>) {
         let dead = wake::deaths(&mut Reaping::new(self), ctrls, read, codes);
         for i in dead {

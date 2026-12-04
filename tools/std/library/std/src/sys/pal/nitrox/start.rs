@@ -6,23 +6,30 @@ use libkern::{RawHandle, Rights};
 use libos::boot::Start;
 use libos::tls::Template;
 use libos::{Channel, Deadline, Handle, Namespace, Notice, Notify, NsReadOnly, Only, WaitSet};
-use libstream::channel::IpcPort;
 use libstream::setup::{environment_strings, receive_setup, setup_is_pending};
+use libstream::wire::Record;
 
 use crate::ffi::OsString;
 use crate::sync::atomic::{AtomicBool, Ordering};
 use crate::sync::{Mutex, OnceLock};
+use crate::sys::pipe::Stream;
 
 /// The arguments the setup message brought.
 pub(crate) static ARGS: OnceLock<Vec<OsString>> = OnceLock::new();
 /// The environment it brought, as strings, which `set_var` changes.
 pub(crate) static ENV: Mutex<Vec<(OsString, OsString)>> = Mutex::new(Vec::new());
+/// The environment as it came, typed, which a child is sent where `ENV` has not changed it.
+pub(crate) static SENT_ENV: OnceLock<Record> = OnceLock::new();
 /// The stage's stdin, fed it by the stage before or the shell; `None` if it was handed none.
-pub(crate) static STDIN: Mutex<Option<IpcPort>> = Mutex::new(None);
+pub(crate) static STDIN: Mutex<Option<Stream>> = Mutex::new(None);
 /// The stage's stdout, `None` if it was handed none.
-pub(crate) static STDOUT: Mutex<Option<IpcPort>> = Mutex::new(None);
+pub(crate) static STDOUT: Mutex<Option<Stream>> = Mutex::new(None);
 /// The stage's stderr, likewise.
-pub(crate) static STDERR: Mutex<Option<IpcPort>> = Mutex::new(None);
+pub(crate) static STDERR: Mutex<Option<Stream>> = Mutex::new(None);
+/// A second handle to each of its streams, `[stdin, stdout, stderr]`, for a child that inherits
+/// one, as a stream is lent to a read or write for as long as it waits; or why one could not be
+/// made.
+pub(crate) static INHERITED: OnceLock<[libos::Result<Option<Handle<Channel, Only>>>; 3]> = OnceLock::new();
 /// The namespace the program resolves names in, if it was given one.
 pub(crate) static ROOT: OnceLock<Handle<Namespace, NsReadOnly>> = OnceLock::new();
 /// The terminal the stage was handed, which it reads when it is fed nothing.
@@ -103,10 +110,16 @@ fn take_setup(start: &mut Start) {
     let _ = ARGS.set(setup.argv.into_iter().map(OsString::from).collect());
     let env = environment_strings(&setup.env).into_iter().map(|(k, v)| (k.into(), v.into())).collect();
     *ENV.lock().unwrap_or_else(|e| e.into_inner()) = env;
-    FED.store(setup.streams.stdin.is_some(), Ordering::Relaxed);
-    *STDIN.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stdin.map(IpcPort::owning);
-    *STDOUT.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stdout.map(IpcPort::owning);
-    *STDERR.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stderr.map(IpcPort::owning);
+    let _ = SENT_ENV.set(setup.env);
+    let streams = [setup.streams.stdin, setup.streams.stdout, setup.streams.stderr];
+    let second =
+        |h: &Option<Handle<Channel, Only>>| h.as_ref().map(|h| h.duplicate(Rights::from_bits(u64::MAX))).transpose();
+    let _ = INHERITED.set([second(&streams[0]), second(&streams[1]), second(&streams[2])]);
+    let [stdin, stdout, stderr] = streams;
+    FED.store(stdin.is_some(), Ordering::Relaxed);
+    *STDIN.lock().unwrap_or_else(|e| e.into_inner()) = stdin.map(Stream::new);
+    *STDOUT.lock().unwrap_or_else(|e| e.into_inner()) = stdout.map(Stream::new);
+    *STDERR.lock().unwrap_or_else(|e| e.into_inner()) = stderr.map(Stream::new);
     SHOWN.store(setup.streams.shown, Ordering::Relaxed);
     if let Some(terminal) = setup.terminal {
         let _ = TERMINAL.set(terminal);
@@ -125,7 +138,8 @@ fn start_runtime(notify: Handle<Notify, Only>) {
 }
 
 /// The notification queue's one reader: a stop ends the process `0`, as a native stage's does; a fault
-/// ends it crashed. **It has no TLS block**, and runs only `libos`, which reads none.
+/// ends it crashed; either asks its children to stop first. A child's end is kept for its `Child`.
+/// **It has no TLS block**, and runs only what reads none: `libos`, and `children`.
 extern "C" fn runtime(_: u64, _: u64, _: u64, raw: u64) -> ! {
     // SAFETY: the queue's handle, `start_runtime` gave this thread alone.
     let notify = unsafe { Handle::<Notify, Only>::from_raw(RawHandle(raw), Rights::WAIT) };
@@ -136,8 +150,15 @@ extern "C" fn runtime(_: u64, _: u64, _: u64, raw: u64) -> ! {
         }
         while let Ok(Some(n)) = notify.recv() {
             match Notice::of(&n) {
-                Notice::Stop => libos::exit(0),
-                Notice::Fault(kind) => libos::crash(kind as i32),
+                Notice::Stop => {
+                    super::children::stop_all(true);
+                    libos::exit(0)
+                }
+                Notice::Fault(kind) => {
+                    super::children::stop_all(false);
+                    libos::crash(kind as i32)
+                }
+                Notice::ChildExited { pid, kind, code } => super::children::ended(pid, (kind, code)),
                 _ => {}
             }
         }

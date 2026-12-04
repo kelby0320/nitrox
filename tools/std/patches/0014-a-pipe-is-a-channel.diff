@@ -1,0 +1,15 @@
+diff --git a/std/src/sys/pipe/mod.rs b/std/src/sys/pipe/mod.rs
+index 8522896..d00366f 100644
+--- a/std/src/sys/pipe/mod.rs
++++ b/std/src/sys/pipe/mod.rs
+@@ -13,6 +13,10 @@ cfg_select! {
+         mod motor;
+         pub use motor::{Pipe, pipe};
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use nitrox::{Pipe, Stream, pipe, read_both};
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::{Pipe, pipe};

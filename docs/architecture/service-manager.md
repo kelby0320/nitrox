@@ -97,17 +97,18 @@ initramfs's `etc/services.toml` until administration Part E.1c), up to
 dropped rather than truncating silently.
 
 **Which child exited is decided by the child's control channel, not by the notification.**
-`KIND_CHILD_EXITED` names a child by **pid**, and nothing maps a process handle to a pid —
-so a supervisor with two children would learn *that* one exited and never *which*
-(`TODO(child-exit-attribution)` in [deferred-decisions](../rationale/deferred-decisions.md)).
+`KIND_CHILD_EXITED` names a child by **pid**, which nothing mapped to a process handle until a
+handle's stat gave its pid (`HandleInfo.id`, 2026-12-04), so the manager was built to learn
+*which* child exited another way; moving it to the pid is
+`TODO(child-exit-attribution)` in [deferred-decisions](../rationale/deferred-decisions.md).
 Each service instead gets its own control channel; when the child dies its end is destroyed,
 and a non-blocking `sys_channel_recv` on the survivor answers `PeerClosed` rather than
 `WouldBlock`. Each pass tries every running service's channel, and the death's `ChildExited`
 is what wakes the pass (since Part E.1b; the channels themselves were waited on before). A
-handle cannot be recycled under its holder the way a pid can, so this is exact.
+handle cannot be recycled under its holder, so this is exact.
 
-The exit **code** is still taken from the notification queue in arrival order, since it
-arrives beside a pid that cannot be matched. One exit per wake — every case the system
+The exit **code** is still taken from the notification queue in arrival order, beside a pid
+the manager does not match. One exit per wake — every case the system
 produces — pairs correctly; the residual is in the deferral entry. **The close can come
 first**: `sys_process_exit` closes the child's handles before it queues `ChildExited`, so a
 wake that finds more deaths than codes waits on the notification channel for the rest, up to

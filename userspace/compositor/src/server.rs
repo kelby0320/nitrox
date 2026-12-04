@@ -433,7 +433,7 @@ mod tests {
     }
 
     fn info(object: KObjectType, size: u64) -> HandleInfo {
-        HandleInfo { rights: 0, object_type: object as u32, generation: 0, size }
+        HandleInfo { rights: 0, object_type: object as u32, generation: 0, size, id: 0 }
     }
 
     fn attach_body(window: u32, buffer: u32) -> ([u8; ATTACH_BUFFER_REQUEST_LEN], usize) {

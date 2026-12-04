@@ -85,7 +85,7 @@ gives one out once.
 | `wait` | `WaitSet<N>`, borrowing up to `N` handles or operations, and `Signalled`, which of them a wait found |
 | `ns` | a namespace's `create`, `lookup`, `start_lookup`, `copy`, `bind`, `bind_server`, `unbind`, `bindings`, `flush`, `flush_by` (a deadline) and `held` |
 | `fs` | `create`, `create_new` (refused `AlreadyExists` on a taken name), `grow`, `truncate`, `rename` and `flush`: a file by path |
-| `process` | `Spawn`, by image or by path; `exit`, and `crash`, an end its parent reads as `Crashed`; `Notice`, what a notification on the queue says to a runtime |
+| `process` | `Spawn`, by image or by path; a child's `pid`, which its `ChildExited` carries; `exit`, and `crash`, an end its parent reads as `Crashed`; `Notice`, what a notification on the queue says to a runtime |
 | `word` | `wait` on a `u32` the process's threads share, while it holds what is expected, and `wake` |
 | `tls` | `Template`, a program's `PT_TLS` read through its ELF header, whose `write_block` writes a block into memory the caller holds, and a `Block` made of it, x86-64's variant II, which `install_for_good` makes the calling thread's |
 | `thread` | `Stack`, `start` and `start_on`, a mask of CPUs, `spawn_on` and its `Joinable`'s `join`; a `Detachable`, a thread whose stack and TLS block are one mapping, joined or detached; a thread's end waited on (`ended`), the calling thread's `exit`, `yield_now` and `set_tls_base`, and a thread suspended on a fault: its `fault_registers`, and `settle`, to resume it or end it |

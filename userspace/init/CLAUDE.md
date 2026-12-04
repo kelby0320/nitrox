@@ -154,8 +154,9 @@ that spawned it, set at the spawn, so an orphan's exit reaches its dead parent's
 one reads it.
 
 **It holds no child's process handle**: each is closed as the child is spawned (libos's `spawn`
-hands back an owning handle, which init drops), since nothing maps a `ChildExited` pid to a handle,
-and a handle kept would pin an exited child's address space for the life of the machine.
+hands back an owning handle, which init drops): a handle kept would pin an exited child's address
+space for the life of the machine. So init does not pair a `ChildExited` with a child by the pid a
+handle's stat says.
 
 The reaping loop:
 

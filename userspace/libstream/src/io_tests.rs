@@ -15,6 +15,21 @@ fn end() -> Handle<Channel, Only> {
     pair().0
 }
 
+/// **A port handed on gives back its endpoint, open**: what it sends still reaches the peer.
+#[test]
+fn a_port_gives_back_its_endpoint_open() {
+    mock::reset();
+    let (a, b) = pair();
+    let raw = a.raw();
+    let end = IpcPort::owning(a).into_endpoint();
+    assert_eq!(end.raw(), raw);
+    IpcPort::owning(end).send(b"still", false).unwrap();
+    let mut msg = Msg::new();
+    b.recv(&mut msg).unwrap();
+    assert_eq!(msg.payload(), b"still");
+    assert_eq!(mock::stray_closes(), 0);
+}
+
 #[test]
 fn a_frame_sent_arrives_with_its_marker() {
     mock::reset();
@@ -173,6 +188,20 @@ fn a_setup_too_large_to_send_closes_its_handles_and_says_so() {
         send_stage_setup(&shell, StageStreams::default(), Some(terminal), &[&big], &Record::default(), Deadline::NEVER);
     assert_eq!(r, Err(WireError::SetupTooLarge));
     assert!(!mock::is_open(t));
+}
+
+/// **A setup is checked before its stage starts**, by the same encoding the send makes, at its
+/// bound: one byte under fits, one over is `SetupTooLarge`.
+#[test]
+fn a_setup_is_checked_before_its_stage_starts() {
+    let fits = |n: usize| {
+        let arg = alloc::format!("{:>n$}", "x");
+        crate::setup::stage_setup_fits(&StageStreams::default(), true, &[&arg], &Record::default())
+    };
+    let base = crate::setup::SetupPayload { argv: alloc::vec![String::new()], terminal: true, ..Default::default() };
+    let room = crate::setup::SETUP_PAYLOAD_MAX - base.encode().unwrap().len();
+    assert_eq!(fits(room), Ok(()));
+    assert_eq!(fits(room + 1), Err(WireError::SetupTooLarge));
 }
 
 /// A setup message made by hand, `extra` handles beyond the ones its payload names.

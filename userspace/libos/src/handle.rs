@@ -252,9 +252,10 @@ both!([T, M] T, M {
         self.extra
     }
 
-    /// The handle's rights, object type and size (`sys_handle_stat`); needs `INSPECT`.
+    /// The handle's rights, object type, generation, size and id (`sys_handle_stat`); needs
+    /// `INSPECT`.
     pub fn stat(&self) -> Result<HandleInfo> {
-        let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0 };
+        let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0, id: 0 };
         check(sys::handle_stat(self.raw.0, &mut info))?;
         Ok(info)
     }

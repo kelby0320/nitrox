@@ -291,8 +291,8 @@ impl KObjectType {
 
 /// User-visible handle metadata, written by `sys_handle_stat`.
 ///
-/// `#[repr(C)]` boundary type (`docs/spec/syscall-abi.md`). The two `u64`s sit at `0`/`16`
-/// and the two `u32`s pack into `8..16` — 24 bytes, 8-byte aligned, no interior padding
+/// `#[repr(C)]` boundary type (`docs/spec/syscall-abi.md`). The three `u64`s sit at `0`/`16`/`24`
+/// and the two `u32`s pack into `8..16` — 32 bytes, 8-byte aligned, no interior padding
 /// (asserted below). `owner_pid` is omitted: a process can only stat handles it owns, so
 /// reporting it back is redundant.
 ///
@@ -312,21 +312,24 @@ pub struct HandleInfo {
     pub generation: u32,
     /// The referenced object's byte size for sized resources, else `0`.
     pub size: u64,
+    /// The id the system knows the object by: a process's pid, a thread's tid; else `0`.
+    pub id: u64,
 }
-crate::libkern::pod::pod!(HandleInfo { rights, object_type, generation, size });
+crate::libkern::pod::pod!(HandleInfo { rights, object_type, generation, size, id });
 
-const _: () = assert!(core::mem::size_of::<HandleInfo>() == 24);
+const _: () = assert!(core::mem::size_of::<HandleInfo>() == 32);
 const _: () = assert!(core::mem::align_of::<HandleInfo>() == 8);
 const _: () = assert!(core::mem::offset_of!(HandleInfo, rights) == 0);
 const _: () = assert!(core::mem::offset_of!(HandleInfo, object_type) == 8);
 const _: () = assert!(core::mem::offset_of!(HandleInfo, generation) == 12);
 const _: () = assert!(core::mem::offset_of!(HandleInfo, size) == 16);
+const _: () = assert!(core::mem::offset_of!(HandleInfo, id) == 24);
 
 impl HandleInfo {
     /// Build the user-facing info from a handle's metadata snapshot. Takes primitives (not the
     /// table's `HandleStat`) so this type has no table dependency.
-    pub const fn from_stat(object_type: KObjectType, rights: Rights, generation: u32, size: u64) -> Self {
-        Self { rights: rights.bits(), object_type: object_type as u32, generation, size }
+    pub const fn from_stat(object_type: KObjectType, rights: Rights, generation: u32, size: u64, id: u64) -> Self {
+        Self { rights: rights.bits(), object_type: object_type as u32, generation, size, id }
     }
 }
 
@@ -512,16 +515,16 @@ mod tests {
     #[test]
     fn handle_info_from_stat_maps_fields() {
         let rights = Rights::DUPLICATE | Rights::INSPECT | Rights::SIGNAL;
-        let info = HandleInfo::from_stat(KObjectType::Process, rights, 0xDEAD_BEEF, 4096);
+        let info = HandleInfo::from_stat(KObjectType::Process, rights, 0xDEAD_BEEF, 4096, 77);
         assert_eq!(info.rights, rights.bits());
         assert_eq!(info.object_type, KObjectType::Process as u32);
         assert_eq!(info.generation, 0xDEAD_BEEF);
-        assert_eq!(info.size, 4096);
+        assert_eq!((info.size, info.id), (4096, 77));
     }
 
     #[test]
     fn handle_info_layout_is_stable() {
-        assert_eq!(core::mem::size_of::<HandleInfo>(), 24);
+        assert_eq!(core::mem::size_of::<HandleInfo>(), 32);
         assert_eq!(core::mem::align_of::<HandleInfo>(), 8);
         assert_eq!(core::mem::offset_of!(HandleInfo, rights), 0);
         assert_eq!(core::mem::offset_of!(HandleInfo, object_type), 8);

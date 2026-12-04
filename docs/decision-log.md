@@ -39716,3 +39716,67 @@ the unfixed kernel in both boots tried, with no probe.
 
 **Held by** host tests (both servers' exclusive create, each failing without the check; the kernel
 reading the code and forwarding its flags; libos's `create_new` over its model) and boot-probe.
+
+## 2026-12-04 — Phase 7 Part D.6: `std`'s processes
+
+**A parent pairs a child with its end by its pid, which the child's handle states** (the
+maintainer's call). `HandleInfo` gains `id`, at offset 24, making it 32 bytes: a process's pid, a
+thread's tid, else `0`; a spawn's handle gains `INSPECT`, and libos reads it as `Process::pid`.
+Rejected: a `Process` handle signalled in `sys_wait` once its process ends, its stat saying how,
+which would give exits a second path beside the notification queue; and `size` holding a pid. The
+stat moved to `table/stat.rs`, as `table.rs` stood at its size entry. `nxsh`'s
+`TODO(pipeline-stage-attribution)` has its ABI half: what is left is the shell's pairing.
+
+**`std`'s runtime thread keeps each `ChildExited` by its pid** (`pal/nitrox/children.rs`), and a
+`Child` waiting takes its own, waiting on a word the thread bumps at each end kept: two threads
+waiting on two children each get their own end, whichever comes first. A `Child` dropped unwaited
+has its end thrown away when it comes. **The runtime thread has no TLS block**, so the table takes
+`std`'s raw futex lock, not `Mutex`, whose poisoning asks whether the thread is panicking.
+
+**A child is started as the shell starts a stage**: spawned by its path, a bare name looked for
+through the child's `PATH`; with a copy of its parent's namespace (call 6), the extension that hands
+it a narrower one deferred (`TODO(std-narrower-namespace)`, the maintainer's call); its arguments,
+environment and streams in a setup message, and a sibling of the parent's terminal when it inherits
+a stdin its parent reads from the terminal. **Its environment is `std`'s strings**, but a variable
+unchanged keeps the type it came with and a list changed is split again on `:`
+(`libstream::setup::environment_record`), so a native child reads `PATH` as the list it is. An
+inherited stream is a second handle the program took to each of its streams at its start, as a
+stream itself is lent to a read or a write for as long as it waits. A file as a child's stream is
+`Unsupported`. `kill` asks, as no process is stopped from outside. `process::id` reads
+`/proc/self/status`, `0` in a namespace that binds none. `output` is `std`'s generic one.
+
+**A pipe is one end of an IPC channel** (`pipe/nitrox.rs`'s `Stream`), raw bytes a message a write,
+which stdin, stdout and stderr now are as well; `io::pipe` is a channel's two ends.
+
+**The gate is boot-probe's** `std-process`, which starts `std-child` every way: by name and by
+path, its output read, fed and read back, an environment and a directory passed, its stdout
+inherited, two at once from two threads, one that panics, one asked to stop, one printing its pid,
+one writing into a pipe of the parent's; `net` answers `Unsupported`. **The two children are waited
+on so the one that ends first ends while only the other's waiter waits**: with a `take` that
+ignored the pid, that waiter took the wrong end, `(4, 3)`; with the stat's `id` zeroed, the first
+wait never ended.
+
+**Held by** host tests (the stat's id of a process, a thread and a memory object; libos's `pid`
+over its model; `environment_record`; `IpcPort::into_endpoint`) and boot-probe.
+
+**The review's fixes** (the PR's own review, 2026-12-04):
+- **The children table owns each child's handle and never makes the runtime thread allocate**: a
+  start reserves its entry, made outside the lock, so a thread faulting with the heap's lock held
+  cannot keep the runtime thread from its fault. Before, its first kept end allocated, and a
+  program whose allocator was held when a child ended never ended at its fault.
+- **A program asked to stop, faulting or aborting asks its children to stop**, so a child holding
+  an inherited stdout lets it close, as a shell's capture needs.
+- **A child starts where its parent is** when its environment is cleared or its `PWD` removed, and
+  a bare name is looked for in our `PATH` if it has none. **Its setup is checked before it
+  starts**, past one message `ArgumentListTooLong`, not a child started to crash.
+- **A terminal that refuses a sibling runs the child without one**, as the shell does; each
+  terminal request has an id of its own, so a reply left unread is not taken for the next.
+- **A variable `std` cannot read is passed on unless removed or cleared**, and a list emptied is
+  empty. A stream the program could not keep a second handle to is refused to a child.
+- **Deferred**: an end the notification queue dropped (`TODO(std-child-end-dropped)`), a spawn
+  waiting behind a terminal read on another thread (`TODO(std-terminal-one-asker)`), and a native
+  child writing the typed stream into a `std` program's bytes (`TODO(std-native-child-streams)`),
+  which needs Part E's adapters.
+- **The pid's other readers were told**: `service-mgr`'s, `init`'s and the specs' claims that nothing
+  maps a handle to a pid now say a handle's stat does, and that they attribute by channel still
+  (`TODO(child-exit-attribution)`, whose candidate fix this built).

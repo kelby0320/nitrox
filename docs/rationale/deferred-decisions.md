@@ -756,11 +756,12 @@ network stack. Trigger: a constructed namespace for supervisors, or the first ti
 has a remote attack surface.
 
 **A supervisor cannot tell its children's exits apart — `TODO(child-exit-attribution)`.**
-`KIND_CHILD_EXITED` carries the child's **pid** (body bytes 0–3), and nothing in the system maps
-a process **handle** back to a pid: `sys_process_spawn` returns a handle, `sys_handle_stat`'s
-`HandleInfo` carries rights / object type / generation / size and no pid, there is no pid syscall,
-and `/proc` exposes exactly `self/status` (the caller's *own* pid) and `sched/stats` — there is no
-per-pid tree. `KIND_PEER_CLOSED` is declared in both ABIs but **never emitted**, so a control
+`KIND_CHILD_EXITED` carries the child's **pid** (body bytes 0–3), and until 2026-12-04 nothing in
+the system mapped a process **handle** back to a pid: `sys_process_spawn` returned a handle without
+`INSPECT`, `HandleInfo` carried no pid, there is no pid syscall, and `/proc` exposes exactly
+`self/status` (the caller's *own* pid) and `sched/stats`. **Since Phase 7 Part D.6 a spawn's handle
+states its child's pid** (`HandleInfo.id`, libos's `Process::pid`), which `std::process` pairs its
+children's exits by; the supervisors below were built before it, and do not. `KIND_PEER_CLOSED` is declared in both ABIs but **never emitted**, so a control
 channel's death is not a notification either.
 
 So a supervisor with two children learns *that* one exited and never *which*. Both supervisors
@@ -789,7 +790,7 @@ reason.
 survivor's peer pointer and signals it (`sched::ipc_endpoint_closing` → `signal_ipc_endpoint`,
 the same wake path `sys_wait` uses), so the control handles sit in the wait set and a
 `sys_channel_recv` on the one that woke answers `PeerClosed` (`-13`) rather than `WouldBlock`
-(`-11`). A handle cannot be recycled under its holder the way a pid can, so *which* endpoint
+(`-11`). A handle cannot be recycled under its holder, so *which* endpoint
 closed is never ambiguous — and it needed **no kernel change**: `KIND_PEER_CLOSED` is still
 unemitted, and the mechanism turned out not to need it.
 
@@ -800,8 +801,8 @@ dead while it runs, and under `policy = "always"` gets a second live copy — fo
 `boot-probe`, which closed the handle as its second instruction (PR #226 review, finding 1). The
 contract is now stated in `docs/spec/service-toml-schema.md` under the `control` handle.
 
-**What is still deferred is the exit *code*.** It arrives on `KIND_CHILD_EXITED` beside a pid the
-parent cannot match, so `service-mgr` pairs codes with dead services in arrival order. With one
+**What is still deferred is the exit *code*.** It arrives on `KIND_CHILD_EXITED` beside a pid
+`service-mgr` does not match, so it pairs codes with dead services in arrival order. With one
 exit per wake — every case the system produces today — that is right; with two in the same wake
 the codes can swap, which matters only to `on-failure` (`never` and `always` do not read the
 code). A service found dead with no code queued is treated as a failure, since a crash that
@@ -850,12 +851,12 @@ exit; the graphical clients and the demo chain are `service-mgr`'s children now,
 entry said "plus the selftest demos" until 2026-08-24). Closing it needs one of the three shapes
 above, all of which touch the ABI or the notification path.
 
-The candidate fixes for the code, none chosen: **report the pid at spawn** (the kernel writes it
-back into a `SpawnArgs` field, or a new syscall reads it from a process handle) — smallest, but
-`SpawnArgs`/`HandleInfo` cross the ABI and `HandleInfo`'s size has already caused one memory bug;
-**emit `KIND_PEER_CLOSED`** with the exit status folded in; or **carry the parent's handle** on
-`KIND_CHILD_EXITED` beside the pid, which answers the question directly and keeps the code on the
-same record.
+The candidate fixes for the code were: **report the pid at spawn**; **emit `KIND_PEER_CLOSED`** with
+the exit status folded in; or **carry the parent's handle** on `KIND_CHILD_EXITED` beside the pid.
+**The first is built** (2026-12-04, Phase 7 Part D.6, for `std::process`): a spawn's handle has
+`INSPECT`, and its stat's `id` is the pid. **What is left is the supervisors'**: `service-mgr` and
+the view broker pairing each code with its child by pid, and `init` keeping its children's handles
+to compare the pid, which costs it each child's address space while it holds the handle.
 
 **`sys_process_spawn` drops syscaps the parent lacks, silently — `TODO(spawn-syscap-attenuation)`.**
 The kernel computes `child = parent & requested` (`kernel/src/syscall/table.rs`), which is the
@@ -1587,8 +1588,8 @@ scalar. `nxsh` builds it (Milestone 3 Part C) and it is exact for a **one-stage*
 every pipeline the standard coreutils can form. For a longer chain the per-stage entries are not
 trustworthy, and the reason is an ABI gap rather than an implementation shortcut.
 
-`sys_process_spawn` returns a **handle**. `ChildExited` carries a **ProcessId**. Nothing maps one
-to the other, and `sys_wait` does not accept a process handle (`Timer`, `NotificationChannel`,
+`sys_process_spawn` returns a **handle**. `ChildExited` carries a **ProcessId**. Nothing mapped one
+to the other until D.6, and `sys_wait` does not accept a process handle (`Timer`, `NotificationChannel`,
 `IpcChannel`, `PendingOperation`, `InterruptObject` only). So a shell holding four child handles and
 receiving four exit notifications cannot say which notification belongs to which stage.
 
@@ -1596,10 +1597,11 @@ The shell therefore reports the aggregate truthfully — a failure anywhere fail
 is what §1's fail-loud default actually needs — and does not claim per-stage attribution it cannot
 support. An incomplete report beats a confidently wrong one.
 
-Fixing it is small but it is an **ABI change**: either a `pid` field on `HandleInfo` for a process
-handle, or a handle alongside the pid in the `ChildExited` body. Making `sys_wait` accept a process
-handle would also do it and is arguably the better shape, since it lets a supervisor await a
-specific child rather than draining a queue — but it is a bigger change to the wait path.
+**The ABI half landed on 2026-12-04** (Phase 7 Part D.6, the maintainer's call): a child's handle
+stats with its pid in `HandleInfo.id` (`libos`'s `Process::pid`), which `std::process` pairs with
+its `ChildExited`. What is left is `nxsh`'s: keep each stage's pid as it spawns it, and place each
+exit at its stage. The other shape, `sys_wait` taking a process handle, was not taken: exits stay
+on the notification queue alone.
 
 Trigger: the first pipeline with more than one external stage that anyone wants a per-stage report
 from. Not urgent — §10a dissolved every classic filter into an in-process generic operator, so with
@@ -2426,6 +2428,37 @@ to none, takes the handle the resolve answers, as FAT makes it another object: o
 name since is written in its place. A resize carried by the handle, an I/O operation the kernel
 forwards to the file's server, would follow the file. Trigger: a ported program that renames or
 replaces a file it holds open, and writes on.
+
+**A `std` child gets a copy of its parent's namespace — `TODO(std-narrower-namespace)`.**
+`std::process::Command` spawns a child with a copy of every binding its parent holds, as the
+shell gives its stages theirs. Phase 7's call 6 has a `std::os::nitrox` extension hand a child a
+narrower one; that needs a public `std` type for a namespace and a way to narrow it, and was
+deferred at Part D.6 (the maintainer's call, 2026-12-04): neither ripgrep nor the phase's Definition
+of Done starts a child. Trigger: a ported program that starts children and should confine them.
+
+**A `std` child's end the queue dropped is waited for for ever — `TODO(std-child-end-dropped)`.**
+`std::process` learns a child's end only from its `ChildExited`, on a queue of 64 that drops what
+overflows it, saying `NotificationsDropped`, which the runtime thread cannot pair with a child.
+`wait` on a child whose end was dropped then waits for good, and nothing else holds the end: a
+process handle is not waitable, and its stat carries no exit. Reachable only by more than 64
+notices waiting unread, while the runtime thread, which reads them as they come, cannot run. Found
+in the review of Phase 7 Part D.6. Trigger: a program with many children ending at once, or an exit
+state on a process handle's stat.
+
+**A spawn that gives a child a terminal waits on a read — `TODO(std-terminal-one-asker)`.** A
+program asks its terminal one request at a time, as the replies come on one channel; a thread
+reading a line holds it until the line comes, so another thread starting a child that inherits stdin
+waits for the line before the child can be given a terminal of its own. Two askers on one channel
+need replies sorted to their askers, which the shell, with one, never needed. Found in the review of
+Phase 7 Part D.6. Trigger: a program that reads its terminal on one thread and starts children on
+another.
+
+**A native child of a `std` program writes the typed stream — `TODO(std-native-child-streams)`.**
+A `std` program's streams carry bytes; a native child it starts, inheriting them, writes the typed
+stream into them (`program-notes.md`), and its last message, marked the last, ends the stream for
+its reader while the parent may still write. The shell will place adapters between bytes and typed
+stages (Phase 7 Part E.2 and E.3); `std::process` is to place the same, reading the child's note.
+Found in the review of Part D.6. Trigger: Part E's adapters.
 
 **A create's failed grow leaves the file it made — `TODO(create-grow-undo)`.** A resolve carrying
 `RESOLVE_CREATE` makes the file, then grows it; a grow that fails gives back its blocks and fails

@@ -4,11 +4,13 @@
 [workspace]
 resolver = "3"
 members = [
+    "std-child",
     "std-clock",
     "std-env",
     "std-files",
     "std-hello",
     "std-panic",
+    "std-process",
     "std-overflow",
     "std-random",
     "std-stdin",

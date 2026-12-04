@@ -4,8 +4,12 @@
 use super::*;
 use crate::libkern::KVec;
 
+/// The rights of the parent's handle to its child: to signal it, ask it to stop, and stat it for
+/// its pid, which its `ChildExited` carries.
+pub(super) const CHILD_RIGHTS: Rights = Rights::SIGNAL.union(Rights::TERMINATE).union(Rights::INSPECT);
+
 /// `sys_process_spawn(args)` — create a child process from an image object and start it.
-/// Returns a handle to the child `Process` (`SIGNAL | TERMINATE`). The child's handle table is
+/// Returns a handle to the child `Process` ([`CHILD_RIGHTS`]). The child's handle table is
 /// populated from `args.handles` (each installed with `source_rights & args.rights[i]`; bit `i`
 /// of `args.move_mask` chooses move vs. duplicate), plus a fresh notification channel. The
 /// bootstrap registers are `rdi` = its notification-channel handle, `rsi` = its namespace
@@ -114,8 +118,7 @@ fn sys_process_spawn_inner(args_ptr: u64, _spawn_started: u64) -> SysResult {
 
     // The parent's handle to the child before the child runs: nothing may fail once it does.
     let mut parent = installing::<1>(parent_pid);
-    let parent_handle =
-        parent.install(proc_obj.clone().erase(), Rights::SIGNAL | Rights::TERMINATE).map_err(refused)?;
+    let parent_handle = parent.install(proc_obj.clone().erase(), CHILD_RIGHTS).map_err(refused)?;
 
     let boot = [notif_h.bits(), child_ns_h.bits(), endpoint_h.bits(), args.arg0];
     crate::sched::spawn_user(proc_obj, info.entry_point.as_u64(), info.stack_top.as_u64(), boot)

@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod children;
 pub mod futex;
 pub mod names;
 pub mod start;
@@ -23,7 +24,9 @@ pub fn unsupported_err() -> io::Error {
 }
 
 /// An abort ends the process, read by its parent as crashed: a trap would suspend the thread for
-/// good, and the process would never end.
+/// good, and the process would never end. Its children are asked to stop, as they are when it
+/// faults.
 pub fn abort_internal() -> ! {
+    children::stop_all(false);
     libos::crash(libkern::abi::CRASH_ABORTED)
 }

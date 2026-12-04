@@ -81,6 +81,39 @@ pub fn environment_strings(env: &Record) -> Vec<(String, String)> {
     fields.filter_map(|(field, value)| Some((field.name.clone(), string(value)?))).collect()
 }
 
+/// **The environment a child is sent, from the strings `std::env` holds**: each a string, but one
+/// unchanged from what [`environment_strings`] made of `sent` keeps its type and value there, and a
+/// list changed is split again on `:`, so a `PATH` stays the list a native program reads, an empty
+/// string an empty list. **A variable of `sent` with no string**, which `std::env` never saw, is
+/// passed on as it came where `kept` says the child keeps it.
+pub fn environment_record(vars: &[(String, String)], sent: &Record, kept: impl Fn(&str) -> bool) -> Record {
+    let strings = environment_strings(sent);
+    let mut record = Record::default();
+    let mut push = |name: &str, ty, modifiers, value| {
+        record.schema = core::mem::take(&mut record.schema).field(name, ty, modifiers);
+        record.values.push(value);
+    };
+    for (name, value) in vars {
+        let at = sent.schema.fields.iter().position(|f| f.name == *name);
+        let unchanged = strings.iter().any(|(n, v)| n == name && v == value);
+        let (ty, modifiers, typed) = match at.map(|i| (&sent.schema.fields[i], &sent.values[i])) {
+            Some((field, was)) if unchanged => (field.ty, field.modifiers, was.clone()),
+            Some((field, _)) if field.ty == TypeTag::List => {
+                let parts = value.split(':').filter(|_| !value.is_empty()).map(|p| Value::Str(String::from(p)));
+                (TypeTag::List, field.modifiers, Value::List(parts.collect()))
+            }
+            _ => (TypeTag::String, TypeModifiers::NONE, Value::Str(value.clone())),
+        };
+        push(name, ty, modifiers, typed);
+    }
+    for (field, value) in sent.schema.fields.iter().zip(&sent.values) {
+        if !strings.iter().any(|(n, _)| *n == field.name) && kept(&field.name) {
+            push(&field.name, field.ty, field.modifiers, value.clone());
+        }
+    }
+    record
+}
+
 /// Presence bit for `stdin` in a [`Streams`] bitmap.
 pub const STREAM_STDIN: u32 = 1 << 0;
 /// Presence bit for `stdout`.
@@ -249,7 +282,9 @@ pub fn asks_for_help(argv: &[String]) -> bool {
 #[cfg(all(test, feature = "io"))]
 pub(crate) use self::io_stage::say_help;
 #[cfg(feature = "io")]
-pub use self::io_stage::{StageSetup, StageStreams, answer_help, open_pipe, receive_setup, send_stage_setup};
+pub use self::io_stage::{
+    StageSetup, StageStreams, answer_help, open_pipe, receive_setup, send_stage_setup, stage_setup_fits,
+};
 
 /// The sender (a shell spawning a stage) and receiver ([`receive_setup`]) sides of
 /// the setup message, over real IPC, behind `io`. Like [`channel::IpcPort`](crate::channel)
@@ -292,6 +327,22 @@ mod io_stage {
         Handle::<Channel, Only>::pair(depth).map_err(|_| WireError::SinkFull)
     }
 
+    fn stage_payload(streams: &StageStreams, terminal: bool, argv: &[&str], env: &Record) -> SetupPayload {
+        SetupPayload {
+            streams: streams.bitmap(),
+            argv: argv.iter().map(|s| String::from(*s)).collect(),
+            env: env.clone(),
+            terminal,
+            shown: streams.shown,
+        }
+    }
+
+    /// Whether the setup message [`send_stage_setup`] would send fits in one, checked before the
+    /// stage is started: `SetupTooLarge` if it does not.
+    pub fn stage_setup_fits(streams: &StageStreams, terminal: bool, argv: &[&str], env: &Record) -> Result<()> {
+        stage_payload(streams, terminal, argv, env).encode().map(|_| ())
+    }
+
     /// Send the setup message on `channel`, the shell's end of the stage's bootstrap endpoint.
     ///
     /// The streams and the terminal are taken: moved to the stage when the kernel holds the
@@ -306,15 +357,8 @@ mod io_stage {
         env: &Record,
         deadline: Deadline,
     ) -> Result<()> {
-        let payload = SetupPayload {
-            streams: streams.bitmap(),
-            argv: argv.iter().map(|s| String::from(*s)).collect(),
-            env: env.clone(),
-            terminal: terminal.is_some(),
-            shown: streams.shown,
-        }
         // `encode` enforces `IPC_PAYLOAD_SIZE` and reports `SetupTooLarge`, not `SinkFull`.
-        .encode()?;
+        let payload = stage_payload(&streams, terminal.is_some(), argv, env).encode()?;
         let mut msg = Box::new(Msg::new());
         msg.set(&payload).map_err(|_| WireError::SetupTooLarge)?;
         let mut handles = Carried::new();
@@ -441,6 +485,62 @@ mod tests {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
         assert_eq!(environment_strings(&env), strings, "a list with a number, and bytes, have no string");
+    }
+
+    /// **A child's environment keeps the types it was sent where the strings did not change**: a
+    /// `PATH` its list, a number its number; one changed is a string, and a list changed a list
+    /// again.
+    #[test]
+    fn a_childs_environment_keeps_the_types_it_was_sent() {
+        use alloc::string::ToString;
+        let path: Arc<[Value]> = vec![Value::Str("/bin".into()), Value::Str("/sbin".into())].into();
+        let schema = Schema::new()
+            .field("PATH", TypeTag::List, TypeModifiers::NONE)
+            .field("DEPTH", TypeTag::Int, TypeModifiers::NONE)
+            .field("MORE", TypeTag::List, TypeModifiers::NONE)
+            .field("LEVEL", TypeTag::Int, TypeModifiers::NONE);
+        let more: Arc<[Value]> = vec![Value::Str("/a".into())].into();
+        let values = vec![Value::List(path.clone()), Value::Int(3), Value::List(more), Value::Int(2)];
+        let sent = Record { schema, values };
+        let vars: Vec<(String, String)> =
+            [("DEPTH", "4"), ("MORE", "/a:/b"), ("NEW", "x"), ("PATH", "/bin:/sbin"), ("LEVEL", "2")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+        let child = environment_record(&vars, &sent, |_| true);
+        let field = |name: &str| {
+            let i = child.schema.fields.iter().position(|f| f.name == name).unwrap();
+            (child.schema.fields[i].ty, child.values[i].clone())
+        };
+        assert_eq!(field("PATH"), (TypeTag::List, Value::List(path)), "unchanged: the list it was");
+        assert_eq!(field("DEPTH"), (TypeTag::String, Value::Str("4".into())), "changed: a string");
+        assert_eq!(field("LEVEL"), (TypeTag::Int, Value::Int(2)), "unchanged: the number it was");
+        let both: Arc<[Value]> = vec![Value::Str("/a".into()), Value::Str("/b".into())].into();
+        assert_eq!(field("MORE"), (TypeTag::List, Value::List(both)), "a list changed, a list again");
+        assert_eq!(field("NEW"), (TypeTag::String, Value::Str("x".into())));
+        assert_eq!(environment_strings(&child), vars, "and it reads back as the strings it came from");
+    }
+
+    /// **A variable with no string**, which `std::env` never saw, passes on as it came unless the
+    /// child is not to keep it; and a list emptied is the empty list.
+    #[test]
+    fn a_variable_with_no_string_passes_on_unless_removed() {
+        use alloc::string::ToString;
+        let schema = Schema::new().field("KEY", TypeTag::Bytes, TypeModifiers::NONE).field(
+            "PATH",
+            TypeTag::List,
+            TypeModifiers::NONE,
+        );
+        let path: Arc<[Value]> = vec![Value::Str("/bin".into())].into();
+        let sent = Record { schema, values: vec![Value::Bytes(vec![1, 2]), Value::List(path.clone())] };
+        let vars = vec![("PATH".to_string(), "/bin".to_string())];
+        let names = |r: &Record| r.schema.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        let kept = environment_record(&vars, &sent, |_| true);
+        assert_eq!(names(&kept), ["PATH", "KEY"]);
+        assert_eq!(kept.values, [Value::List(path), Value::Bytes(vec![1, 2])]);
+        assert_eq!(names(&environment_record(&vars, &sent, |name| name != "KEY")), ["PATH"]);
+        let emptied = environment_record(&[("PATH".to_string(), String::new())], &sent, |_| false);
+        assert_eq!(emptied.values, [Value::List(Arc::from([]))]);
     }
 
     #[test]

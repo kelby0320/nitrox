@@ -148,7 +148,7 @@ fn sys_handle_stat(h: RawHandle, out: UserMutPtr<HandleInfo>) -> isize
 ```
 Writes metadata about `h` to `*out`. Requires `INSPECT` right on `h`. Returns `0`.
 
-`HandleInfo` is a fixed `#[repr(C)]` record (24 bytes, 8-byte aligned, no interior padding):
+`HandleInfo` is a fixed `#[repr(C)]` record (32 bytes, 8-byte aligned, no interior padding):
 
 ```rust
 #[repr(C)]
@@ -157,6 +157,7 @@ pub struct HandleInfo {
     pub object_type: u32,  // offset 8  — KObjectType discriminant
     pub generation: u32,   // offset 12 — handle generation counter
     pub size: u64,         // offset 16 — the object's byte size, or 0
+    pub id: u64,           // offset 24 — a process's pid, a thread's tid, or 0
 }
 ```
 
@@ -169,7 +170,11 @@ pub struct HandleInfo {
 | `DeviceNode`, block class | the device's capacity in bytes (`logical_block_size × block_count`) |
 | anything else | `0` |
 
-**This record has been 24 bytes since the file object landed, and this document said 16 until
+**`id` is the number the system knows the object by**: a `Process`'s pid, which the
+`ChildExited` notification of its end carries, so a parent pairs a child with its end; a `Thread`'s
+tid; `0` for anything else. It was added on 2026-12-04, making the record 32 bytes.
+
+**This record was 24 bytes from the file object's landing until the `id`, and this document said 16 until
 2026-09-16** — an omission worth naming, because a reader who sized a buffer from the spec would
 have had the kernel write eight bytes past it (PR #307 review). The kernel and `libkern` both carry
 layout assertions, which is why the drift was invisible.
@@ -468,7 +473,7 @@ and [`io-operation.md`](io-operation.md).
 ```rust
 fn sys_process_spawn(args: UserPtr<SpawnArgs>) -> isize
 ```
-Spawns a new process per the `SpawnArgs` struct (see [SpawnArgs spec](process-spawn-args.md)) and returns a handle to it (`SIGNAL | TERMINATE`). The child's initial handle table is populated from `args.handles` (each installed with `source_rights & args.rights[i]`; `args.move_mask` chooses move vs. duplicate per handle), plus a fresh notification channel. (Syscall number `15`.)
+Spawns a new process per the `SpawnArgs` struct (see [SpawnArgs spec](process-spawn-args.md)) and returns a handle to it (`SIGNAL | TERMINATE | INSPECT`), whose stat's `id` is the child's pid. The child's initial handle table is populated from `args.handles` (each installed with `source_rights & args.rights[i]`; `args.move_mask` chooses move vs. duplicate per handle), plus a fresh notification channel. (Syscall number `15`.)
 
 The image (`args.image`) is a **`MemoryObject` handle** holding the child's ELF: the spawner resolves the executable path in userspace (`sys_ns_lookup` → a readable object) and passes the handle, which the kernel reads (requires `MAP_READ`) and loads. No filesystem code enters the kernel. (This retired the Phase-1 kernel-embedded `ImageId` selector; see [SpawnArgs spec](process-spawn-args.md) § Image loading.) The image is copied into one kernel allocation, so one over 4 MiB less a page is refused `TooLarge`; so are `PT_LOAD`s claiming more than 16 MiB in all. A borrowed `MemoryObject`, over a device aperture, is `InvalidArgument`: the kernel reads an image's frames itself, and an aperture's are only for mapping. A handle listed twice is `InvalidArgument`, and a duplicate grant without `DUPLICATE` is `NoAccess`. Once the kernel's process ids are spent, every spawn is refused `OutOfMemory`, for good: a pid is never reused.
 

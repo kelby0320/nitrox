@@ -1,18 +1,16 @@
-//! The stage's streams, raw bytes: stdin a message at a time from the channel it is fed, else a
-//! line at a time from its terminal; stdout and stderr a message a write, as large as a message
-//! holds. A stream the stage was not handed reads nothing, and takes everything and keeps nothing.
+//! The stage's streams, raw bytes (`pipe::Stream`): stdin from the channel it is fed, else a line
+//! at a time from its terminal; stdout and stderr a message a write. A stream the stage was not
+//! handed reads nothing, and takes everything and keeps nothing.
 
 use libkern::KError;
-use libkern::abi::IPC_PAYLOAD_SIZE;
 use libos::{Carried, Channel, Deadline, Handle, Msg, Only, WaitSet};
-use librsproto::{OP_TTY_INTERRUPT, OP_TTY_READ_LINE};
-use libstream::channel::IpcPort;
-use libstream::wire::WireError;
+use librsproto::{OP_TTY_INTERRUPT, OP_TTY_OPEN_SIBLING, OP_TTY_READ_LINE};
 
 use crate::io;
-use crate::sync::Mutex;
-use crate::sync::atomic::Ordering;
+use crate::sync::atomic::{AtomicU64, Ordering};
+use crate::sync::{Mutex, MutexGuard};
 use crate::sys::pal::start::{FED, SHOWN, STDERR, STDIN, STDOUT, TERMINAL};
+use crate::sys::pipe::Stream;
 
 pub struct Stdin;
 pub struct Stdout;
@@ -24,33 +22,31 @@ impl Stdin {
     }
 }
 
-/// What a read took and the caller had no room for, handed out before anything is read again; and
-/// whether the stream it is fed has ended, by its last message or its peer's close.
-static UNREAD: Mutex<(Vec<u8>, bool)> = Mutex::new((Vec::new(), false));
+/// The terminal's one client at a time, as a reply to one request is not another's; and what a line
+/// it gave held that a read had no room for.
+static TERMINAL_USE: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+fn terminal_use() -> MutexGuard<'static, Vec<u8>> {
+    TERMINAL_USE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn held(stream: &Mutex<Option<Stream>>) -> MutexGuard<'_, Option<Stream>> {
+    stream.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 impl io::Read for Stdin {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let mut guard = UNREAD.lock().unwrap_or_else(|e| e.into_inner());
-        let (unread, ended) = &mut *guard;
-        let mut fed = STDIN.lock().unwrap_or_else(|e| e.into_inner());
-        // An empty message is read past, as only the stream's end reads as nothing.
-        while unread.is_empty() && !buf.is_empty() && !*ended {
-            match (fed.as_mut(), TERMINAL.get()) {
-                (Some(port), _) => match port.recv_by(unread, Deadline::NEVER) {
-                    Ok(last) => *ended = last == Some(true),
-                    Err(WireError::PeerClosed) => *ended = true,
-                    Err(_) => return Err(io::Error::other("stdin's stream refused a read")),
-                },
-                (None, Some(terminal)) => {
-                    read_line(terminal, unread)?;
-                    break;
-                }
-                (None, None) => break,
-            }
+        if let Some(fed) = held(&STDIN).as_mut() {
+            return fed.read(buf);
         }
-        let n = buf.len().min(unread.len());
-        buf[..n].copy_from_slice(&unread[..n]);
-        unread.drain(..n);
+        let Some(terminal) = TERMINAL.get() else { return Ok(0) };
+        let mut line = terminal_use();
+        if line.is_empty() && !buf.is_empty() {
+            read_line(terminal, &mut line)?;
+        }
+        let n = buf.len().min(line.len());
+        buf[..n].copy_from_slice(&line[..n]);
+        line.drain(..n);
         Ok(n)
     }
 }
@@ -63,7 +59,7 @@ fn read_line(terminal: &Handle<Channel, Only>, line: &mut Vec<u8>) -> io::Result
     let mut msg = Box::new(Msg::new());
     let refused = |_| io::Error::other("the terminal refused a read");
     loop {
-        let interrupted = ask_line(terminal, &mut msg).map_err(refused)?;
+        let (interrupted, _) = ask(terminal, &mut msg, OP_TTY_READ_LINE).map_err(refused)?;
         let reply = librsproto::decode(msg.payload()).map_err(|_| refused(libos::Error::from(KError::IoError)))?;
         if !reply.is_error() && interrupted && reply.body.is_empty() {
             continue;
@@ -81,11 +77,14 @@ fn read_line(terminal: &Handle<Channel, Only>, line: &mut Vec<u8>) -> io::Result
     }
 }
 
-/// Send `ReadLine` on `terminal` and wait for its answer in `msg`: whether an `Interrupt` came
-/// first.
-fn ask_line(terminal: &Handle<Channel, Only>, msg: &mut Msg) -> libos::Result<bool> {
+/// Send `op` on `terminal` and wait for its answer in `msg`: whether an `Interrupt` came first, and
+/// the handles the answer brought. **Each request has an id of its own**, so a reply an earlier ask
+/// left unread is not taken for this one's.
+fn ask(terminal: &Handle<Channel, Only>, msg: &mut Msg, op: u16) -> libos::Result<(bool, Carried)> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let bad = || libos::Error::from(KError::InvalidArgument);
-    let len = librsproto::encode(msg.payload_mut(), OP_TTY_READ_LINE, 1, 0, &[], 0).ok_or_else(bad)?;
+    let len = librsproto::encode(msg.payload_mut(), op, id, 0, &[], 0).ok_or_else(bad)?;
     msg.set_len(len).map_err(|_| bad())?;
     terminal.send(msg, &mut Carried::new())?;
     let mut interrupted = false;
@@ -93,17 +92,29 @@ fn ask_line(terminal: &Handle<Channel, Only>, msg: &mut Msg) -> libos::Result<bo
         let mut set = WaitSet::<1>::new();
         set.add(terminal)?;
         set.wait(Deadline::NEVER)?;
-        match terminal.recv(msg) {
+        let brought = match terminal.recv(msg) {
             Err(e) if e.code() == KError::WouldBlock => continue,
             Err(e) => return Err(e),
-            Ok(_) => {}
-        }
+            Ok(brought) => brought,
+        };
         match librsproto::decode(msg.payload()).map(|m| (m.op, m.request_id)) {
             Ok((OP_TTY_INTERRUPT, 0)) => interrupted = true,
-            Ok((_, 1)) => return Ok(interrupted),
+            Ok((answered, to)) if (answered, to) == (op, id) => return Ok((interrupted, brought)),
             _ => {}
         }
     }
+}
+
+/// Another terminal on the stage's own, for a child that reads it: `None` if the stage has none, or
+/// the terminal gave none, and the child runs without, as the shell's stages do. A read waiting on
+/// another thread holds the terminal until its line comes (`TODO(std-terminal-one-asker)`).
+pub(crate) fn terminal_for_a_child() -> Option<Handle<Channel, Only>> {
+    let terminal = TERMINAL.get()?;
+    let _one_at_a_time = terminal_use();
+    let mut msg = Box::new(Msg::new());
+    let (_, mut brought) = ask(terminal, &mut msg, OP_TTY_OPEN_SIBLING).ok()?;
+    let refused = librsproto::decode(msg.payload()).map_or(true, |m| m.is_error());
+    brought.take(0).filter(|_| !refused)
 }
 
 /// stdin reads the terminal when it is fed nothing; stdout is shown there when the shell says so.
@@ -120,7 +131,7 @@ impl Stdout {
 
 impl io::Write for Stdout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        write(&STDOUT, buf)
+        held(&STDOUT).as_mut().map_or(Ok(buf.len()), |out| out.write(buf))
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -136,24 +147,11 @@ impl Stderr {
 
 impl io::Write for Stderr {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        write(&STDERR, buf)
+        held(&STDERR).as_mut().map_or(Ok(buf.len()), |err| err.write(buf))
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
-    }
-}
-
-/// Send as much of `buf` as a message holds on `stream`'s channel, waiting while its peer's ring is
-/// full: how much, or `BrokenPipe` once the peer has gone.
-fn write(stream: &Mutex<Option<IpcPort>>, buf: &[u8]) -> io::Result<usize> {
-    let mut port = stream.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(port) = port.as_mut() else { return Ok(buf.len()) };
-    let chunk = &buf[..buf.len().min(IPC_PAYLOAD_SIZE)];
-    match port.send_by(chunk, false, Deadline::NEVER) {
-        Ok(()) => Ok(chunk.len()),
-        Err(WireError::PeerClosed) => Err(io::ErrorKind::BrokenPipe.into()),
-        Err(_) => Err(io::Error::other("the stream refused a write")),
     }
 }
 

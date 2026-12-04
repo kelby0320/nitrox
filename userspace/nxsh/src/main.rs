@@ -399,11 +399,11 @@ impl Host for NitroxHost {
 
 /// Collect one `ChildExited` per spawned stage.
 ///
-/// Per-stage attribution is exact only for a one-stage chain: `sys_process_spawn` returns a handle,
-/// `ChildExited` carries a ProcessId, and `sys_wait` does not accept a process handle. A longer
-/// chain reports the aggregate truthfully and marks each entry with the status of some stage, not
-/// claiming which. Filed as `TODO(pipeline-stage-attribution)`; the fix is a pid on `HandleInfo`
-/// for a process handle, or a handle in the notification, and it is an ABI change.
+/// Per-stage attribution is exact only for a one-stage chain: each `ChildExited` is kept in the
+/// order it came, not by its stage. A longer chain reports the aggregate truthfully and marks each
+/// entry with the status of some stage, not claiming which. Filed as
+/// `TODO(pipeline-stage-attribution)`: a stage's handle says its pid (`Process::pid`), which pairs
+/// it with its exit.
 fn reap(
     p: &mut Pipeline<stages::Stages<'_>>,
     notices: &Notices,

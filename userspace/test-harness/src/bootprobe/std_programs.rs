@@ -8,7 +8,7 @@ use libkern::KError;
 use libkern::abi::{CRASH_ABORTED, EXIT_CRASHED, EXIT_NORMAL, KIND_SEG_FAULT};
 use libos::{Carried, Notice, Notify, Spawn};
 use librsproto::error::error_body;
-use librsproto::{OP_TTY_INTERRUPT, OP_TTY_READ_LINE, RS_FLAG_ERROR, RS_FLAG_REPLY};
+use librsproto::{OP_TTY_INTERRUPT, OP_TTY_OPEN_SIBLING, OP_TTY_READ_LINE, RS_FLAG_ERROR, RS_FLAG_REPLY};
 use libstream::channel::{IpcPort, MsgPort};
 use libstream::setup::{StageStreams, bootstrap_arg0, open_pipe, send_stage_setup};
 use libstream::wire::{Record, Schema, TypeModifiers, TypeTag, Value};
@@ -18,7 +18,7 @@ use libstream::wire::{Record, Schema, TypeModifiers, TypeTag, Value};
 pub(super) struct Ran {
     pub(super) out: Vec<u8>,
     pub(super) err: Vec<u8>,
-    closed: bool,
+    pub(super) closed: bool,
     end: Option<(u32, i32)>,
     pub(super) ours: bool,
     exits: Vec<(u32, i32)>,
@@ -43,6 +43,22 @@ pub(super) struct Given<'a> {
     pub(super) hold: Option<&'a [u8]>,
     /// Its stdout is shown on that terminal.
     pub(super) shown: bool,
+    /// How many terminals of their own the terminal gives on asking, each reading the same lines;
+    /// it refuses any more `WouldBlock`, as a full tty server does.
+    pub(super) siblings: usize,
+    /// Each read's answer is sent after the last one's again, as a reply left unread would be.
+    pub(super) stale: bool,
+    /// Its stderr is handed without `DUPLICATE`.
+    pub(super) bare_stderr: bool,
+}
+
+/// The terminal boot-probe plays: the lines it answers, the siblings it gave, the last answer.
+struct Played<'a> {
+    given: &'a Given<'a>,
+    reads: usize,
+    siblings: Vec<Handle<Channel, Only>>,
+    granted: usize,
+    last: Option<Vec<u8>>,
 }
 
 fn run(
@@ -87,15 +103,16 @@ pub(super) fn run_given(
     spawn.arg0(bootstrap_arg0(true));
     spawn.grant(theirs, exits::ALL).ok()?;
     let child = spawn.spawn().ok()?;
+    let err_end = if given.bare_stderr { err_end.without_duplicate().ok()? } else { err_end };
     let streams = StageStreams { stdin, stdout: Some(out_end), stderr: Some(err_end), shown: given.shown };
     send_stage_setup(&setup, streams, tty_end, argv, env, Deadline::NEVER).ok()?;
-    let mut reads = 0;
+    let mut played = Played { given, reads: 0, siblings: Vec::new(), granted: 0, last: None };
     let (mut written, mut open, mut asked) = ([Vec::new(), Vec::new()], [true, true], stop_after.is_none());
     let (deadline, mut msg) = (clock_ns() + 10_000 * MS, Msg::new());
     while open.iter().any(|&o| o) && clock_ns() < deadline {
         let held = given.hold.is_some_and(|h| !written[0].windows(h.len()).any(|w| w == h));
-        if let (Some(tty), Some(lines), false) = (&tty, given.terminal, held) {
-            answer_reads(tty, lines, &mut reads);
+        if let (Some(tty), false) = (&tty, held) {
+            played.answer(tty);
         }
         for (i, ch) in [&out, &err].into_iter().enumerate() {
             while open[i] {
@@ -133,37 +150,80 @@ pub(super) fn run_given(
     let (exits, [out, err]) = (exits.into_inner(), written);
     let end = exits.last().copied();
     drop(fed);
+    let reads = played.reads;
     Some(Ran { out, err, closed: !open.iter().any(|&o| o), end, ours: found.get(), exits, reads })
 }
 
-/// Answer each read queued on `tty`, as a terminal would: the next of `lines`, and once they are
-/// all read, `PeerClosed`, as `Ctrl-D` on an empty line is. Anything else is refused `Unsupported`.
-fn answer_reads(tty: &Handle<Channel, Only>, lines: &[&[u8]], reads: &mut usize) {
-    let (mut msg, mut reply) = (Msg::new(), Msg::new());
-    while tty.recv(&mut msg).is_ok() {
-        let Ok(asked) = librsproto::decode(msg.payload()) else { continue };
-        let (mut out, mut body) = ([0u8; 512], [0u8; 64]);
-        let line = lines.get(*reads).filter(|_| asked.op == OP_TTY_READ_LINE);
-        if line == Some(&INTERRUPT) {
-            let n = librsproto::encode(&mut out, OP_TTY_INTERRUPT, 0, RS_FLAG_REPLY, &[], 0).unwrap_or(0);
-            if reply.set(&out[..n]).is_ok() {
+impl Played<'_> {
+    /// Answer each request queued on `tty` and on each sibling it gave, as a terminal would.
+    fn answer(&mut self, tty: &Handle<Channel, Only>) {
+        self.answer_on(tty);
+        let mut siblings = core::mem::take(&mut self.siblings);
+        for sibling in &siblings {
+            self.answer_on(sibling);
+        }
+        siblings.append(&mut self.siblings);
+        self.siblings = siblings;
+    }
+
+    /// A read gets the next line, and once they are all read `PeerClosed`, as `Ctrl-D` on an empty
+    /// line is; [`INTERRUPT`] an `Interrupt` and the read answered empty. A request for a sibling
+    /// is granted while [`Given::siblings`] allows. Anything else is refused `Unsupported`.
+    fn answer_on(&mut self, tty: &Handle<Channel, Only>) {
+        let (mut msg, mut reply) = (Msg::new(), Msg::new());
+        while tty.recv(&mut msg).is_ok() {
+            let Ok(asked) = librsproto::decode(msg.payload()) else { continue };
+            let (mut out, mut body, mut carried) = ([0u8; 512], [0u8; 64], Carried::new());
+            let reading = asked.op == OP_TTY_READ_LINE;
+            let line = self.given.terminal.and_then(|lines| lines.get(self.reads)).filter(|_| reading);
+            if line == Some(&INTERRUPT) {
+                let n = librsproto::encode(&mut out, OP_TTY_INTERRUPT, 0, RS_FLAG_REPLY, &[], 0).unwrap_or(0);
+                if reply.set(&out[..n]).is_ok() {
+                    let _ = tty.send(&reply, &mut Carried::new());
+                }
+            }
+            let line = line.map(|l| if *l == INTERRUPT { &[][..] } else { l });
+            let sibling = (asked.op == OP_TTY_OPEN_SIBLING && self.granted < self.given.siblings)
+                .then(|| open_pipe(4).ok())
+                .flatten();
+            self.granted += usize::from(sibling.is_some());
+            let len = match (line, sibling) {
+                (Some(line), _) => librsproto::encode(&mut out, asked.op, asked.request_id, RS_FLAG_REPLY, line, 0),
+                (_, Some((ours, theirs))) => {
+                    self.siblings.push(ours);
+                    let _ = carried.push(theirs);
+                    librsproto::encode(&mut out, asked.op, asked.request_id, RS_FLAG_REPLY, &[], 0)
+                }
+                _ => {
+                    let why = match asked.op {
+                        OP_TTY_READ_LINE => KError::PeerClosed,
+                        OP_TTY_OPEN_SIBLING => KError::WouldBlock,
+                        _ => KError::Unsupported,
+                    };
+                    let n = error_body(&mut body, why as i32, 0, b"").unwrap_or(0);
+                    librsproto::encode(
+                        &mut out,
+                        asked.op,
+                        asked.request_id,
+                        RS_FLAG_REPLY | RS_FLAG_ERROR,
+                        &body[..n],
+                        0,
+                    )
+                }
+            };
+            self.reads += usize::from(reading);
+            let Some(len) = len else { continue };
+            if let (true, true, Some(last)) = (reading, self.given.stale, &self.last)
+                && reply.set(last).is_ok()
+            {
                 let _ = tty.send(&reply, &mut Carried::new());
             }
-        }
-        let line = line.map(|l| if *l == INTERRUPT { &[][..] } else { l });
-        let len = match line {
-            Some(line) => librsproto::encode(&mut out, asked.op, asked.request_id, RS_FLAG_REPLY, line, 0),
-            None => {
-                let why = if asked.op == OP_TTY_READ_LINE { KError::PeerClosed } else { KError::Unsupported };
-                let n = error_body(&mut body, why as i32, 0, b"").unwrap_or(0);
-                librsproto::encode(&mut out, asked.op, asked.request_id, RS_FLAG_REPLY | RS_FLAG_ERROR, &body[..n], 0)
+            if reply.set(&out[..len]).is_ok() {
+                let _ = tty.send(&reply, &mut carried);
             }
-        };
-        *reads += usize::from(asked.op == OP_TTY_READ_LINE);
-        if let Some(len) = len
-            && reply.set(&out[..len]).is_ok()
-        {
-            let _ = tty.send(&reply, &mut Carried::new());
+            if reading {
+                self.last = Some(out[..len].to_vec());
+            }
         }
     }
 }
@@ -180,10 +240,11 @@ pub(super) fn failed(what: &[u8], why: &[u8], ran: &Ran) -> bool {
         .u(kind as u64)
         .s(b"/")
         .x(code as u32 as u64)
-        .s(b"; stdout: ")
-        .s(&ran.out)
         .end();
-    // On a line of its own, as a long stdout would cut it off: a panic says why there.
+    // In parts, on lines of their own, as a line holds only so much: a panic says why on stderr.
+    for part in ran.out.chunks(96) {
+        Line::new().s(b"boot-probe: ").s(what).s(b" stdout: ").s(part).end();
+    }
     Line::new().s(b"boot-probe: ").s(what).s(b" stderr: ").s(&ran.err).end();
     false
 }

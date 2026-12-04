@@ -177,8 +177,8 @@ fn cmd_cat(root_ns: u64, path: &[u8]) {
         Line::new().s(b"cat: cannot open: ").s(path).s(b"\r").end();
         return;
     }
-    let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0 };
-    // SAFETY: `&mut info` is a valid 24-byte HandleInfo out-param.
+    let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0, id: 0 };
+    // SAFETY: `&mut info` is a live `HandleInfo` out-param, laid out as the kernel writes it.
     let sr = unsafe { syscall2(SYS_HANDLE_STAT, h, (&mut info as *mut HandleInfo) as u64) };
     if sr < 0 {
         kprint(b"cat: stat failed\r\n");
@@ -230,8 +230,8 @@ fn cmd_lsblk(root_ns: u64) {
         kprint(b"lsblk: no /dev/registry in this namespace\r\n");
         return;
     }
-    let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0 };
-    // SAFETY: `&mut info` is a valid 24-byte HandleInfo out-param.
+    let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0, id: 0 };
+    // SAFETY: `&mut info` is a live `HandleInfo` out-param, laid out as the kernel writes it.
     let sr = unsafe { syscall2(SYS_HANDLE_STAT, h, (&mut info as *mut HandleInfo) as u64) };
     let addr = if sr == 0 {
         // SAFETY: `h` is a mappable snapshot with MAP_READ; the syscall rounds up to whole pages.

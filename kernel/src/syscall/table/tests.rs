@@ -1,4 +1,5 @@
 use super::memory::{full_mem_rights, map_mem_map_err, round_up_page, window};
+use super::stat::stat_on;
 use super::*;
 use crate::libkern::KBox;
 use crate::libkern::handle::KObjectType;
@@ -461,6 +462,25 @@ fn stat_on_reports_type_rights_generation() {
     let (_, _, generation) = h.decode();
     assert_eq!(info.generation, generation);
     close_on(&t, h, 1).unwrap();
+}
+
+/// **A stat names the process or thread its handle reaches**, by pid or tid, and anything else `0`.
+#[test]
+fn stat_on_reports_a_processs_pid_and_a_threads_tid() {
+    init_global_heap();
+    let t = fresh_table();
+    // With a spawn's rights, which must let its parent read the pid.
+    let process = t.install(1, ObjectRef::new(mk_process(4321)), spawn::CHILD_RIGHTS).unwrap();
+    let space = crate::mm::addr_space::AddressSpace::new().unwrap();
+    let owner = Ref::new(Process::try_new_user(4322, space, crate::libkern::SysCaps::empty()).unwrap());
+    let thread = crate::object::thread::test_support::user_thread_no_stack(55, owner, 0x40_0000, 0x7fff_f000);
+    let thread = t.install(1, ObjectRef::new(thread), Rights::INSPECT).unwrap();
+    let memory = t.install(1, ObjectRef::new(MemoryObject::try_new(PAGE_SIZE).unwrap()), Rights::INSPECT).unwrap();
+    let id = |h| stat_on(&t, h, 1).unwrap().id;
+    assert_eq!((id(process), id(thread), id(memory)), (4321, 55, 0));
+    for h in [process, thread, memory] {
+        close_on(&t, h, 1).unwrap();
+    }
 }
 
 #[test]
