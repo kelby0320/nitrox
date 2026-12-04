@@ -2428,6 +2428,13 @@ name since is written in its place. A resize carried by the handle, an I/O opera
 forwards to the file's server, would follow the file. Trigger: a ported program that renames or
 replaces a file it holds open, and writes on.
 
+**A `std` child gets a copy of its parent's namespace — `TODO(std-narrower-namespace)`.**
+`std::process::Command` spawns a child with a copy of every binding its parent holds, as the
+shell gives its stages theirs. Phase 7's call 6 has a `std::os::nitrox` extension hand a child a
+narrower one; that needs a public `std` type for a namespace and a way to narrow it, and was
+deferred at Part D.6 (the maintainer's call, 2026-12-04): neither ripgrep nor the phase's Definition
+of Done starts a child. Trigger: a ported program that starts children and should confine them.
+
 **A create's failed grow leaves the file it made — `TODO(create-grow-undo)`.** A resolve carrying
 `RESOLVE_CREATE` makes the file, then grows it; a grow that fails gives back its blocks and fails
 the resolve, but the name stays, an empty file. A create-new asked again is then refused

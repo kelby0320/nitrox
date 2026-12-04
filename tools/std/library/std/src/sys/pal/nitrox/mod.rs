@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod children;
 pub mod futex;
 pub mod names;
 pub mod start;

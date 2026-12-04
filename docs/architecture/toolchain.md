@@ -6,8 +6,8 @@ B.1). Its `std` builds for `x86_64-unknown-nitrox`, and a program links with it,
 (Part B.2), and since 2026-12-03 (Part B.3) such a program starts, prints, ends, and crashes as a
 crash, which boot-probe runs four of to see. Since 2026-12-03 (Part C) its threads run, and its locks
 wait in the kernel, and `Instant` reads the monotonic clock. Since 2026-12-04 (Part D.1 to D.5) it
-has files and directories, stdin, the working directory, the wall clock and random bytes; processes
-are D.6's.
+has files and directories, stdin, the working directory, the wall clock and random bytes, and since
+2026-12-04 (Part D.6) it starts children and waits on them, as the shell starts stages.
 
 ## What builds what
 
@@ -87,12 +87,14 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | a spawned thread's run ends with them |
 | `random` | `random/nitrox.rs` | `libos::entropy`, the `/dev/entropy` the namespace binds; with none, `fill_bytes` panics and `HashMap`'s keys are addresses, as `unsupported`'s are |
 | `args`, `env` | `args/nitrox.rs`, `env/nitrox.rs` | the setup message's `argv` and environment, as strings (`libstream::setup::environment_strings`); `set_var` changes this copy |
-| `stdio` | `stdio/nitrox.rs`: raw bytes; stdin a message at a time from the channel the stage is fed, else a line at a time from its terminal (`ReadLine`, its newline put back, `Ctrl-D` its end, and a read `Ctrl-C` cut short read again, the stop being the shell's to ask); stdout and stderr a message a write | the stage's channels, through `libstream`'s `IpcPort`; a panic's message on stderr |
+| `stdio` | `stdio/nitrox.rs`: raw bytes; stdin a message at a time from the channel the stage is fed, else a line at a time from its terminal (`ReadLine`, its newline put back, `Ctrl-D` its end, and a read `Ctrl-C` cut short read again, the stop being the shell's to ask); stdout and stderr a message a write | the stage's channels, as `pipe::Stream`s; a panic's message on stderr; one request at a time on the terminal |
+| `pipe` | `pipe/nitrox.rs`: a pipe is one end of an IPC channel, raw bytes a message a write, an empty message read past and the stream ended by its last message or its close; `io::pipe` a channel's two ends | `libstream`'s `IpcPort` |
+| `process` | `process/nitrox.rs`: a child spawned by path, or by name through `PATH`, with a copy of its parent's namespace (`TODO(std-narrower-namespace)`), and its arguments, environment, streams and, when it inherits a stdin its parent reads from the terminal, a sibling terminal, in a setup message, as the shell starts a stage. Its environment is `std`'s strings, a variable unchanged keeping the type it came with (`libstream::setup::environment_record`). `kill` asks it to stop, as no process is stopped from outside | its handle's stat says its pid, and the runtime thread keeps each `ChildExited` by pid for the `Child` that waits (`pal/nitrox/children.rs`); `process::id` is `/proc/self/status`'s, or `0` where the namespace binds none |
 | `io::is_terminal` | `io/is_terminal/nitrox.rs` | the setup message, kept at the start, so the question never waits on a read: stdin when it reads the terminal, stdout when the shell shows it; stderr and a file never |
 | `exit` | `libos::exit` | `std::process::exit`, and `main`'s return |
 
-Every other module takes `std`'s catch-all, `unsupported`: processes answer `Unsupported` until
-D.6, and `net` until Phase 8. A futex wait whose deadline cannot be read times
+Every other module takes `std`'s catch-all, `unsupported`: `net` answers `Unsupported` until Phase
+8. A futex wait whose deadline cannot be read times
 out; one the kernel refuses reads as a wake, so the lock looks at its word again.
 
 ### A program's start
@@ -103,14 +105,17 @@ The target's link script makes `_start` the entry, and `std` defines it (`pal/ni
    start, or cannot wait, ends it crashed. It is the notification queue's one reader
    (`libos::Notice`): asked to stop, it ends the process `Normal` `0`, as a native stage asked to
    stop does; told one of its threads faulted, which leaves that thread suspended, it ends the
-   process `Crashed`, the exception's kind its code. It has no TLS block, and runs only `libos`,
-   which reads none. A `ChildExited` it drops, until D.6 routes one to its `Child`.
+   process `Crashed`, the exception's kind its code; told a child ended, it keeps the end by its pid
+   for the `Child` that waits on it. It has no TLS block, and runs only what reads none: `libos`,
+   and `pal/nitrox/children.rs`, which takes `std`'s raw lock, as a `Mutex` asks whether its thread
+   is panicking.
 2. **The main thread's TLS block**, made by `libos::tls` from the program's `PT_TLS`, which the
    program headers loaded at `__ehdr_start` name: the template copied to end `size`, rounded up to
    its alignment, below the thread pointer, where the linker reaches it, the rest zero, and at the
    pointer a word holding itself, as x86-64 lays a block out. The block lives as long as the process.
 3. **The setup message**, when `arg0` says one is pending: its arguments, environment, streams and
-   terminal, and whether stdout is shown, kept for the arms above. One that cannot be read ends the
+   terminal, and whether stdout is shown, kept for the arms above; the environment as it came,
+   typed, and a second handle to each stream, for a child that inherits one. One that cannot be read ends the
    program crashed. Then the program's namespace, `rsi`'s at entry, which every path resolves in.
 4. **`main`**, rustc's around the program's `fn main`, whose return is the exit.
 
@@ -135,7 +140,7 @@ It also requires the `stdio: bytes` note of each. **Without an entry, lld keeps 
 program with no `_start` linked to an empty image, `std` and its crates collected away.
 
 **The test ports**, `std-hello`, `std-panic`, `std-overflow`, `std-stop`, `std-threads`, `std-files`,
-`std-stdin`, `std-env`, `std-clock` and `std-random`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
+`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child` and `std-process`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
 ports` first. boot-probe runs each as a stage (`std_programs.rs`): `std-hello` prints its arguments,
 its environment and a thread-local starting at 100, then returns 72 from `main`; `std-panic` says
 why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs into its stack's guard and
@@ -158,3 +163,9 @@ which of its streams is a terminal. `std-env` prints its arguments and environme
 moves through the working directory. `std-clock` sleeps 30 ms on an `Instant` and prints the wall
 clock, held within 5 s of boot-probe's. `std-random` runs twice, and must hash one string
 differently each time.
+
+`std-process` starts `std-child` by name through `PATH` and by path, reads its output, feeds its
+stdin and reads its stdout and stderr, passes it an environment and a directory, lets it inherit
+its stdout, waits on two at once from two threads, the one that ends first waited on second, and
+starts one that crashes, one asked to stop, one that prints its pid and one writing into a pipe of
+its own; `net` answers `Unsupported`.

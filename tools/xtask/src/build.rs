@@ -98,6 +98,8 @@ pub(crate) const TEST_PORTS: &[&str] = &[
     "std-env",
     "std-clock",
     "std-random",
+    "std-child",
+    "std-process",
 ];
 
 /// Everything in the `test` package: [`TEST_PROGRAMS`], [`TEST_CRATE_PROGRAMS`], then [`TEST_PORTS`].

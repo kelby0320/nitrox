@@ -81,6 +81,29 @@ pub fn environment_strings(env: &Record) -> Vec<(String, String)> {
     fields.filter_map(|(field, value)| Some((field.name.clone(), string(value)?))).collect()
 }
 
+/// **The environment a child is sent, from the strings `std::env` holds**: each a string, but one
+/// unchanged from what [`environment_strings`] made of `sent` keeps its type and value there, and a
+/// list changed is split again on `:`, so a `PATH` stays the list a native program reads.
+pub fn environment_record(vars: &[(String, String)], sent: &Record) -> Record {
+    let strings = environment_strings(sent);
+    let mut record = Record::default();
+    for (name, value) in vars {
+        let at = sent.schema.fields.iter().position(|f| f.name == *name);
+        let unchanged = strings.iter().any(|(n, v)| n == name && v == value);
+        let (ty, modifiers, typed) = match at.map(|i| (&sent.schema.fields[i], &sent.values[i])) {
+            Some((field, was)) if unchanged => (field.ty, field.modifiers, was.clone()),
+            Some((field, _)) if field.ty == TypeTag::List => {
+                let parts: Arc<[Value]> = value.split(':').map(|p| Value::Str(String::from(p))).collect();
+                (TypeTag::List, field.modifiers, Value::List(parts))
+            }
+            _ => (TypeTag::String, TypeModifiers::NONE, Value::Str(value.clone())),
+        };
+        record.schema = core::mem::take(&mut record.schema).field(name, ty, modifiers);
+        record.values.push(typed);
+    }
+    record
+}
+
 /// Presence bit for `stdin` in a [`Streams`] bitmap.
 pub const STREAM_STDIN: u32 = 1 << 0;
 /// Presence bit for `stdout`.
@@ -441,6 +464,36 @@ mod tests {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
         assert_eq!(environment_strings(&env), strings, "a list with a number, and bytes, have no string");
+    }
+
+    /// **A child's environment keeps the types it was sent where the strings did not change**: a
+    /// `PATH` its list, a number its number; one changed is a string, and a list changed a list
+    /// again.
+    #[test]
+    fn a_childs_environment_keeps_the_types_it_was_sent() {
+        use alloc::string::ToString;
+        let path: Arc<[Value]> = vec![Value::Str("/bin".into()), Value::Str("/sbin".into())].into();
+        let schema = Schema::new()
+            .field("PATH", TypeTag::List, TypeModifiers::NONE)
+            .field("DEPTH", TypeTag::Int, TypeModifiers::NONE)
+            .field("MORE", TypeTag::List, TypeModifiers::NONE);
+        let more: Arc<[Value]> = vec![Value::Str("/a".into())].into();
+        let sent = Record { schema, values: vec![Value::List(path.clone()), Value::Int(3), Value::List(more)] };
+        let vars: Vec<(String, String)> = [("DEPTH", "4"), ("MORE", "/a:/b"), ("NEW", "x"), ("PATH", "/bin:/sbin")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let child = environment_record(&vars, &sent);
+        let field = |name: &str| {
+            let i = child.schema.fields.iter().position(|f| f.name == name).unwrap();
+            (child.schema.fields[i].ty, child.values[i].clone())
+        };
+        assert_eq!(field("PATH"), (TypeTag::List, Value::List(path)), "unchanged: the list it was");
+        assert_eq!(field("DEPTH"), (TypeTag::String, Value::Str("4".into())), "changed: a string");
+        let both: Arc<[Value]> = vec![Value::Str("/a".into()), Value::Str("/b".into())].into();
+        assert_eq!(field("MORE"), (TypeTag::List, Value::List(both)), "a list changed, a list again");
+        assert_eq!(field("NEW"), (TypeTag::String, Value::Str("x".into())));
+        assert_eq!(environment_strings(&child), vars, "and it reads back as the strings it came from");
     }
 
     #[test]

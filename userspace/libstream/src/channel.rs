@@ -170,6 +170,11 @@ mod io_port {
             self.end.as_ref()
         }
 
+        /// The endpoint, owned again: for a stream handed on whole, as to a child.
+        pub fn into_endpoint(self) -> Handle<Channel, Only> {
+            self.end
+        }
+
         /// As [`MsgPort::send`], giving up once the ring has stayed full to `deadline`: a message
         /// held that long is dropped, and the send fails [`WireError::SinkFull`].
         pub fn send_by(&mut self, payload: &[u8], last: bool, deadline: Deadline) -> Result<()> {

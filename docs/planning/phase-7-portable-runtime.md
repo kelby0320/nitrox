@@ -7,7 +7,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
 Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built; C 2026-12-03; D.1 to D.5
-2026-12-04.**
+and D.6 2026-12-04, so Part D is built.**
 
 ---
 
@@ -376,6 +376,13 @@ session's and application's from named members. The maintainer's call:
 - **A file's time comes from its parent's listing**, read when asked.
 - **The gate plays a terminal**, a channel whose `ReadLine`s boot-probe answers, as test images have
   none to type at.
+
+**D.6 built 2026-12-04**. Where it departs:
+- **A child's end is found by its pid, which its handle's stat says** (`HandleInfo.id`, the
+  maintainer's call): a spawned child had no pid its parent could learn.
+- **The narrower-namespace extension of call 6 is deferred** (`TODO(std-narrower-namespace)`, the
+  maintainer's call).
+- **A child gets a terminal only when it inherits a stdin its parent reads from one.**
 
 ## Part E — The shell meets ported programs
 

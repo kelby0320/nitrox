@@ -15,6 +15,21 @@ fn end() -> Handle<Channel, Only> {
     pair().0
 }
 
+/// **A port handed on gives back its endpoint, open**: what it sends still reaches the peer.
+#[test]
+fn a_port_gives_back_its_endpoint_open() {
+    mock::reset();
+    let (a, b) = pair();
+    let raw = a.raw();
+    let end = IpcPort::owning(a).into_endpoint();
+    assert_eq!(end.raw(), raw);
+    IpcPort::owning(end).send(b"still", false).unwrap();
+    let mut msg = Msg::new();
+    b.recv(&mut msg).unwrap();
+    assert_eq!(msg.payload(), b"still");
+    assert_eq!(mock::stray_closes(), 0);
+}
+
 #[test]
 fn a_frame_sent_arrives_with_its_marker() {
     mock::reset();

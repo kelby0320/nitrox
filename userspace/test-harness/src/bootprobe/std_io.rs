@@ -186,3 +186,26 @@ pub(super) fn std_random_test(root: Root<'_>, notify: Option<&Handle<Notify, Onl
         _ => failed(WHAT, b"not a map and a hash", &one),
     }
 }
+
+/// **`std::process` starts children as the shell starts stages**: by name through `PATH` and by
+/// path, fed, read and waited on, two at once from two threads each getting its own end, one that
+/// crashed and one asked to stop, each with its own pid.
+pub(super) fn std_process_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's processes: started, fed, read and waited on, two at once";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let env = env_of(&[("PWD", "/system"), ("REMOVED", "yes")], &["/bin"]);
+    let Some(ran) = run_to_zero(root, notify, ("/bin/std-process", &["std-process"], &env), &Given::default()) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    let want: &[u8] = b"by name, its output read: exit status: 7\n\
+        fed 12 bytes, read them back, and its stderr\n\
+        GREETING=from the parent\nREMOVED unset\ncwd /system\nPATH=/bin\n\
+        child exits 0\ninherited stdout, then exit status: 0\n\
+        two children at once, from two threads: Some(3) and Some(4)\n\
+        one that panicked: crashed: 0x1ff\n\
+        one asked to stop: exit status: 0\n\
+        its pid is the one it reads, and not ours: true\n\
+        through a pipe of ours: child exits 5 exit status: 5\n\
+        no such program: not found; net: unsupported\n";
+    judged(WHAT, &ran, want)
+}
