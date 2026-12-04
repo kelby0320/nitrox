@@ -70,6 +70,17 @@ impl<P: MsgPort> ChannelSink<P> {
         Ok(())
     }
 
+    /// Send what is buffered now, as a message not the last, so a reader has it before the sink
+    /// fills: what a stage that streams sends once it has a row.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.finished || self.buf.is_empty() {
+            return Ok(());
+        }
+        self.port.send(&self.buf, false)?;
+        self.buf.clear();
+        Ok(())
+    }
+
     /// Send the buffered tail as the terminating `last` message, closing the stream.
     /// Emits exactly one `last` message (an empty one if the stream ended on a chunk
     /// boundary); a second call is a no-op.
@@ -260,6 +271,15 @@ mod io_port {
         pub fn new(end: impl Into<Ref<'a, Channel, Only>>) -> Self {
             IpcPortRef { end: end.into(), buf: Box::new(Msg::new()) }
         }
+
+        /// As [`IpcPort::recv_by`]: `None` if no message came by `deadline`.
+        pub fn recv_by(&mut self, out: &mut Vec<u8>, deadline: Deadline) -> Result<Option<bool>> {
+            if recv_msg(self.end, &mut self.buf, deadline)?.is_none() {
+                return Ok(None);
+            }
+            out.extend_from_slice(self.buf.payload());
+            Ok(Some(self.buf.flags() & MSG_FLAG_LAST != 0))
+        }
     }
 
     impl MsgPort for IpcPortRef<'_> {
@@ -349,6 +369,19 @@ mod tests {
         assert_eq!(port.msgs.len(), 3);
         assert_eq!(port.msgs[2].0.len(), 4);
         assert!(port.msgs[2].1); // last
+    }
+
+    #[test]
+    fn a_flush_sends_what_is_buffered_and_nothing_when_nothing_is() {
+        let mut sink = ChannelSink::new(Loopback::default(), 8);
+        sink.flush().unwrap();
+        assert!(sink.port.msgs.is_empty(), "an empty flush sends nothing");
+        sink.put(b"row").unwrap();
+        sink.flush().unwrap();
+        assert_eq!(sink.port.msgs, vec![(b"row".to_vec(), false)]);
+        sink.finish().unwrap();
+        sink.flush().unwrap();
+        assert_eq!(sink.port.msgs, vec![(b"row".to_vec(), false), (Vec::new(), true)], "none after the last");
     }
 
     #[test]

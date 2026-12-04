@@ -12,7 +12,7 @@ use libkern::{Rights, SysCaps};
 use libos::{Channel, Deadline, File, Handle, MapRead, Only, Process, Ref, Spawn, WaitSet};
 use libstream::setup::{StageStreams, Streams, bootstrap_arg0, send_stage_setup};
 use libstream::wire::Record;
-use nxsh::pipeline::Sys;
+use nxsh::pipeline::{Exit, Sys};
 
 /// A handle a pipeline is using.
 enum Held {
@@ -96,15 +96,21 @@ impl Sys for Stages<'_> {
         Some((self.keep(rx), self.keep(tx)))
     }
 
-    fn spawn(&mut self, stage: usize, setup: u64) -> Option<u64> {
+    fn spawn(&mut self, stage: usize, setup: u64) -> Option<(u64, u32)> {
         let theirs = self.take_channel(setup)?;
         let started = start(self.images.image(stage), theirs);
         self.images.release(stage);
         match started {
             Ok(child) => {
+                // Its exit is found by its pid; one whose pid cannot be read is asked to stop, as a
+                // stage that did not start.
+                let Ok(pid) = child.pid() else {
+                    let _ = child.terminate();
+                    return None;
+                };
                 let key = child.raw().0;
                 self.held.push(Held::Process(child));
-                Some(key)
+                Some((key, pid))
             }
             Err(back) => {
                 if let Some(h) = back {
@@ -158,11 +164,11 @@ impl Sys for Stages<'_> {
         }
     }
 
-    fn await_exits(&mut self, children: &[u64], exits: &mut Vec<(i32, bool)>) {
+    fn await_exits(&mut self, pids: &[u32], exits: &mut Vec<Exit>) {
         loop {
             // The pipeline is being stopped, so a terminate request read here has nothing to add.
             self.host.notices.drain(exits);
-            if exits.len() >= children.len() {
+            if pids.iter().all(|pid| exits.iter().any(|e| e.0 == *pid)) {
                 return;
             }
             let Some(notify) = self.host.notices.notify() else { return };

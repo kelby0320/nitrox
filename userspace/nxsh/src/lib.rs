@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod adapt;
 pub mod ast;
 pub mod builtins;
 pub mod complete;
@@ -21,6 +22,7 @@ pub mod help;
 pub mod history;
 pub mod host;
 pub mod lex;
+pub mod notes;
 pub mod operators;
 pub mod ops;
 pub mod parse;

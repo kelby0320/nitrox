@@ -182,6 +182,11 @@ struct PipelineStatus {
 }
 ```
 
+**Each stage the shell starts is one**, an adapter it placed between a program that writes bytes
+and one that reads the stream among them (`pipeline-stdio.md` § Two kinds of stream): `list | prog`,
+`prog` a program that reads bytes, reports three, `list`, `text` and `prog`. Each stage's exit is its own, paired by the pid its process
+handle states, whatever order the exits come in.
+
 Just a `Record`/`Table` like anything else — no new mechanism. A derived boolean ("all stages
 exited 0, none crashed") covers the casual `$?`-equivalent case without losing per-stage detail
 for scripts that want it.

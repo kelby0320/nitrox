@@ -39780,3 +39780,70 @@ over its model; `environment_record`; `IpcPort::into_endpoint`) and boot-probe.
 - **The pid's other readers were told**: `service-mgr`'s, `init`'s and the specs' claims that nothing
   maps a handle to a pid now say a handle's stat does, and that they attribute by channel still
   (`TODO(child-exit-attribution)`, whose candidate fix this built).
+
+## 2026-12-04 — Phase 7 Part E: the shell meets ported programs
+
+**The adapters are two coreutils in `/bin`, `lines` and `text`, and the `stdio` note says which
+stream is bytes** (the maintainer's call). `lines` reads bytes and writes a table of lines; `text`
+reads a stream and writes it as text. Each carries the note too, with a description of its own:
+`bytes-in` for `lines`, `bytes-out` for `text`, beside `std`'s `bytes`. So the shell's one rule,
+read the note and adapt where two kinds meet, takes them as it takes any program, and they compose
+by hand: `prog | lines` wraps once. Rejected: hidden programs only the shell runs, outside `/bin`,
+which would need a directory bound into every session and would wrap twice when reached by path;
+and one program with two modes, whose note could not say which stream is bytes.
+
+**E.1: the note, read where the headers say** (`nxsh::notes`). A `std` program's program headers
+pass the 256 bytes the shell reads to decide what runs (`std-hello`'s five run to byte 344), and its
+note lies past `.rodata` (`0x1bbe0`), so the shell reads the header table, then each `PT_NOTE` it
+names, each a mapping of the pages that hold it. At most 64 headers and 4,096 bytes a note, and a
+note it does not know is skipped by its sizes, as the spec asks. Host-tested: each bound at its
+neighbour, the note as `std` writes it, the adapters' two, another owner's skipped, a note cut short.
+
+**E.2: the adapters** (`libstream::adapt`, run by the `lines` and `text` coreutils). Both convert
+as their input comes, not once it has ended: `lines` cuts bytes into rows wherever its messages
+part, a line over a megabyte cut at a megabyte, invalid UTF-8 replaced, and sends each batch of rows
+as it has them (`ChannelSink::flush`); `text` decodes a stream a record at a time (`Decoder`, which
+waits for the rest of a record rather than failing on it, up to 4 MiB of one), writing a one-column
+stream a line a row as each comes and any other table aligned once it has ended, as `display` lays
+it out. **One column, not the flag, makes a stream lines**: a stream flagged text-fallback with two
+columns is a table, as `display` shows it, whose second column a line would hide. Each reads its
+stdin waiting on its notification queue too, so a stop ends it at once. `text`'s `--help` is text,
+not a stream, as its stdout is bytes. A boot test runs each fed in pieces that part mid-line and
+mid-record.
+
+**E.3: the shell places them** (`nxsh::adapt::place`, host-tested; `nxsh`'s `run`). Each stage's
+kinds are read from the image it spawns, and an adapter goes wherever one writes the kind the next
+does not read; each adapter's own image must say the kinds its place needs, or the line fails.
+- **At the shell's own ends it converts in itself**, with the adapters' code, not a stage of
+  theirs: a value fed to a program that reads bytes is written as text first; what a program that
+  writes bytes said, taken as a value, is its lines, **an empty table when it said nothing**, as a
+  program that writes bytes has no way to say "no value" (`rg x | count` must be 0); last and
+  shown, its bytes go to the terminal as they come, `\n` written `\r\n`, and the line has no
+  value. Its output ends when it closes it, as a `std` program never sends a last message.
+- **A stage that writes bytes to its stderr shares one channel** with the others in its pipeline,
+  not the diagnostic sink: a message there opening with a level byte by chance would be read as a
+  level, and a `std` program writes `eprintln!` in pieces, which the sink would show a line each.
+  The shell keeps each sender's bytes to its newline by the pid the kernel stamps on each message,
+  and shows each line as an error. One channel, not one a stage, so a wait holds five handles
+  however long the chain.
+- **Each exit is paired with its stage by pid** (D.6's `HandleInfo.id`), closing
+  `TODO(pipeline-stage-attribution)`: an adapter makes a chain's exits more than the stages typed,
+  and they come in any order. **The adapters are stages in `$last.status`**, named as they are,
+  since they ran and may fail; §1 says one entry a stage.
+- **The gate found a native program unable to run**: the link script leaves a program with no
+  notes an empty `PT_NOTE`, and a mapping of no bytes is refused, so every native program's notes
+  "could not be read". An empty note segment is none, and a read of no bytes maps nothing.
+- **`text` stays quiet when nothing came at all**: its upstream, which wrote nothing, has its own
+  failure to report; a stream cut short after its first byte is still said.
+
+**E.4: the specs.** `pipeline-stdio.md` gains § Two kinds of stream; `typed-stream-format.md`'s
+text fallback is the shell's, not a runtime's; `shell-language.md` §1 counts the adapters among a
+chain's stages and pairs exits by pid; `program-notes.md` lists the adapters' notes; `shell(7)` says
+how a ported program pipes.
+
+**The gate** is boot-probe's, typing at `nxsh`'s prompt at a terminal it plays, which answers raw
+reads with keys and keeps every write as the screen: `prog | count`, a file's text into `prog`,
+`prog | prog`, `prog` shown and its value null after, `list /system | prog` with `$last.status`
+counting three, `prog | text` (`lines` placed), `prog | lines | count` (none placed), and a chain
+whose second stage ends before its first crashes, each exit its own. `prog` is `std-filter`, a test
+port. Each claim was controlled by a boot without it.

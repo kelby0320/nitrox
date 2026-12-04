@@ -386,6 +386,17 @@ session's and application's from named members. The maintainer's call:
 
 ## Part E — The shell meets ported programs
 
+**Built 2026-12-04**. Where it departs:
+- **The adapters are `lines` and `text` in `/bin`**, the `stdio` note saying which of their streams
+  is bytes (`bytes-in`, `bytes-out`), so they compose by hand (the maintainer's call).
+- **The shell's own ends convert in itself**, with the adapters' code, rather than through a stage.
+- **A bytes stage's stderr is one channel the pipeline's bytes stages share**, read as lines by the
+  sender pid the kernel stamps, not a channel a stage.
+- **Each exit is paired by pid**, closing `TODO(pipeline-stage-attribution)`, and the adapters are
+  stages in `$last.status`.
+- **The gate types at nxsh's prompt** at a terminal boot-probe plays, and adds `list | prog`,
+  `prog | text`, `prog | lines` and a chain whose exits come out of order.
+
 - **E.1 The note**, found by the shell from the program headers its head holds: a second read at the
   `PT_NOTE` they name. The head is `HEAD_LEN`, 256 bytes, and a `std` program's ELF and program
   headers alone pass it (64 and 56 bytes each), so the note is never within it. A program without

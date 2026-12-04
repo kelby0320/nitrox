@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use libkern::abi::KIND_TERMINATE_REQUESTED;
 use libos::{Handle, Notify, Only, Ref, log};
+use nxsh::pipeline::Exit;
 
 const KIND_CHILD_EXITED: u32 = 0x0200;
 /// `ExitStatus.kind` for a normal exit; anything else means the process died.
@@ -50,10 +51,10 @@ impl Notices {
     }
 
     /// Read every notification queued while a pipeline runs: a `ChildExited` is kept in `exits` as
-    /// `(code, crashed)`, and a `TerminateRequested` marks the shell to exit. Answers whether one
-    /// came, for the caller to pass on to its stages. Shared by the capture wait and the reap, so an
-    /// exit read by the first is counted by the second.
-    pub(crate) fn drain(&self, exits: &mut Vec<(i32, bool)>) -> bool {
+    /// `(pid, code, crashed)`, and a `TerminateRequested` marks the shell to exit. Answers whether
+    /// one came, for the caller to pass on to its stages. Shared by the capture wait and the reap,
+    /// so an exit read by the first is counted by the second.
+    pub(crate) fn drain(&self, exits: &mut Vec<Exit>) -> bool {
         let Some(notify) = &self.notify else { return false };
         let mut requested = false;
         // WouldBlock ends it: drained.
@@ -62,9 +63,10 @@ impl Notices {
                 self.stop_asked.set(true);
                 requested = true;
             } else if n.kind == KIND_CHILD_EXITED {
+                let pid = u32::from_le_bytes([n.body[0], n.body[1], n.body[2], n.body[3]]);
                 let exit_kind = u32::from_le_bytes([n.body[4], n.body[5], n.body[6], n.body[7]]);
                 let code = i32::from_le_bytes([n.body[8], n.body[9], n.body[10], n.body[11]]);
-                exits.push((code, exit_kind != EXIT_KIND_NORMAL));
+                exits.push((pid, code, exit_kind != EXIT_KIND_NORMAL));
             }
         }
         requested

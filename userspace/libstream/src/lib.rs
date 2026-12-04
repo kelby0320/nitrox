@@ -30,6 +30,7 @@
 
 extern crate alloc;
 
+pub mod adapt;
 pub mod channel;
 pub mod diag;
 pub mod display;
