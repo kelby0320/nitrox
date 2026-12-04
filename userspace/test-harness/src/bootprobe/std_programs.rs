@@ -6,42 +6,89 @@ use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
 use libkern::KError;
 use libkern::abi::{CRASH_ABORTED, EXIT_CRASHED, EXIT_NORMAL, KIND_SEG_FAULT};
-use libos::{Notice, Notify, Spawn};
+use libos::{Carried, Notice, Notify, Spawn};
+use librsproto::error::error_body;
+use librsproto::{OP_TTY_READ_LINE, RS_FLAG_ERROR, RS_FLAG_REPLY};
+use libstream::channel::{IpcPort, MsgPort};
 use libstream::setup::{StageStreams, bootstrap_arg0, open_pipe, send_stage_setup};
 use libstream::wire::{Record, Schema, TypeModifiers, TypeTag, Value};
 
-/// What a program wrote; whether its streams closed, as they do when it ends; and the `(kind, code)`
-/// of the last `ChildExited`, and whether one was the run's own.
-struct Ran {
-    out: Vec<u8>,
-    err: Vec<u8>,
+/// What a program wrote; whether its streams closed, as they do when it ends; the `(kind, code)`
+/// of the last `ChildExited`, and whether one was the run's own; and the reads its terminal answered.
+pub(super) struct Ran {
+    pub(super) out: Vec<u8>,
+    pub(super) err: Vec<u8>,
     closed: bool,
     end: Option<(u32, i32)>,
-    ours: bool,
+    pub(super) ours: bool,
     exits: Vec<(u32, i32)>,
+    pub(super) reads: usize,
 }
 
-/// Run `path` as a stage, reading stdout and stderr until both close, asking it to stop once stdout
-/// ends with `stop_after`; its end is a `ChildExited` that `ours` takes. `None` if it did not start.
+/// What a stage is handed beside its stdout and stderr.
+#[derive(Default)]
+pub(super) struct Given<'a> {
+    /// Messages fed on its stdin; none hands it no stdin.
+    pub(super) stdin: Option<&'a [&'a [u8]]>,
+    /// Its stdin ends by closing; otherwise its last message is marked the last, and it stays open.
+    pub(super) stdin_closes: bool,
+    /// The lines a terminal boot-probe plays answers its reads with, then `Ctrl-D`.
+    pub(super) terminal: Option<&'a [&'a [u8]]>,
+    /// Its stdout is shown on that terminal.
+    pub(super) shown: bool,
+}
+
 fn run(
     root: Root<'_>,
     notify: &Handle<Notify, Only>,
+    started: (&str, &[&str], &Record),
+    stop_after: Option<&[u8]>,
+    ours: impl Fn(u32, i32) -> bool,
+) -> Option<Ran> {
+    run_given(root, notify, started, &Given::default(), stop_after, ours)
+}
+
+/// Run `path` as a stage handed `given`, reading stdout and stderr until both close, asking it to
+/// stop once stdout ends with `stop_after`; its end is a `ChildExited` that `ours` takes. `None` if it
+/// did not start.
+pub(super) fn run_given(
+    root: Root<'_>,
+    notify: &Handle<Notify, Only>,
     (path, argv, env): (&str, &[&str], &Record),
+    given: &Given<'_>,
     stop_after: Option<&[u8]>,
     ours: impl Fn(u32, i32) -> bool,
 ) -> Option<Ran> {
     while matches!(notify.recv(), Ok(Some(_))) {}
     let ((setup, theirs), (out, out_end), (err, err_end)) =
         (open_pipe(4).ok()?, open_pipe(8).ok()?, open_pipe(8).ok()?);
+    let (fed, stdin) = match given.stdin {
+        Some(messages) => {
+            let (fed, end) = open_pipe(messages.len().max(1) as u32).ok()?;
+            let mut fed = IpcPort::owning(fed);
+            let last = |i: usize| i + 1 == messages.len() && !given.stdin_closes;
+            messages.iter().enumerate().try_for_each(|(i, m)| fed.send(m, last(i))).ok()?;
+            ((!given.stdin_closes).then_some(fed), Some(end))
+        }
+        None => (None, None),
+    };
+    let (tty, tty_end) = match given.terminal {
+        Some(_) => open_pipe(4).ok().map(|(ours, end)| (Some(ours), Some(end)))?,
+        None => (None, None),
+    };
     let mut spawn = block_on(Spawn::path(root, path)).ok()?;
     spawn.arg0(bootstrap_arg0(true));
     spawn.grant(theirs, exits::ALL).ok()?;
     let child = spawn.spawn().ok()?;
-    let streams = StageStreams { stdin: None, stdout: Some(out_end), stderr: Some(err_end), shown: false };
-    send_stage_setup(&setup, streams, None, argv, env, Deadline::NEVER).ok()?;
+    let streams = StageStreams { stdin, stdout: Some(out_end), stderr: Some(err_end), shown: given.shown };
+    send_stage_setup(&setup, streams, tty_end, argv, env, Deadline::NEVER).ok()?;
+    let mut reads = 0;
     let (mut written, mut open, mut asked) = ([Vec::new(), Vec::new()], [true, true], stop_after.is_none());
     let (deadline, mut msg) = (clock_ns() + 10_000 * MS, Msg::new());
     while open.iter().any(|&o| o) && clock_ns() < deadline {
+        if let (Some(tty), Some(lines)) = (&tty, given.terminal) {
+            answer_reads(tty, lines, &mut reads);
+        }
         for (i, ch) in [&out, &err].into_iter().enumerate() {
             while open[i] {
                 match ch.recv(&mut msg) {
@@ -56,9 +103,9 @@ fn run(
         if !asked && stop_after.is_some_and(|said| written[0].ends_with(said)) {
             asked = child.terminate().is_ok();
         }
-        let mut set = WaitSet::<2>::new();
-        let _ =
-            [(open[0], &out), (open[1], &err)].into_iter().filter(|w| w.0).try_for_each(|w| set.add(w.1).map(|_| ()));
+        let mut set = WaitSet::<3>::new();
+        let waited = [(open[0], Some(&out)), (open[1], Some(&err)), (true, tty.as_ref())];
+        let _ = waited.into_iter().filter_map(|(o, ch)| ch.filter(|_| o)).try_for_each(|ch| set.add(ch).map(|_| ()));
         let _ = set.wait(Deadline::at(deadline.min(clock_ns() + 50 * MS)));
     }
     let (exits, found) = (RefCell::new(Vec::new()), Cell::new(false));
@@ -77,11 +124,37 @@ fn run(
     }
     let (exits, [out, err]) = (exits.into_inner(), written);
     let end = exits.last().copied();
-    Some(Ran { out, err, closed: !open.iter().any(|&o| o), end, ours: found.get(), exits })
+    drop(fed);
+    Some(Ran { out, err, closed: !open.iter().any(|&o| o), end, ours: found.get(), exits, reads })
+}
+
+/// Answer each read queued on `tty`, as a terminal would: the next of `lines`, and once they are all
+/// read, `PeerClosed`, as `Ctrl-D` on an empty line is. Anything else is refused `Unsupported`.
+fn answer_reads(tty: &Handle<Channel, Only>, lines: &[&[u8]], reads: &mut usize) {
+    let (mut msg, mut reply) = (Msg::new(), Msg::new());
+    while tty.recv(&mut msg).is_ok() {
+        let Ok(asked) = librsproto::decode(msg.payload()) else { continue };
+        let (mut out, mut body) = ([0u8; 512], [0u8; 64]);
+        let line = lines.get(*reads).filter(|_| asked.op == OP_TTY_READ_LINE);
+        let len = match line {
+            Some(line) => librsproto::encode(&mut out, asked.op, asked.request_id, RS_FLAG_REPLY, line, 0),
+            None => {
+                let why = if asked.op == OP_TTY_READ_LINE { KError::PeerClosed } else { KError::Unsupported };
+                let n = error_body(&mut body, why as i32, 0, b"").unwrap_or(0);
+                librsproto::encode(&mut out, asked.op, asked.request_id, RS_FLAG_REPLY | RS_FLAG_ERROR, &body[..n], 0)
+            }
+        };
+        *reads += usize::from(asked.op == OP_TTY_READ_LINE);
+        if let Some(len) = len
+            && reply.set(&out[..len]).is_ok()
+        {
+            let _ = tty.send(&reply, &mut Carried::new());
+        }
+    }
 }
 
 /// A failure, with what the program wrote and how it ended.
-fn failed(what: &[u8], why: &[u8], ran: &Ran) -> bool {
+pub(super) fn failed(what: &[u8], why: &[u8], ran: &Ran) -> bool {
     let (kind, code) = ran.end.unwrap_or((u32::MAX, 0));
     Line::new()
         .s(b"boot-probe: ")
@@ -94,9 +167,9 @@ fn failed(what: &[u8], why: &[u8], ran: &Ran) -> bool {
         .x(code as u32 as u64)
         .s(b"; stdout: ")
         .s(&ran.out)
-        .s(b"; stderr: ")
-        .s(&ran.err)
         .end();
+    // On a line of its own, as a long stdout would cut it off: a panic says why there.
+    Line::new().s(b"boot-probe: ").s(what).s(b" stderr: ").s(&ran.err).end();
     false
 }
 

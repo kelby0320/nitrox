@@ -2417,16 +2417,12 @@ again, on the laptop or in a gate.
 
 **iovec-style scatter/gather user access.** All current copy primitives operate on contiguous buffers. Scatter/gather (vectored I/O equivalents) isn't initially needed. Trigger: a syscall whose performance benefits from it.
 
-**`std`'s stdin on Nitrox — `TODO(std-stdin)`.** A `std` program's stdin reads nothing: the platform
-layer's `Stdin` answers every read with `0`, the end of its input. Its bytes are to come from the
-channel the setup message feeds, or the terminal, `is_terminal` answering from the message. Trigger:
-Phase 7 Part D.2, or a ported program that reads its stdin.
-
-**`std`'s randomness on Nitrox — `TODO(std-random)`.** `nitrox` joins `std`'s `unsupported`
-random arm: `fill_bytes` panics, and `HashMap`'s keys come from a stack and a heap address, which
-an attacker who can guess the layout can predict. The bytes are to come from `/dev/entropy`,
-which a program reaches through its namespace, from the setup message. Trigger: Phase 7 Part D.5,
-or a ported program that asks for random bytes.
+**A `std` file is resized by its path — `TODO(file-resize-by-handle)`.** A file's handle reads
+and writes it, but only a resolve of its path grows or cuts it, so `std`'s `File` keeps the path it
+was opened by. A file renamed or removed while it is open is grown or cut at its old name: the write
+past its end then fails `NotFound`, or grows another file put there since. A resize carried by the
+handle, an I/O operation the kernel forwards to the file's server, would follow the file. Trigger:
+a ported program that renames or replaces a file it holds open, and writes on.
 
 **Per-thread CPU accounting (`ProcessCpu` / `ThreadCpu` clocks) — `TODO(sched-acct)`.**
 `sys_clock_read` services `Monotonic` and `Realtime`; the two CPU-time clocks return
@@ -2699,6 +2695,8 @@ decision log entry for the date shown.
 
 | What was deferred | Resolved | How |
 |---|---|---|
+| `std`'s stdin on Nitrox (`std-stdin`) | 2026-12-04 | Phase 7 Part D.2. stdin reads the raw bytes of the channel the setup message feeds a stage, a message at a time, and when it is fed nothing, the terminal the message hands it, a `ReadLine` at a time with its newline put back, `Ctrl-D` its end. `is_terminal` answers from the message: stdin when it reads the terminal, stdout when the shell shows it. boot-probe feeds `std-stdin` from a channel and from a terminal it plays. |
+| `std`'s randomness on Nitrox (`std-random`) | 2026-12-04 | Phase 7 Part D.5. `fill_bytes` and `HashMap`'s keys read the kernel's generator through the `/dev/entropy` the program's namespace binds. In a namespace with none, `fill_bytes` panics and the keys come from addresses, as `std`'s `unsupported` arm's do: a map must be made either way. boot-probe requires two runs of `std-random` to hash one string differently, which keys from addresses do not. |
 | `std` starting a program on Nitrox (`std-start`) | 2026-12-03 | Phase 7 Part B.3. The platform layer's `_start` builds the main thread's TLS block from the program's `PT_TLS`, found through `__ehdr_start`, takes the setup message's arguments, environment, stdout and stderr, starts a runtime thread that owns the notification queue, and calls `main`, whose return is the exit. An abort, a panic's among them, ends the process `Crashed` with `CRASH_ABORTED`, through `sys_process_exit`'s new kind, rather than trapping: on Nitrox a trap suspends its thread for good. boot-probe runs four `std` programs from the test image, one printing, one panicking, one overflowing its stack and one asked to stop. |
 | A click that lands near its point, taken for a miss (`click-near-miss`) | 2026-12-01 | **Gates failed on it twice more**, on one PR. QEMU held more motion than one packet carries: it sent 127 px of it with the press and the rest after, so the press landed short, acted, and was clicked again. `Qmp::send_button` now waits until QEMU's own trace shows nothing held, before the press and after it, and a click that lands off its point fails its gate. `check-input` builds three states, without the wait and with it. |
 | A line that fills its row edited wrong (`tty-size`) | 2026-11-17 | **Pre-Phase-7 G.2**: a window's emulator tells the tty server its grid with the attach and at every refit, and `Tty::Size` answers it. `nxsh` asks after every read and its line discipline draws by row and column where the width is known, a write that fills a row exactly ending at the next row's start, so Backspace and the cursor keys cross a wrap; the completion listing and `man` draw to the width. Where it is unknown nothing changed: `TODO(serial-size)`, and canonical reads, `TODO(canonical-wrap)`. |

@@ -10,18 +10,25 @@ use libstream::channel::IpcPort;
 use libstream::setup::{environment_strings, receive_setup, setup_is_pending};
 
 use crate::ffi::OsString;
+use crate::sync::atomic::{AtomicBool, Ordering};
 use crate::sync::{Mutex, OnceLock};
 
 /// The arguments the setup message brought.
 pub(crate) static ARGS: OnceLock<Vec<OsString>> = OnceLock::new();
 /// The environment it brought, as strings, which `set_var` changes.
 pub(crate) static ENV: Mutex<Vec<(OsString, OsString)>> = Mutex::new(Vec::new());
+/// The stage's stdin, fed it by the stage before or the shell; `None` if it was handed none.
+pub(crate) static STDIN: Mutex<Option<IpcPort>> = Mutex::new(None);
 /// The stage's stdout, `None` if it was handed none.
 pub(crate) static STDOUT: Mutex<Option<IpcPort>> = Mutex::new(None);
 /// The stage's stderr, likewise.
 pub(crate) static STDERR: Mutex<Option<IpcPort>> = Mutex::new(None);
 /// The namespace the program resolves names in, if it was given one.
 pub(crate) static ROOT: OnceLock<Handle<Namespace, NsReadOnly>> = OnceLock::new();
+/// The terminal the stage was handed, which it reads when it is fed nothing.
+pub(crate) static TERMINAL: OnceLock<Handle<Channel, Only>> = OnceLock::new();
+/// Whether its stdout is shown on that terminal as it comes.
+pub(crate) static SHOWN: AtomicBool = AtomicBool::new(false);
 
 const RUNTIME_STACK: usize = 16 * 1024;
 
@@ -94,8 +101,13 @@ fn take_setup(start: &mut Start) {
     let _ = ARGS.set(setup.argv.into_iter().map(OsString::from).collect());
     let env = environment_strings(&setup.env).into_iter().map(|(k, v)| (k.into(), v.into())).collect();
     *ENV.lock().unwrap_or_else(|e| e.into_inner()) = env;
+    *STDIN.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stdin.map(IpcPort::owning);
     *STDOUT.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stdout.map(IpcPort::owning);
     *STDERR.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stderr.map(IpcPort::owning);
+    SHOWN.store(setup.streams.shown, Ordering::Relaxed);
+    if let Some(terminal) = setup.terminal {
+        let _ = TERMINAL.set(terminal);
+    }
     // The endpoint stays open for the process's life, as a native stage's does.
     let _ = endpoint.map(Handle::into_raw);
 }

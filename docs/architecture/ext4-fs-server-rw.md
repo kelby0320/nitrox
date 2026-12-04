@@ -375,7 +375,9 @@ Each part builds on proven machinery and is independently verifiable.
   directory, then inode init as an extents regular file) — **`e2fsck`-verified**. Triggered
   by create-on-resolve (`RESOLVE_CREATE | RESOLVE_GROW` + `RESOLVE_OP_CREATE`): the server
   creates the file (idempotent — an existing name returns its inode), grows it to the
-  requested size, then replies its map; the client writes + syncs, and a subsequent plain
+  requested size, then replies its map. A create-new (`RESOLVE_EXCLUSIVE` beside them, since
+  2026-12-04) is refused `AlreadyExists` when the name is taken, by `libfsserver`'s `apply_size`
+  before the create. The client writes + syncs, and a subsequent plain
   `sys_ns_lookup` of the new path resolves (proving the directory entry is on disk).
   **Allocation reaches every block group** since Phase 5 Part H.2 (2026-09-17): `alloc_run`
   scans outward from the goal's group and `alloc_inode` takes the first group with a free

@@ -1,0 +1,15 @@
+diff --git a/std/src/sys/paths/mod.rs b/std/src/sys/paths/mod.rs
+index 8880a83..18d0f57 100644
+--- a/std/src/sys/paths/mod.rs
++++ b/std/src/sys/paths/mod.rs
+@@ -8,6 +8,10 @@ cfg_select! {
+             pub use super::unsupported::{chdir, SplitPaths, split_paths, JoinPathsError, join_paths, current_exe, home_dir};
+         }
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        use nitrox as imp;
++    }
+     target_os = "motor" => {
+         mod motor;
+         #[expect(dead_code)]

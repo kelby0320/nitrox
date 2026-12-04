@@ -1,0 +1,183 @@
+//! `std`'s I/O: a program for each area, run as a stage, its every line matched, and its `0` exit
+//! required, so an area that answered `Unsupported`, which each program checks for, fails it.
+
+use super::std_programs::{Given, Ran, failed, run_given};
+use super::*;
+use alloc::sync::Arc;
+use libkern::abi::EXIT_NORMAL;
+use libos::Notify;
+use libstream::wire::{Record, Schema, TypeModifiers, TypeTag, Value};
+
+/// An environment of strings, and a `PATH` that is a list, as the shell gives every stage.
+fn env_of(vars: &[(&str, &str)], path: &[&str]) -> Record {
+    let mut schema = Schema::new();
+    let mut values = Vec::new();
+    for (name, value) in vars {
+        schema = schema.field(name, TypeTag::String, TypeModifiers::NONE);
+        values.push(Value::Str((*value).into()));
+    }
+    let path: Arc<[Value]> = path.iter().map(|p| Value::Str((*p).into())).collect();
+    Record {
+        schema: schema.field("PATH", TypeTag::List, TypeModifiers::NONE),
+        values: [values, alloc::vec![Value::List(path)]].concat(),
+    }
+}
+
+/// `path` run with `argv`, `env` and `given`, ending normally with `0`; `None` if it did not start.
+fn run_to_zero(
+    root: Root<'_>,
+    notify: &Handle<Notify, Only>,
+    started: (&str, &[&str], &Record),
+    given: &Given<'_>,
+) -> Option<Ran> {
+    run_given(root, notify, started, given, None, |kind, code| (kind, code) == (EXIT_NORMAL, 0))
+}
+
+/// What `ran` should have printed and how it should have ended, judged.
+fn judged(what: &[u8], ran: &Ran, want: &[u8]) -> bool {
+    match () {
+        _ if ran.out != want => failed(what, b"not what it was to print", ran),
+        _ if !ran.err.is_empty() => failed(what, b"it wrote to stderr", ran),
+        _ if !ran.ours => failed(what, b"no normal exit with 0", ran),
+        _ => words::verdict_line(what, None),
+    }
+}
+
+/// **`std::fs` makes, reads, writes, seeks, cuts, grows, renames, copies, lists, states and removes**
+/// files and directories under the working directory, and leaves nothing behind.
+pub(super) fn std_files_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's files: written, read, sought, cut, renamed, listed and removed";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let env = env_of(&[("PWD", "/system")], &["/bin"]);
+    let Some(ran) = run_to_zero(root, notify, ("/bin/std-files", &["std-files"], &env), &Given::default()) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    let want: &[u8] = b"made std-files, and moved into it\n\
+        written and read: 12 bytes\n\
+        sought and written over: hello, FILE\n\
+        appended, cut to 5 and grown to 4100\n\
+        300000 bytes written, read back and stated\n\
+        create_new refused a taken name, and made a fresh one\n\
+        renamed, and copied 300000 bytes\n\
+        listed big.bin 300000\n\
+        listed copy.bin 300000\n\
+        listed fresh.txt 0\n\
+        listed renamed.txt 4100\n\
+        listed sub/\n\
+        stated a directory, and a file made within the hour\n\
+        canonical: /system/std-files/copy.bin\n\
+        removed a file, a directory, and the whole tree\n";
+    if ran.ours && ran.out == want && libfs::is_directory(root, "/system/std-files") {
+        return failed(WHAT, b"its directory was left behind", &ran);
+    }
+    judged(WHAT, &ran, want)
+}
+
+/// **stdin reads what it is fed**, a line split across messages and a last one with no newline, and
+/// **a terminal's lines when it is fed nothing**, until `Ctrl-D`; each stream says whether it is a
+/// terminal as its setup message does.
+pub(super) fn std_stdin_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's stdin reads a fed stream and a terminal, and says which";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let started = ("/bin/std-stdin", &["std-stdin"][..], &Record::default());
+    let fed: &[&[u8]] = &[b"first line\nsec", b"", b"ond\n", b"no newline at the end"];
+    let want: &[u8] = b"read 10 bytes: first line\nread 6 bytes: second\nread 21 bytes: no newline at the end\n\
+        stdin is a terminal: false\nstdout is a terminal: false\n";
+    for (closes, what) in
+        [(false, &b"std's stdin, fed to its last message"[..]), (true, b"std's stdin, fed and closed")]
+    {
+        let given = Given { stdin: Some(fed), stdin_closes: closes, ..Given::default() };
+        let Some(ran) = run_to_zero(root, notify, started, &given) else {
+            return words::verdict_line(what, Some(b"not started"));
+        };
+        if !judged(what, &ran, want) {
+            return false;
+        }
+    }
+    let typed: &[&[u8]] = &[b"typed at a terminal", b"and a second line"];
+    let given = Given { terminal: Some(typed), shown: true, ..Given::default() };
+    let Some(ran) = run_to_zero(root, notify, started, &given) else {
+        return words::verdict_line(WHAT, Some(b"not started, at a terminal"));
+    };
+    if ran.reads != 3 {
+        return failed(WHAT, b"not a read for each line and one for Ctrl-D", &ran);
+    }
+    let want: &[u8] = b"read 19 bytes: typed at a terminal\nread 17 bytes: and a second line\n\
+        stdin is a terminal: true\nstdout is a terminal: true\n";
+    judged(WHAT, &ran, want)
+}
+
+/// **`std::env` reads the arguments and environment sent, and the working directory is `PWD`**:
+/// moved through, refused a name that is not there and one that is a file, and set and removed.
+pub(super) fn std_env_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's environment and working directory";
+    const FILE: &str = "/system/std-env-file";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    if libfs::write(root, FILE, b"a file\n").is_err() {
+        return words::verdict_line(WHAT, Some(b"its file was not written"));
+    }
+    let env = env_of(&[("GREETING", "hello there"), ("HOME", "/home/tester"), ("PWD", "/system")], &["/bin", "/sbin"]);
+    let started = ("/bin/std-env", &["std-env", "std-env-file"][..], &env);
+    let ran = run_to_zero(root, notify, started, &Given::default());
+    let removed = libfs::remove_entry(root, FILE).is_ok();
+    let Some(ran) = ran else { return words::verdict_line(WHAT, Some(b"not started")) };
+    let want: &[u8] = b"args: std-env | std-env-file\n\
+        var GREETING=hello there\nvar HOME=/home/tester\nvar PATH=/bin:/sbin\nvar PWD=/system\n\
+        PATH splits into /bin, /sbin\n\
+        current dir: /system\n\
+        moved up to /\n\
+        moved down to /system, and refused nowhere and a file\n\
+        set ADDED=yes, removed GREETING: true\n\
+        home /home/tester, temp /tmp\n";
+    if !removed {
+        return failed(WHAT, b"its file was not removed after", &ran);
+    }
+    judged(WHAT, &ran, want)
+}
+
+/// **`Instant` moves forward through a sleep, and `SystemTime` is the wall clock's**: within 5 s of
+/// what this process reads from it.
+pub(super) fn std_clock_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's clocks: an instant moves forward, the wall clock is the kernel's";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let started = ("/bin/std-clock", &["std-clock"][..], &Record::default());
+    let Some(ran) = run_to_zero(root, notify, started, &Given::default()) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    let Ok(wall) = time::wall() else { return words::verdict_line(WHAT, Some(b"no wall clock here")) };
+    let said = (wall / 1_000_000_000).abs_diff(seconds(&ran.out).unwrap_or(0));
+    let mut want = b"an instant moved forward through a 30 ms sleep\nwall clock: ".to_vec();
+    want.extend_from_slice(alloc::format!("{} s since the epoch\n", seconds(&ran.out).unwrap_or(0)).as_bytes());
+    if said > 5 {
+        return failed(WHAT, b"its wall clock is more than 5 s from the kernel's", &ran);
+    }
+    judged(WHAT, &ran, &want)
+}
+
+fn seconds(out: &[u8]) -> Option<u64> {
+    let text = core::str::from_utf8(out).ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("wall clock: "))?;
+    line.strip_suffix(" s since the epoch")?.parse().ok()
+}
+
+/// **`HashMap`'s keys come from the kernel's generator**: two runs hash one string differently, which
+/// keys taken from addresses, the same in every run, would not.
+pub(super) fn std_random_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's hash keys are random, from /dev/entropy";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let started = ("/bin/std-random", &["std-random"][..], &Record::default());
+    let (Some(one), Some(two)) =
+        (run_to_zero(root, notify, started, &Given::default()), run_to_zero(root, notify, started, &Given::default()))
+    else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    let hash =
+        |ran: &Ran| ran.out.strip_prefix(b"a map of 1000 keys\nhash ").filter(|h| h.len() == 17).map(<[u8]>::to_vec);
+    let quiet = |ran: &Ran| ran.ours && ran.err.is_empty();
+    match (hash(&one), hash(&two)) {
+        _ if !quiet(&one) || !quiet(&two) => failed(WHAT, b"a run wrote to stderr, or did not end 0", &two),
+        (Some(a), Some(b)) if a != b => words::verdict_line(WHAT, None),
+        (Some(_), Some(_)) => failed(WHAT, b"two runs hashed alike", &two),
+        _ => failed(WHAT, b"not a map and a hash", &one),
+    }
+}

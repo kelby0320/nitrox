@@ -3,4 +3,15 @@
 # configuration of ours: the target spec carries the link.
 [workspace]
 resolver = "3"
-members = ["std-hello", "std-panic", "std-overflow", "std-stop", "std-threads"]
+members = [
+    "std-clock",
+    "std-env",
+    "std-files",
+    "std-hello",
+    "std-panic",
+    "std-overflow",
+    "std-random",
+    "std-stdin",
+    "std-stop",
+    "std-threads",
+]

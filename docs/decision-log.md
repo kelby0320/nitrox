@@ -39634,3 +39634,58 @@ yielded in place of waiting passed every check and counted 1 wait**, which the f
 backed on touch; an unmap's reservation, controlled by counting every page; the yield's number;
 libos's `Detachable` in both orders, its entry, a failed wait and a refused thread, each of three
 controls failing) and boot-probe.
+
+## 2026-12-04 — Phase 7 Part D.1 to D.5: `std`'s files, stdin, environment, clock and randomness
+
+**The maintainer's calls, for the whole of Part D**: a child's exit is found by the pid its handle's
+stat reports, for D.6; `OpenOptions::create_new` is exclusive in the protocol, not a look then a
+create; the `std::os::nitrox` extension that hands a child a narrower namespace (call 6) is deferred;
+and **Part D is two PRs**, D.1 to D.5 first and D.6, processes and the kernel's change, second.
+
+**An exclusive create is a resolve of its own**, `RESOLVE_OP_CREATE_NEW`, code 7, which the kernel
+forwards with `RESOLVE_EXCLUSIVE` beside `RESOLVE_CREATE`. `libfsserver`'s `apply_size` refuses a
+name a file or a directory holds, `AlreadyExists`, before the create; a server answers one request at
+a time, so no other create makes the name between its look and its create. Rejected: a lookup then a
+create, as two programs making one lock file would both succeed.
+
+**A `std` file is read and written through `sys_io_submit`**, the page cache's `Read` and `Write`
+(pre-Phase-7 E.8), by way of a bounce buffer: a 64 KiB memory object a thread, made at its first file
+I/O and kept for its life, so a program that opens thousands of files, as ripgrep does, maps one
+buffer a thread rather than one a file, each unmapped with a shootdown. **A write past the end grows
+the file first, by a resolve of its path**, as only a resolve resizes a file; the file keeps the path
+it was opened by, and the handle the grow answers with, since a FAT file with no clusters is another
+object once it has one. A file renamed while open grows at its old name: `TODO(file-resize-by-handle)`.
+Rejected: mapping the file to copy in and out, which maps and unmaps a window for every read. A
+memory object, the kernel's synthetic files, is copied when opened and read as it is, padding and
+all; a directory opens, as on Unix, and is not read. **Metadata** is a lookup's stat: a file's size,
+a directory a session's channel or a namespace path with bindings under it. **Times come from the
+parent's listing**, read when `modified` is asked, as no call states one name; a directory read
+lists each entry's whole, with the bindings under it.
+
+**stdin reads the raw bytes the stage is fed**, a message at a time, and with none, **its terminal a
+line at a time**, `ReadLine` with the newline put back and `Ctrl-D` the end. `is_terminal` answers
+from the setup message: stdin when it reads the terminal, stdout when the shell shows it. `_start`
+now keeps the stdin stream, the terminal and `shown`.
+
+**The working directory is `PWD`**, the environment's, which every relative path resolves against
+(`librsproto::path::resolve`) and `set_current_dir` sets, once it finds a directory there: one
+source of truth, as the 2026-07-20 entry has it. `:` joins a list of paths, as `std`'s copy of
+`PATH` reads. **`SystemTime` is the wall clock's**, the epoch on a machine whose clock could not be
+read, as one with none reads. **`HashMap`'s keys and `fill_bytes` read `/dev/entropy`** through the
+namespace; with no generator there, `fill_bytes` panics and the keys come from addresses, as `std`'s
+`unsupported` arm's do. Patch 0003's `TODO(std-random)` was dropped and 0013 cut against it, as
+`check-deferrals` reads every line a patch adds.
+
+**The gate is boot-probe's**: five test ports, each run as a stage, matched line by line and held to
+a `0` exit. `std-files` makes, writes, reads, seeks, appends, cuts and grows a file, writes 300,000
+bytes, is refused `create_new`, renames, copies, lists, states and removes. `std-stdin` reads a
+stream fed in three messages, then two lines from a terminal boot-probe plays, and says which of its
+streams is a terminal. `std-env` reads its arguments and environment and moves through the working
+directory. `std-clock` sleeps 30 ms on an `Instant`, and its wall clock is held within 5 s of
+boot-probe's. `std-random` runs twice and must hash one string differently. **Each test failed
+under its own mutation**, all in one boot: a create-new that is not exclusive, stdin never a
+terminal, a terminal line without its newline, a `chdir` into a file, `SystemTime` at the epoch, and
+keys from addresses.
+
+**Held by** host tests (both servers' exclusive create, each failing without the check; the kernel
+reading the code and forwarding its flags; libos's `create_new` over its model) and boot-probe.

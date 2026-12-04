@@ -1,0 +1,19 @@
+diff --git a/std/src/sys/time/mod.rs b/std/src/sys/time/mod.rs
+index 9705c89..7debd45 100644
+--- a/std/src/sys/time/mod.rs
++++ b/std/src/sys/time/mod.rs
+@@ -38,13 +38,7 @@ cfg_select! {
+     }
+     target_os = "nitrox" => {
+         mod nitrox;
+-        #[expect(unused)]
+-        mod unsupported;
+-
+-        mod imp {
+-            pub use super::nitrox::Instant;
+-            pub use super::unsupported::{SystemTime, UNIX_EPOCH};
+-        }
++        use nitrox as imp;
+     }
+     target_os = "windows" => {
+         mod windows;

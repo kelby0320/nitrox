@@ -1,0 +1,15 @@
+diff --git a/std/src/sys/io/mod.rs b/std/src/sys/io/mod.rs
+index 02a180f..0f54e1e 100644
+--- a/std/src/sys/io/mod.rs
++++ b/std/src/sys/io/mod.rs
+@@ -20,6 +20,10 @@ mod is_terminal {
+             mod motor;
+             pub use motor::*;
+         }
++        target_os = "nitrox" => {
++            mod nitrox;
++            pub use nitrox::*;
++        }
+         _ => {
+             mod unsupported;
+             pub use unsupported::*;
