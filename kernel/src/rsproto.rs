@@ -221,6 +221,9 @@ pub const RESOLVE_TRUNCATE: u32 = 1 << 4;
 /// cannot express; the namespace is the confinement boundary, and the kernel guarantees both paths
 /// share a binding. See the decision log (2026-07-29).
 pub const RESOLVE_RENAME: u32 = 1 << 5;
+/// `RESOLVE_EXCLUSIVE`: with [`RESOLVE_CREATE`], **fail `AlreadyExists` if the name is taken**, by
+/// a file or a directory, rather than resolve what is there. For `RESOLVE_OP_CREATE_NEW`.
+pub const RESOLVE_EXCLUSIVE: u32 = 1 << 6;
 
 /// Which size change a resolve carries. The size itself rides after the suffix.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -229,6 +232,8 @@ pub enum SizeChange {
     Grow,
     /// Create it if absent, then grow (`RESOLVE_OP_CREATE`).
     Create,
+    /// Create it, refused if the name is taken, then grow (`RESOLVE_OP_CREATE_NEW`).
+    CreateNew,
     /// Shrink it, freeing blocks past the new end (`RESOLVE_OP_TRUNCATE`).
     Truncate,
 }
@@ -239,6 +244,7 @@ impl SizeChange {
         match self {
             SizeChange::Grow => RESOLVE_FILE_LAZY | RESOLVE_GROW,
             SizeChange::Create => RESOLVE_FILE_LAZY | RESOLVE_GROW | RESOLVE_CREATE,
+            SizeChange::CreateNew => RESOLVE_FILE_LAZY | RESOLVE_GROW | RESOLVE_CREATE | RESOLVE_EXCLUSIVE,
             SizeChange::Truncate => RESOLVE_FILE_LAZY | RESOLVE_TRUNCATE,
         }
     }
@@ -887,6 +893,23 @@ mod tests {
         assert_eq!(forget_request(&buf[..RS_HEADER_LEN + FORGET_LEN]), Some(77));
         put_u32(&mut buf, 0, RS_MAGIC ^ 1);
         assert_eq!(forget_request(&buf[..RS_HEADER_LEN + FORGET_LEN]), None);
+    }
+
+    /// **Each size change carries its own flags**, a create-new the exclusive one beside a create's,
+    /// so a server can tell it from a create of a name that may be taken.
+    #[test]
+    fn each_size_change_carries_its_flags() {
+        let mut out = [0u8; 128];
+        let lazy = RESOLVE_FILE_LAZY;
+        for (change, flags) in [
+            (SizeChange::Grow, lazy | RESOLVE_GROW),
+            (SizeChange::Create, lazy | RESOLVE_GROW | RESOLVE_CREATE),
+            (SizeChange::CreateNew, lazy | RESOLVE_GROW | RESOLVE_CREATE | RESOLVE_EXCLUSIVE),
+            (SizeChange::Truncate, lazy | RESOLVE_TRUNCATE),
+        ] {
+            let n = build_resolve_request_sized(&mut out, 0, b"f", 5, change).unwrap();
+            assert_eq!(get_u32(&out[..n], RS_HEADER_LEN + 8), flags, "{change:?}");
+        }
     }
 
     /// **Every request builder takes a suffix of `u16::MAX` bytes and refuses one more**, as its

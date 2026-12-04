@@ -12,8 +12,8 @@ use librsproto::file::{
 };
 use librsproto::namespace::{
     BLOCK_RUN_WIRE_LEN, FILE_BLOCKS_PREFIX_LEN, FILE_BLOCKS_READ_ONLY, OBJECT_KIND_MEMOBJ, RESOLVE_CREATE,
-    RESOLVE_FILE_LAZY, RESOLVE_GROW, RESOLVE_REPLY_LEN, RESOLVE_TRUNCATE, file_blocks_prefix, parse_resolve_grow_size,
-    parse_resolve_request, put_block_run, resolve_reply,
+    RESOLVE_EXCLUSIVE, RESOLVE_FILE_LAZY, RESOLVE_GROW, RESOLVE_REPLY_LEN, RESOLVE_TRUNCATE, file_blocks_prefix,
+    parse_resolve_grow_size, parse_resolve_request, put_block_run, resolve_reply,
 };
 use librsproto::{OP_FILE_MKDIR, OP_FILE_READ_DIR, OP_FILE_RENAME, OP_FILE_RMDIR, OP_FILE_TOUCH, OP_FILE_UNLINK};
 use librsproto::{OP_FILE_READ_RANGE, OP_NS_RESOLVE, RS_FLAG_ERROR, RS_FLAG_REPLY, decode, encode};
@@ -147,7 +147,9 @@ pub struct Resized {
 }
 
 /// **Apply a resolve's `RESOLVE_CREATE`, then its `RESOLVE_GROW` or `RESOLVE_TRUNCATE`**, before it
-/// is served; one with neither changes nothing. **A create's or a grow's failure fails the
+/// is served; one with neither changes nothing. **With `RESOLVE_EXCLUSIVE` a taken name is
+/// `Exists`**, a file's or a directory's: the server answers one request at a time, so nothing is
+/// made between the look and the create. **A create's or a grow's failure fails the
 /// resolve**: each gives back what it took, and served anyway, the file at its old size was
 /// installed as the size asked for. **A truncate's is served**, the file as it now is: it may have
 /// freed blocks the kernel's map still names, and only the new map lets them go. Its read-only
@@ -164,6 +166,9 @@ pub fn apply_size<V: Volume>(vol: &V, request: &[u8], now: i64) -> Result<Resize
     buf[0] = b'/';
     buf[1..1 + r.suffix.len()].copy_from_slice(r.suffix);
     let path = &buf[..1 + r.suffix.len()];
+    if r.flags & RESOLVE_CREATE != 0 && r.flags & RESOLVE_EXCLUSIVE != 0 && named(vol, path) {
+        return Err(FsError::Exists);
+    }
     if r.flags & RESOLVE_CREATE != 0
         && let Some(slash) = path.iter().rposition(|&b| b == b'/')
     {
@@ -179,6 +184,11 @@ pub fn apply_size<V: Volume>(vol: &V, request: &[u8], now: i64) -> Result<Resize
     }
     let was = vol.grow_file(path, new_size as usize, now)?;
     Ok(Resized { grown_from: (was < new_size as u64).then_some(was), ended: None })
+}
+
+/// Whether `path` names a file or a directory.
+fn named<V: Volume>(vol: &V, path: &[u8]) -> bool {
+    vol.read_file_range(path, 0, 0, &mut []).is_ok() || vol.resolve_dir(path).is_ok()
 }
 
 /// [`serve_resolve`] for a resolve whose grow took the file from `grown_from` bytes: **what the

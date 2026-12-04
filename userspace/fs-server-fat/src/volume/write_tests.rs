@@ -886,3 +886,33 @@ fn a_change_that_fails_on_the_device_leaves_the_volume_marked() {
     let short = Some((at + 28, 3 * g.cluster_bytes()));
     assert_eq!(unmounted(u64::MAX, short), (Err(FsError::Corrupt), false), "a chain shorter than its size");
 }
+
+/// **An exclusive create makes an absent name and refuses a taken one**, a file's or a directory's,
+/// leaving the file as it was; a create that is not exclusive takes the file there.
+#[test]
+fn an_exclusive_create_refuses_a_taken_name() {
+    use libfsserver::serve::apply_size;
+    use librsproto::namespace::{RESOLVE_CREATE, RESOLVE_EXCLUSIVE, RESOLVE_FILE_LAZY, RESOLVE_GROW, resolve_request};
+    let req = |flags: u32, suffix: &[u8]| {
+        let mut body = [0u8; 64];
+        let n = resolve_request(&mut body, 0, flags | RESOLVE_FILE_LAZY, suffix).unwrap();
+        body[n..n + 4].copy_from_slice(&64u32.to_le_bytes());
+        let mut req = [0u8; 256];
+        let len = librsproto::encode(&mut req, librsproto::OP_NS_RESOLVE, 7, 0, &body[..n + 4], 0).unwrap();
+        req[..len].to_vec()
+    };
+    let (create, new) = (RESOLVE_CREATE | RESOLVE_GROW, RESOLVE_CREATE | RESOLVE_GROW | RESOLVE_EXCLUSIVE);
+    for (kind, img) in images() {
+        let disk = FileImage::open(&img);
+        let fat = Fat::new(&disk);
+        make(&fat, "/", "TAKEN.TXT", b"kept");
+        fat.mkdir_at(fat.resolve_dir(b"/").unwrap(), b"DIR", NOW).unwrap();
+        assert_eq!(apply_size(&fat, &req(new, b"TAKEN.TXT"), NOW), Err(FsError::Exists), "{kind}: a file");
+        assert_eq!(read_through_map(&fat, b"/TAKEN.TXT"), b"kept", "{kind}: refused, it is as it was");
+        assert_eq!(apply_size(&fat, &req(new, b"DIR"), NOW), Err(FsError::Exists), "{kind}: a directory");
+        assert_eq!(apply_size(&fat, &req(new, b"MADE.TXT"), NOW).map(|r| r.grown_from), Ok(Some(0)), "{kind}");
+        assert_eq!(apply_size(&fat, &req(new, b"MADE.TXT"), NOW), Err(FsError::Exists), "{kind}: made, so taken");
+        assert!(apply_size(&fat, &req(create, b"TAKEN.TXT"), NOW).is_ok(), "{kind}: a create takes it");
+        settle(&fat, kind);
+    }
+}

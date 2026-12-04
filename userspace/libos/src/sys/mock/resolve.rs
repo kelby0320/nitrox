@@ -34,7 +34,7 @@ fn mount_answer(ns: u64, path: &[u8], held: bool) -> i64 {
 }
 
 /// The file verbs, as a filesystem server mounted over the whole namespace would answer them: a
-/// create is not exclusive, a grow never shrinks, a truncate never grows.
+/// create is not exclusive and a create-new is, a grow never shrinks, a truncate never grows.
 fn file_resize(verb: Resize, ns: u64, path: &[u8], rights: u64, size: u64) -> i64 {
     with(|m| {
         if size > u32::MAX as u64 {
@@ -47,8 +47,11 @@ fn file_resize(verb: Resize, ns: u64, path: &[u8], rights: u64, size: u64) -> i6
         if !valid_path(path) {
             return e(KError::InvalidArgument);
         }
+        if verb == Resize::CreateNew && m.bindings(ns).iter().any(|b| b.path == path) {
+            return m.lookup_po(Err(KError::AlreadyExists));
+        }
         let found = match (m.file_at(ns, path), verb) {
-            (None, Resize::Create) => {
+            (None, Resize::Create | Resize::CreateNew) => {
                 let obj = m.object(Object::File { bytes: Pages::new(FILE_ROOM), size: 0 });
                 let all = Rights::MAP_READ | Rights::MAP_WRITE | Rights::INSPECT | Rights::TRANSFER | Rights::DUPLICATE;
                 m.bindings(ns).push(Binding::new(path, obj, all.bits()));
@@ -61,7 +64,7 @@ fn file_resize(verb: Resize, ns: u64, path: &[u8], rights: u64, size: u64) -> i6
         let ignored = verb == Resize::Truncate && core::mem::take(&mut m.ignore_truncate);
         if let Object::File { size: now, .. } = &mut m.objects[obj] {
             *now = match verb {
-                Resize::Create | Resize::Grow => (*now).max(size),
+                Resize::Create | Resize::CreateNew | Resize::Grow => (*now).max(size),
                 Resize::Truncate if ignored => *now,
                 Resize::Truncate => (*now).min(size),
             };

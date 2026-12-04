@@ -29,6 +29,9 @@ pub const RESOLVE_TRUNCATE: u32 = 1 << 4;
 /// A rename names *two* directories, so it rides the path-addressed resolve surface; a server
 /// never sees a cross-filesystem rename (`rsproto-namespace-ops.md`).
 pub const RESOLVE_RENAME: u32 = 1 << 5;
+/// `RESOLVE_EXCLUSIVE` — with [`RESOLVE_CREATE`], **fail `AlreadyExists` if the name is taken**,
+/// by a file or a directory, rather than resolve what is there; for `RESOLVE_OP_CREATE_NEW`.
+pub const RESOLVE_EXCLUSIVE: u32 = 1 << 6;
 
 /// `RENAME_REPLACE` — the rename flag permitting an existing destination to be replaced.
 /// Absent, a taken destination fails; the primitive does not guess.

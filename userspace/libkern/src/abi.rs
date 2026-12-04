@@ -423,6 +423,8 @@ pub const RESOLVE_OP_RENAME: u32 = 4;
 pub const RESOLVE_OP_FLUSH: u32 = 5;
 /// How many of the mount's files something still holds.
 pub const RESOLVE_OP_HELD: u32 = 6;
+/// Make the file, which must not exist, at least `size` bytes, and resolve it.
+pub const RESOLVE_OP_CREATE_NEW: u32 = 7;
 
 /// Handle metadata written by `sys_handle_stat`; 24 bytes.
 #[repr(C)]

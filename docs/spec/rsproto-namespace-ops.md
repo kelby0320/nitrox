@@ -46,6 +46,7 @@ pub struct ResolveRequest {
 | `RESOLVE_CREATE` | `1 << 3` | **Create** the file in its parent directory if absent, before growing. Combined with `RESOLVE_GROW`. For a resolve carrying `RESOLVE_OP_CREATE`. |
 | `RESOLVE_TRUNCATE` | `1 << 4` | **Shrink** the file to the `new_size` appended after the suffix, freeing the blocks past the new end, before replying its map. For a resolve carrying `RESOLVE_OP_TRUNCATE`. |
 | `RESOLVE_RENAME` | `1 << 5` | **Rename** the resolved path to a second path carried after the suffix, and reply status-only (`OBJECT_KIND_NONE`) rather than an object. For a resolve carrying `RESOLVE_OP_RENAME`. |
+| `RESOLVE_EXCLUSIVE` | `1 << 6` | With `RESOLVE_CREATE`, **refuse a taken name** `AlreadyExists`, a file's or a directory's, rather than resolve what is there. For a resolve carrying `RESOLVE_OP_CREATE_NEW`. A server answers one request at a time, so nothing is made between its look and its create (`libfsserver::serve::apply_size`). |
 
 With `RESOLVE_FILE_LAZY` the server reports the file size and does not materialise
 content up front; pages are pulled later by `File::ReadRange`. Without it the

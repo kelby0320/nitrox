@@ -566,6 +566,27 @@ mod tests {
         assert_eq!(apply_size(&ro, &cut, 0), Err(FsError::ReadOnly), "a read-only truncate changed nothing");
     }
 
+    /// **An exclusive create makes an absent name and refuses a taken one**, a file's or a
+    /// directory's, leaving the file as it was; a create that is not exclusive takes the file there.
+    #[test]
+    fn an_exclusive_create_refuses_a_taken_name() {
+        use crate::test_support::RwImage;
+        use libfsserver::serve::apply_size;
+        use librsproto::namespace::{RESOLVE_CREATE, RESOLVE_EXCLUSIVE, RESOLVE_GROW};
+        let rw = RwImage(std::cell::RefCell::new(fixture(4096, b"seed\n")));
+        let vol = Ext4::new(&rw);
+        vol.mkdir_at(2, b"dir", 0).unwrap();
+        let (create, new) = (RESOLVE_CREATE | RESOLVE_GROW, RESOLVE_CREATE | RESOLVE_GROW | RESOLVE_EXCLUSIVE);
+        let taken = b"system/current-generation";
+        let before = vol.read_file(b"/system/current-generation", &mut [0; 64]).unwrap();
+        assert_eq!(apply_size(&vol, &req(new, taken, 4096), 0), Err(FsError::Exists), "a file");
+        assert_eq!(vol.read_file(b"/system/current-generation", &mut [0; 64]), Ok(before), "refused, as it was");
+        assert_eq!(apply_size(&vol, &req(new, b"dir", 4096), 0), Err(FsError::Exists), "a directory");
+        assert_eq!(apply_size(&vol, &req(new, b"system/made", 4096), 0).map(|r| r.grown_from), Ok(Some(0)));
+        assert_eq!(apply_size(&vol, &req(new, b"system/made", 4096), 0), Err(FsError::Exists), "made, so taken");
+        assert!(apply_size(&vol, &req(create, taken, 4096), 0).is_ok(), "a create takes it");
+    }
+
     /// **A truncate stopped at any write is answered with the file as it now is**: it may have freed
     /// blocks the kernel's map of the file still names, and an error kept the kernel on that map,
     /// the freed blocks the next file's. An error, then, only while every block the file had is in

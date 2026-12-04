@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::libkern::resolve_op::{
-    RESOLVE_OP_CREATE, RESOLVE_OP_FLUSH, RESOLVE_OP_GROW, RESOLVE_OP_HELD, RESOLVE_OP_RENAME, RESOLVE_OP_TRUNCATE,
-    ResolveOp,
+    RESOLVE_OP_CREATE, RESOLVE_OP_CREATE_NEW, RESOLVE_OP_FLUSH, RESOLVE_OP_GROW, RESOLVE_OP_HELD, RESOLVE_OP_RENAME,
+    RESOLVE_OP_TRUNCATE, ResolveOp,
 };
 
 /// What a resolve does beyond resolving, read from its [`ResolveOp`].
@@ -34,6 +34,7 @@ impl Resolve {
         };
         let (resolve, stray) = match op.code {
             RESOLVE_OP_CREATE => (Resolve::Size(op.size, SizeChange::Create), unused(true, false, true)),
+            RESOLVE_OP_CREATE_NEW => (Resolve::Size(op.size, SizeChange::CreateNew), unused(true, false, true)),
             RESOLVE_OP_GROW => (Resolve::Size(op.size, SizeChange::Grow), unused(true, false, true)),
             RESOLVE_OP_TRUNCATE => (Resolve::Size(op.size, SizeChange::Truncate), unused(true, false, true)),
             RESOLVE_OP_RENAME => {
