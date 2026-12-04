@@ -12,8 +12,12 @@ const EXIT_RUNNING: u64 = 0x4558_0002;
 const EXIT_ALONE: u64 = 0x4558_0003;
 const EXIT_SPAWNING: u64 = 0x4558_0004;
 const EXIT_CRASHED: u64 = 0x4558_0005;
+const EXIT_RACED: u64 = 0x4558_0006;
 /// The code `EXIT_CRASHED`'s child crashes with.
 const CRASHED_CODE: i32 = 0x4352;
+/// The codes `EXIT_RACED`'s child exits with, and crashes with as the exit closes its handles.
+const RACED_CODE: i32 = 0x4552;
+const RACER_CODE: i32 = 0x4353;
 
 /// Every right a handle has, for a grant that gives the child what the parent holds.
 pub(super) const ALL: Rights = Rights::from_bits(u64::MAX);
@@ -298,5 +302,34 @@ pub(super) fn a_process_ends_itself_crashed_test(root: Root<'_>, notify: Option<
         _ if !ended => fail(b"no exit with its code in 10 s"),
         Some(EXIT_CRASHED_KIND) => words::verdict_line(WHAT, None),
         _ => fail(b"it exited with its code, but not as crashed"),
+    }
+}
+
+/// **A process's first exit is its end**: a sibling that crashes once the exit has closed a handle
+/// it watches, while the exit closes the rest, does not change how its parent reads the end.
+pub(super) fn the_first_exit_is_the_end_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"a process's first exit is its end, though a sibling crashes as it closes";
+    let fail = |why: &[u8]| words::verdict_line(WHAT, Some(why));
+    let Some(notify) = notify else { return fail(b"no notifications") };
+    let Some((mine, its)) = channel() else { return fail(b"no channel") };
+    if !spawn_stage(root, EXIT_RACED, None, its) {
+        return fail(b"no child");
+    }
+    let end = core::cell::Cell::new(None);
+    let ended = words::until(10_000, || {
+        while let Ok(Some(n)) = notify.recv() {
+            if let libos::Notice::ChildExited { kind, code, .. } = libos::Notice::of(&n)
+                && (code == RACED_CODE || code == RACER_CODE)
+            {
+                end.set(Some((kind, code)));
+            }
+        }
+        end.get().is_some()
+    });
+    drop(mine);
+    match end.get() {
+        _ if !ended => fail(b"no exit in 10 s"),
+        Some((libkern::abi::EXIT_NORMAL, RACED_CODE)) => words::verdict_line(WHAT, None),
+        _ => fail(b"the sibling's crash took the first exit's place"),
     }
 }

@@ -39687,5 +39687,16 @@ under its own mutation**, all in one boot: a create-new that is not exclusive, s
 terminal, a terminal line without its newline, a `chdir` into a file, `SystemTime` at the epoch, and
 keys from addresses.
 
+**A process's first exit is now its end, whatever a sibling does as it closes.** The gates found it:
+on one boot in about twenty, `std-random` returned `0` and its parent read it crashed. A `std`
+program's runtime thread ends the process crashed when its wait on the notification queue fails,
+and `sys_process_exit` closed the process's handles, the queue's among them, before it recorded the
+status it ended with. In that window a sibling's exit could record first, as a vCPU the host
+descheduled mid-sweep lets it. The status is now claimed before any handle closes, by the same
+first-wins `begin_ending`; the spec already promised the first's status to a racing second exit.
+boot-probe's `the_first_exit_is_the_end_test` has a sibling crash once the exit has closed a handle
+it watches: with a 50 ms probe delay after the close, the sibling's crash was read as the end
+without the change, and the first exit with it.
+
 **Held by** host tests (both servers' exclusive create, each failing without the check; the kernel
 reading the code and forwarding its flags; libos's `create_new` over its model) and boot-probe.

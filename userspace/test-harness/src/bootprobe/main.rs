@@ -162,6 +162,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & exit_while_spawning_test(root)
         & thread_exit_under_load_test(root)
         & a_process_ends_itself_crashed_test(root, notify.as_ref())
+        & exits::the_first_exit_is_the_end_test(root, notify.as_ref())
         & refused::exits::exits_of_another_kind_are_refused_test()
         & std_programs::a_std_program_starts_and_prints_test(root, notify.as_ref())
         & std_programs::a_std_panic_ends_its_program_crashed_test(root, notify.as_ref())
