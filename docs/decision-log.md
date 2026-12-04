@@ -39758,3 +39758,25 @@ wait never ended.
 
 **Held by** host tests (the stat's id of a process, a thread and a memory object; libos's `pid`
 over its model; `environment_record`; `IpcPort::into_endpoint`) and boot-probe.
+
+**The review's fixes** (the PR's own review, 2026-12-04):
+- **The children table owns each child's handle and never makes the runtime thread allocate**: a
+  start reserves its entry, made outside the lock, so a thread faulting with the heap's lock held
+  cannot keep the runtime thread from its fault. Before, its first kept end allocated, and a
+  program whose allocator was held when a child ended never ended at its fault.
+- **A program asked to stop, faulting or aborting asks its children to stop**, so a child holding
+  an inherited stdout lets it close, as a shell's capture needs.
+- **A child starts where its parent is** when its environment is cleared or its `PWD` removed, and
+  a bare name is looked for in our `PATH` if it has none. **Its setup is checked before it
+  starts**, past one message `ArgumentListTooLong`, not a child started to crash.
+- **A terminal that refuses a sibling runs the child without one**, as the shell does; each
+  terminal request has an id of its own, so a reply left unread is not taken for the next.
+- **A variable `std` cannot read is passed on unless removed or cleared**, and a list emptied is
+  empty. A stream the program could not keep a second handle to is refused to a child.
+- **Deferred**: an end the notification queue dropped (`TODO(std-child-end-dropped)`), a spawn
+  waiting behind a terminal read on another thread (`TODO(std-terminal-one-asker)`), and a native
+  child writing the typed stream into a `std` program's bytes (`TODO(std-native-child-streams)`),
+  which needs Part E's adapters.
+- **The pid's other readers were told**: `service-mgr`'s, `init`'s and the specs' claims that nothing
+  maps a handle to a pid now say a handle's stat does, and that they attribute by channel still
+  (`TODO(child-exit-attribution)`, whose candidate fix this built).

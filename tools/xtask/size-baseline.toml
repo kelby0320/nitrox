@@ -26,7 +26,7 @@
 "userspace/nxsh/src/lex.rs" = 1039
 "userspace/nxsh/src/parse.rs" = 1729
 "userspace/nxterm/src/lib.rs" = 2209
-"userspace/service-mgr/src/main.rs" = 1687
+"userspace/service-mgr/src/main.rs" = 1686
 "userspace/storage-service/src/main.rs" = 1040
 "userspace/test-harness/src/harness.rs" = 3055
 "userspace/test-harness/src/uiclient.rs" = 1245

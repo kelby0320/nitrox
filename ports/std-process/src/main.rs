@@ -1,12 +1,86 @@
 //! Children through `std::process`: started by name and by path, fed, read, waited on, two at once
 //! from two threads, one that crashes and one asked to stop. Each step checked, and a line printed
-//! for each, which boot-probe matches.
+//! for each, which boot-probe matches. Its first argument picks another run: `terminal`, `stop`,
+//! `wedge` and `bare`.
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{ErrorKind, Read, Write};
 use std::process::{Command, Stdio};
-use std::{io, net, thread};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::{env, hint, io, net, thread, time};
+
+/// The system's allocator, which waits while `HELD` is set, as a heap's lock held by a thread that
+/// faulted would.
+struct Holdable;
+
+static HELD: AtomicBool = AtomicBool::new(false);
+
+// SAFETY: each call is `System`'s, made with what it was given.
+unsafe impl GlobalAlloc for Holdable {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        while HELD.load(Ordering::Acquire) {
+            hint::spin_loop();
+        }
+        // SAFETY: the caller's layout, as `GlobalAlloc::alloc` requires.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` came from `alloc` with `layout`, which is `System`'s.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Holdable = Holdable;
 
 fn main() {
+    match env::args().nth(1).as_deref() {
+        Some("terminal") => terminal(),
+        Some("stop") => stop(),
+        Some("wedge") => wedge(),
+        Some("bare") => bare(),
+        _ => every_way(),
+    }
+}
+
+/// A child that reads its parent's terminal gets one of its own; one the terminal refuses runs
+/// without.
+fn terminal() {
+    for what in ["a terminal of its own", "one refused"] {
+        let out = Command::new("std-child").arg("line").stdin(Stdio::inherit()).output().expect("run");
+        print!("{what}: {}", String::from_utf8_lossy(&out.stdout));
+    }
+}
+
+/// Waits on a child that waits for ever, holding our stdout, until we are asked to stop.
+fn stop() {
+    println!("waiting on a child that waits");
+    let _ = Command::new("std-stop").status();
+}
+
+/// A child ends while another thread holds the allocator, then that thread faults: the fault must
+/// still end us.
+fn wedge() {
+    let _child = Command::new("std-child").args(["exit", "0", "50"]).stdout(Stdio::null()).spawn().expect("started");
+    thread::spawn(|| {
+        HELD.store(true, Ordering::Release);
+        thread::sleep(time::Duration::from_millis(200));
+        // SAFETY: an undefined instruction, raised on purpose: it ends the program crashed.
+        unsafe { std::arch::asm!("ud2") };
+    });
+    loop {
+        thread::park();
+    }
+}
+
+/// Our stderr came without `DUPLICATE`, so a child cannot inherit it.
+fn bare() {
+    let status = Command::new("std-child").args(["exit", "0"]).stdout(Stdio::null()).status();
+    println!("inheriting a stream it could not keep: {:?}", status.map(|s| s.to_string()).map_err(|e| e.kind()));
+}
+
+fn every_way() {
     let out = Command::new("std-child").args(["exit", "7"]).output().expect("run by name");
     assert_eq!((out.status.code(), &out.stdout[..]), (Some(7), &b"child exits 7\n"[..]));
     println!("by name, its output read: {}", out.status);
@@ -28,10 +102,20 @@ fn main() {
         .arg("env")
         .env("GREETING", "from the parent")
         .env_remove("REMOVED")
-        .current_dir("/system")
+        .current_dir("..")
         .output()
         .expect("run by path");
     print!("{}", String::from_utf8_lossy(&env.stdout));
+
+    match Command::new("std-child").arg("env").env_clear().output() {
+        Ok(out) => print!("env cleared, by name: {}", String::from_utf8_lossy(&out.stdout)),
+        Err(e) => println!("env cleared: {:?}", e.kind()),
+    }
+    let unset = Command::new("std-child").arg("cwd").env_remove("PWD").output().expect("run");
+    print!("PWD removed: {}", String::from_utf8_lossy(&unset.stdout));
+    let big = "x".repeat(5000);
+    let too_large = Command::new("std-child").arg(&big).status().map(|s| s.to_string()).map_err(|e| e.kind());
+    println!("too large a setup: {too_large:?}");
 
     let status = Command::new("std-child").args(["exit", "0"]).status().expect("run");
     println!("inherited stdout, then {status}");

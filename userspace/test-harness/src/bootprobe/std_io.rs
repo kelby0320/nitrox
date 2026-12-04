@@ -4,7 +4,7 @@
 use super::std_programs::{Given, INTERRUPT, Ran, failed, run_given};
 use super::*;
 use alloc::sync::Arc;
-use libkern::abi::EXIT_NORMAL;
+use libkern::abi::{EXIT_CRASHED, EXIT_NORMAL, KIND_ILLEGAL_INSN};
 use libos::Notify;
 use libstream::wire::{Record, Schema, TypeModifiers, TypeTag, Value};
 
@@ -98,7 +98,8 @@ pub(super) fn std_stdin_test(root: Root<'_>, notify: Option<&Handle<Notify, Only
     }
     let typed: &[&[u8]] = &[b"typed at a terminal", INTERRUPT, b"and a second line"];
     let asked: &[u8] = b"asked while stdin was read: true\n";
-    let given = Given { terminal: Some(typed), shown: true, hold: Some(asked), ..Given::default() };
+    // Each answer after the last one's again, which a read must not take for its own.
+    let given = Given { terminal: Some(typed), shown: true, hold: Some(asked), stale: true, ..Given::default() };
     let at_terminal = ("/bin/std-stdin", &["std-stdin", "--ask-while-reading"][..], &Record::default());
     let Some(ran) = run_to_zero(root, notify, at_terminal, &given) else {
         return words::verdict_line(WHAT, Some(b"not started, at a terminal"));
@@ -199,7 +200,10 @@ pub(super) fn std_process_test(root: Root<'_>, notify: Option<&Handle<Notify, On
     };
     let want: &[u8] = b"by name, its output read: exit status: 7\n\
         fed 12 bytes, read them back, and its stderr\n\
-        GREETING=from the parent\nREMOVED unset\ncwd /system\nPATH=/bin\n\
+        GREETING=from the parent\nREMOVED unset\ncwd /\nPATH=/bin\n\
+        env cleared, by name: GREETING=\nREMOVED unset\ncwd /system\nPATH=\n\
+        PWD removed: cwd /system\n\
+        too large a setup: Err(ArgumentListTooLong)\n\
         child exits 0\ninherited stdout, then exit status: 0\n\
         two children at once, from two threads: Some(3) and Some(4)\n\
         one that panicked: crashed: 0x1ff\n\
@@ -208,4 +212,69 @@ pub(super) fn std_process_test(root: Root<'_>, notify: Option<&Handle<Notify, On
         through a pipe of ours: child exits 5 exit status: 5\n\
         no such program: not found; net: unsupported\n";
     judged(WHAT, &ran, want)
+}
+
+/// `std-process` run as `mode`, as a stage handed `given`, in `/system`.
+fn process_run(
+    root: Root<'_>,
+    notify: &Handle<Notify, Only>,
+    mode: &str,
+    given: &Given<'_>,
+    stop_after: Option<&[u8]>,
+    ours: impl Fn(u32, i32) -> bool,
+) -> Option<Ran> {
+    let env = env_of(&[("PWD", "/system")], &["/bin"]);
+    run_given(root, notify, ("/bin/std-process", &["std-process", mode], &env), given, stop_after, ours)
+}
+
+/// **A child that reads its parent's terminal gets a terminal of its own**, as a stage does; one
+/// the terminal refuses runs without, as a stage does.
+pub(super) fn std_child_terminal_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's children: a terminal of their own, or none when it is refused";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let typed: &[&[u8]] = &[b"typed for the child"];
+    let given = Given { terminal: Some(typed), siblings: 1, ..Given::default() };
+    let zero = |kind, code| (kind, code) == (EXIT_NORMAL, 0);
+    let Some(ran) = process_run(root, notify, "terminal", &given, None, zero) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    judged(WHAT, &ran, b"a terminal of its own: line: typed for the child\none refused: no line\n")
+}
+
+/// **A program asked to stop asks its children to stop**, so one holding its stdout lets it close.
+pub(super) fn std_children_stop_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's children: asked to stop with their parent";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let waiting: &[u8] = b"std-stop: waiting\n";
+    let zero = |kind, code| (kind, code) == (EXIT_NORMAL, 0);
+    match process_run(root, notify, "stop", &Given::default(), Some(waiting), zero) {
+        None => words::verdict_line(WHAT, Some(b"not started")),
+        Some(ran) if !ran.closed => failed(WHAT, b"its stdout stayed open", &ran),
+        Some(ran) => judged(WHAT, &ran, b"waiting on a child that waits\nstd-stop: waiting\n"),
+    }
+}
+
+/// **A child's end never waits on the allocator**: one comes while another thread holds it, and
+/// then faults, and the program must end crashed by that fault rather than never.
+pub(super) fn std_children_fault_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's children: an end read while the allocator is held";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let faulted = |kind, code| (kind, code) == (EXIT_CRASHED, KIND_ILLEGAL_INSN as i32);
+    match process_run(root, notify, "wedge", &Given::default(), None, faulted) {
+        None => words::verdict_line(WHAT, Some(b"not started")),
+        Some(ran) if !ran.ours => failed(WHAT, b"no crash by its fault", &ran),
+        Some(_) => words::verdict_line(WHAT, None),
+    }
+}
+
+/// **A stream a program could not keep a second handle to is refused to a child**, not handed none.
+pub(super) fn std_children_bare_stream_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's children: a stream it could not keep, refused";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let given = Given { bare_stderr: true, ..Given::default() };
+    let zero = |kind, code| (kind, code) == (EXIT_NORMAL, 0);
+    let Some(ran) = process_run(root, notify, "bare", &given, None, zero) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    judged(WHAT, &ran, b"inheriting a stream it could not keep: Err(PermissionDenied)\n")
 }

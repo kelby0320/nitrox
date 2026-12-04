@@ -26,6 +26,11 @@ fn main() {
             println!("cwd {}", env::current_dir().expect("a cwd").display());
             println!("PATH={}", env::var("PATH").unwrap_or_default());
         }
+        Some("cwd") => println!("cwd {}", env::current_dir().expect("a cwd").display()),
+        Some("line") => match io::stdin().lines().next() {
+            Some(line) => println!("line: {}", line.expect("its line")),
+            None => println!("no line"),
+        },
         Some("id") => println!("{}", process::id()),
         Some("panic") => panic!("std-child panics on purpose"),
         other => panic!("std-child does not know {other:?}"),

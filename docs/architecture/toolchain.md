@@ -89,7 +89,7 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `args`, `env` | `args/nitrox.rs`, `env/nitrox.rs` | the setup message's `argv` and environment, as strings (`libstream::setup::environment_strings`); `set_var` changes this copy |
 | `stdio` | `stdio/nitrox.rs`: raw bytes; stdin a message at a time from the channel the stage is fed, else a line at a time from its terminal (`ReadLine`, its newline put back, `Ctrl-D` its end, and a read `Ctrl-C` cut short read again, the stop being the shell's to ask); stdout and stderr a message a write | the stage's channels, as `pipe::Stream`s; a panic's message on stderr; one request at a time on the terminal |
 | `pipe` | `pipe/nitrox.rs`: a pipe is one end of an IPC channel, raw bytes a message a write, an empty message read past and the stream ended by its last message or its close; `io::pipe` a channel's two ends | `libstream`'s `IpcPort` |
-| `process` | `process/nitrox.rs`: a child spawned by path, or by name through `PATH`, with a copy of its parent's namespace (`TODO(std-narrower-namespace)`), and its arguments, environment, streams and, when it inherits a stdin its parent reads from the terminal, a sibling terminal, in a setup message, as the shell starts a stage. Its environment is `std`'s strings, a variable unchanged keeping the type it came with (`libstream::setup::environment_record`). `kill` asks it to stop, as no process is stopped from outside | its handle's stat says its pid, and the runtime thread keeps each `ChildExited` by pid for the `Child` that waits (`pal/nitrox/children.rs`); `process::id` is `/proc/self/status`'s, or `0` where the namespace binds none |
+| `process` | `process/nitrox.rs`: a child spawned by path, or by name through its `PATH`, or ours if it has none, with a copy of its parent's namespace (`TODO(std-narrower-namespace)`), and its arguments, environment, streams and, when it inherits a stdin its parent reads from the terminal, a sibling terminal if the terminal gives one, in a setup message checked before it starts (`ArgumentListTooLong` past one), as the shell starts a stage. Its working directory is `current_dir`'s, else its `PWD`, else ours. Its environment is `std`'s strings, a variable unchanged keeping the type it came with and one `std` cannot read passed on unless removed (`libstream::setup::environment_record`). `kill` asks it to stop, as no process is stopped from outside; a program asked to stop, faulting or aborting asks its children too. A stream the program could not keep a second handle to is refused to one | its handle's stat says its pid; the runtime thread keeps each `ChildExited` by pid for the `Child` that waits, without allocating, and each child's handle (`pal/nitrox/children.rs`); `process::id` is `/proc/self/status`'s, or `0` where the namespace binds none |
 | `io::is_terminal` | `io/is_terminal/nitrox.rs` | the setup message, kept at the start, so the question never waits on a read: stdin when it reads the terminal, stdout when the shell shows it; stderr and a file never |
 | `exit` | `libos::exit` | `std::process::exit`, and `main`'s return |
 
@@ -105,10 +105,12 @@ The target's link script makes `_start` the entry, and `std` defines it (`pal/ni
    start, or cannot wait, ends it crashed. It is the notification queue's one reader
    (`libos::Notice`): asked to stop, it ends the process `Normal` `0`, as a native stage asked to
    stop does; told one of its threads faulted, which leaves that thread suspended, it ends the
-   process `Crashed`, the exception's kind its code; told a child ended, it keeps the end by its pid
-   for the `Child` that waits on it. It has no TLS block, and runs only what reads none: `libos`,
-   and `pal/nitrox/children.rs`, which takes `std`'s raw lock, as a `Mutex` asks whether its thread
-   is panicking.
+   process `Crashed`, the exception's kind its code, each after asking the program's children to
+   stop; told a child ended, it keeps the end by its pid for the `Child` that waits on it. It has
+   no TLS block, and runs only what reads none: `libos`, and `pal/nitrox/children.rs`, which takes
+   `std`'s raw lock, as a `Mutex` asks whether its thread is panicking. **It never allocates**, a
+   start reserving its child's entry, so a thread faulting with the heap's lock held cannot keep
+   it from the fault.
 2. **The main thread's TLS block**, made by `libos::tls` from the program's `PT_TLS`, which the
    program headers loaded at `__ehdr_start` name: the template copied to end `size`, rounded up to
    its alignment, below the thread pointer, where the linker reaches it, the rest zero, and at the
@@ -168,4 +170,9 @@ differently each time.
 stdin and reads its stdout and stderr, passes it an environment and a directory, lets it inherit
 its stdout, waits on two at once from two threads, the one that ends first waited on second, and
 starts one that crashes, one asked to stop, one that prints its pid and one writing into a pipe of
-its own; `net` answers `Unsupported`.
+its own; `net` answers `Unsupported`. It starts one with its environment cleared, one with `PWD`
+removed, and one whose setup would not fit. Run again, it gives a child a terminal of its own and
+then runs one the terminal refuses; is asked to stop while waiting on a child that holds its stdout,
+which must close; holds its allocator while a child ends and then faults, and must end crashed; and
+is handed a stderr it cannot duplicate, which a child must be refused. The terminal `std-stdin`
+reads sends each answer after the last one's again, which a read must not take.

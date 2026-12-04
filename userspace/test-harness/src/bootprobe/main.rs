@@ -103,8 +103,8 @@ const MS: u64 = 1_000_000;
 /// `rdx` = the control-channel endpoint (`RECV | WAIT`), `rcx` = `arg0` (unused).
 ///
 /// **The control endpoint is held until exit, and closing it early is a bug.** `service-mgr`
-/// reads *this handle's* closure as "the child is gone" (`supervise`), because a pid on
-/// `KIND_CHILD_EXITED` cannot be matched to a process handle. Closing it early reports a death
+/// reads *this handle's* closure as "the child is gone" (`supervise`), not the pid on
+/// `KIND_CHILD_EXITED` (`TODO(child-exit-attribution)`). Closing it early reports a death
 /// that has not happened, and under `policy = "always"` starts a *second copy of a live
 /// service*. So hold it and let process teardown close it; this is a contract on every declared
 /// service (`docs/spec/service-toml-schema.md`).
@@ -175,6 +175,10 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & std_io::std_clock_test(root, notify.as_ref())
         & std_io::std_random_test(root, notify.as_ref())
         & std_io::std_process_test(root, notify.as_ref())
+        & std_io::std_child_terminal_test(root, notify.as_ref())
+        & std_io::std_children_stop_test(root, notify.as_ref())
+        & std_io::std_children_bare_stream_test(root, notify.as_ref())
+        & std_io::std_children_fault_test(root, notify.as_ref())
         & started_handles_are_kept_test(root)
         & each_thread_keeps_its_tls_base_test(root)
         & a_thread_that_loads_the_tls_segment_changes_no_other_test(root)

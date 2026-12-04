@@ -476,8 +476,8 @@ fn emergency(notify: Option<Handle<Notify, Only>>, root: Root, held: Finish) -> 
 /// terminal channel: `TERMINAL_OP_EMERGENCY` (a critical server did not come up) starts the
 /// emergency shell, once, the console being still free; `TERMINAL_OP_FINISH` runs [`finish`].
 ///
-/// **The channel's closing is `service-mgr`'s death**, attributed exactly (`KIND_CHILD_EXITED`
-/// names a pid, and nothing maps a handle to one). It is **reported, not answered with a restart**:
+/// **The channel's closing is `service-mgr`'s death**, attributed exactly, as init keeps no
+/// child's handle to read a pid from. It is **reported, not answered with a restart**:
 /// its death takes every server path with it, a second `service-mgr` would start a second copy of
 /// every server, and the emergency shell cannot take a console the terminal server still holds. The
 /// machine needs a restart.

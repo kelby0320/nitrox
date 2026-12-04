@@ -1,12 +1,16 @@
 //! A child is started as the shell starts a stage: spawned by path, with a copy of its parent's
 //! namespace (`TODO(std-narrower-namespace)`), and its arguments, environment, streams and terminal
 //! in a setup message. Its end is the `ChildExited` the runtime thread keeps by its pid
-//! (`pal::children`), which its handle's stat says.
+//! (`pal::children`), which its handle's stat says. A native child writes the typed stream into
+//! the bytes stream it inherits (`TODO(std-native-child-streams)`).
 
 use libkern::Rights;
 use libkern::abi::{EXIT_CRASHED, EXIT_KILLED, EXIT_NORMAL};
 use libos::{Channel, Deadline, Handle, Namespace, NsReadOnly, Only, Ref, Spawn, block_on};
-use libstream::setup::{StageStreams, bootstrap_arg0, environment_record, open_pipe, send_stage_setup};
+use libstream::setup::{
+    StageStreams, bootstrap_arg0, environment_record, open_pipe, send_stage_setup, stage_setup_fits,
+};
+use libstream::wire::WireError;
 
 use super::env::{CommandEnv, CommandEnvs, CommandResolvedEnvs};
 pub use crate::ffi::OsString as EnvKey;
@@ -118,10 +122,14 @@ impl Command {
         self.cwd.as_ref().map(|cs| Path::new(cs))
     }
 
-    /// Start the child, the setup message sent once it runs; its end is kept from the start.
+    /// Start the child, its setup message checked first and sent once it runs; its end is kept from
+    /// the start.
     pub fn spawn(&mut self, default: Stdio, needs_stdin: bool) -> io::Result<(Process, StdioPipes)> {
         let ns = root()?;
         let vars = self.environment()?;
+        let argv = self.args.iter().map(|a| utf8(a)).collect::<io::Result<Vec<&str>>>()?;
+        let kept = |name: &str| !self.env.does_clear() && !self.env.iter().any(|(k, v)| k == name && v.is_none());
+        let env = environment_record(&vars, SENT_ENV.get().unwrap_or(&Default::default()), kept);
         let copy = ns.copy().map_err(error)?;
         let mut spawn = self.image(ns, &vars)?;
         let (setup, theirs) = open_pipe(4).map_err(|_| io::const_error!(io::ErrorKind::OutOfMemory, "no channel"))?;
@@ -139,41 +147,59 @@ impl Command {
         let shown = matches!(self.stdout.as_ref().unwrap_or(&default), Stdio::Inherit | Stdio::ParentStdout)
             && SHOWN.load(crate::sync::atomic::Ordering::Relaxed);
         let reads_terminal = matches!(stdin, Stdio::Inherit) && in_end.is_none();
-        let terminal = if reads_terminal { crate::sys::stdio::terminal_for_a_child()? } else { None };
-
-        let child = spawn.spawn().map_err(|refused| error(refused.error))?;
-        let pid = child.pid().map_err(error)?;
-        let process = Process { handle: child, pid, end: None };
         let streams = StageStreams { stdin: in_end, stdout: out_end, stderr: err_end, shown };
-        let argv = self.args.iter().map(|a| utf8(a)).collect::<io::Result<Vec<&str>>>()?;
-        let env = environment_record(&vars, SENT_ENV.get().unwrap_or(&Default::default()));
+        stage_setup_fits(&streams, reads_terminal, &argv, &env).map_err(|e| match e {
+            WireError::SetupTooLarge => io::const_error!(io::ErrorKind::ArgumentListTooLong, "more than a setup holds"),
+            _ => io::Error::other("a setup that does not encode"),
+        })?;
+        let terminal = if reads_terminal { crate::sys::stdio::terminal_for_a_child() } else { None };
+
+        children::reserve();
+        let child = spawn.spawn().map_err(|refused| {
+            children::unreserve();
+            error(refused.error)
+        })?;
+        // One whose pid cannot be read keeps its entry reserved, for its end to take.
+        let pid = child.pid().map_err(|e| {
+            let _ = child.terminate();
+            error(e)
+        })?;
+        children::started(pid, child);
+        let process = Process { pid, end: None };
         send_stage_setup(&setup, streams, terminal, &argv, &env, Deadline::NEVER)
             .map_err(|_| io::Error::other("the child took no setup"))?;
         Ok((process, StdioPipes { stdin: ours_in, stdout: ours_out, stderr: ours_err }))
     }
 
-    /// The child's environment as strings, its `PWD` its directory if one was asked for.
+    /// The child's environment as strings. Its `PWD`, its working directory, is the one asked for,
+    /// else the one set for it, else ours, as a cleared environment leaves a child where its parent
+    /// is.
     fn environment(&self) -> io::Result<Vec<(String, String)>> {
         let mut vars = Vec::new();
         for (name, value) in self.env.capture() {
             vars.push((utf8(&name)?.to_owned(), utf8(&value)?.to_owned()));
         }
-        if let Some(dir) = &self.cwd {
-            let dir = absolute(Path::new(dir))?;
+        let dir = match &self.cwd {
+            Some(dir) => Some(absolute(Path::new(dir))?),
+            None if vars.iter().any(|(name, _)| name == "PWD") => None,
+            None => ours("PWD"),
+        };
+        if let Some(dir) = dir {
             vars.retain(|(name, _)| name != "PWD");
             vars.push(("PWD".to_owned(), dir));
         }
         Ok(vars)
     }
 
-    /// The program: by its path if it names one, else the first of its name in `PATH`'s
-    /// directories.
+    /// The program: by its path if it names one, else the first of its name in the directories of
+    /// the child's `PATH`, or ours if it has none.
     fn image<'a>(&self, ns: Ref<'a, Namespace, NsReadOnly>, vars: &[(String, String)]) -> io::Result<Spawn<'a>> {
         let program = utf8(&self.program)?;
         if program.contains('/') {
             return block_on(Spawn::path(ns, &absolute(Path::new(program))?)).map_err(error);
         }
-        let path = vars.iter().find(|(name, _)| name == "PATH").map_or("", |(_, value)| value.as_str());
+        let theirs = vars.iter().find(|(name, _)| name == "PATH").map(|(_, value)| value.clone());
+        let path = theirs.or_else(|| ours("PATH")).unwrap_or_default();
         let mut why = io::const_error!(io::ErrorKind::NotFound, "no such program in PATH");
         for dir in path.split(':').filter(|dir| !dir.is_empty()) {
             let at = absolute(&Path::new(dir).join(program))?;
@@ -187,11 +213,17 @@ impl Command {
     }
 }
 
+/// A variable of ours, as a string.
+fn ours(name: &str) -> Option<String> {
+    crate::sys::env::getenv(OsStr::new(name)).and_then(|v| v.into_string().ok())
+}
+
 /// The end of a stream a child is handed, and the parent's own if it keeps one.
 fn ends(stdio: &Stdio, role: Role) -> io::Result<(Option<Handle<Channel, Only>>, Option<ChildPipe>)> {
-    let inherited = |role: Role| -> io::Result<Option<Handle<Channel, Only>>> {
-        let held = INHERITED.get().and_then(|all| all[role as usize].as_ref());
-        held.map(|h| h.duplicate(Rights::from_bits(u64::MAX))).transpose().map_err(error)
+    let inherited = |role: Role| match INHERITED.get().map(|all| &all[role as usize]) {
+        Some(Ok(Some(held))) => held.duplicate(Rights::from_bits(u64::MAX)).map(Some).map_err(error),
+        Some(Err(e)) => Err(error(*e)),
+        _ => Ok(None),
     };
     Ok(match stdio {
         Stdio::Inherit => (inherited(role)?, None),
@@ -310,7 +342,6 @@ impl From<u8> for ExitCode {
 }
 
 pub struct Process {
-    handle: Handle<libos::Process, Only>,
     pid: u32,
     /// Its end, once taken.
     end: Option<ExitStatus>,
@@ -327,7 +358,7 @@ impl Process {
         if self.end.is_some() {
             return Ok(());
         }
-        self.handle.terminate().map_err(error)
+        children::stop(self.pid).map_err(error)
     }
 
     pub fn wait(&mut self) -> io::Result<ExitStatus> {

@@ -7,7 +7,7 @@ use libos::{Carried, Channel, Deadline, Handle, Msg, Only, WaitSet};
 use librsproto::{OP_TTY_INTERRUPT, OP_TTY_OPEN_SIBLING, OP_TTY_READ_LINE};
 
 use crate::io;
-use crate::sync::atomic::Ordering;
+use crate::sync::atomic::{AtomicU64, Ordering};
 use crate::sync::{Mutex, MutexGuard};
 use crate::sys::pal::start::{FED, SHOWN, STDERR, STDIN, STDOUT, TERMINAL};
 use crate::sys::pipe::Stream;
@@ -78,10 +78,13 @@ fn read_line(terminal: &Handle<Channel, Only>, line: &mut Vec<u8>) -> io::Result
 }
 
 /// Send `op` on `terminal` and wait for its answer in `msg`: whether an `Interrupt` came first, and
-/// the handles the answer brought.
+/// the handles the answer brought. **Each request has an id of its own**, so a reply an earlier ask
+/// left unread is not taken for this one's.
 fn ask(terminal: &Handle<Channel, Only>, msg: &mut Msg, op: u16) -> libos::Result<(bool, Carried)> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let bad = || libos::Error::from(KError::InvalidArgument);
-    let len = librsproto::encode(msg.payload_mut(), op, 1, 0, &[], 0).ok_or_else(bad)?;
+    let len = librsproto::encode(msg.payload_mut(), op, id, 0, &[], 0).ok_or_else(bad)?;
     msg.set_len(len).map_err(|_| bad())?;
     terminal.send(msg, &mut Carried::new())?;
     let mut interrupted = false;
@@ -96,23 +99,22 @@ fn ask(terminal: &Handle<Channel, Only>, msg: &mut Msg, op: u16) -> libos::Resul
         };
         match librsproto::decode(msg.payload()).map(|m| (m.op, m.request_id)) {
             Ok((OP_TTY_INTERRUPT, 0)) => interrupted = true,
-            Ok((_, 1)) => return Ok((interrupted, brought)),
+            Ok((answered, to)) if (answered, to) == (op, id) => return Ok((interrupted, brought)),
             _ => {}
         }
     }
 }
 
-/// Another terminal on the stage's own, for a child that reads it: `None` if the stage has none.
-pub(crate) fn terminal_for_a_child() -> io::Result<Option<Handle<Channel, Only>>> {
-    let Some(terminal) = TERMINAL.get() else { return Ok(None) };
+/// Another terminal on the stage's own, for a child that reads it: `None` if the stage has none, or
+/// the terminal gave none, and the child runs without, as the shell's stages do. A read waiting on
+/// another thread holds the terminal until its line comes (`TODO(std-terminal-one-asker)`).
+pub(crate) fn terminal_for_a_child() -> Option<Handle<Channel, Only>> {
+    let terminal = TERMINAL.get()?;
     let _one_at_a_time = terminal_use();
     let mut msg = Box::new(Msg::new());
-    let (_, mut brought) = ask(terminal, &mut msg, OP_TTY_OPEN_SIBLING).map_err(crate::sys::pal::names::error)?;
+    let (_, mut brought) = ask(terminal, &mut msg, OP_TTY_OPEN_SIBLING).ok()?;
     let refused = librsproto::decode(msg.payload()).map_or(true, |m| m.is_error());
-    match brought.take(0) {
-        Some(sibling) if !refused => Ok(Some(sibling)),
-        _ => Err(io::Error::other("the terminal refused another")),
-    }
+    brought.take(0).filter(|_| !refused)
 }
 
 /// stdin reads the terminal when it is fed nothing; stdout is shown there when the shell says so.

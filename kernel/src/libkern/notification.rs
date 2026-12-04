@@ -26,9 +26,8 @@ pub const KIND_DIVIDE_BY_ZERO: u32 = 0x0102;
 /// Hardware exception: stack overflow.
 pub const KIND_STACK_OVERFLOW: u32 = 0x0103;
 /// Process lifecycle: a child process exited. Carries the child's **pid** and its exit
-/// status; the pid is not matchable to a process handle, which is why a supervisor with
-/// several children discriminates on their control channels instead — see
-/// `TODO(child-exit-attribution)`.
+/// status, the pid its parent's handle to it states in `HandleInfo.id`. `service-mgr` attributes
+/// a death by its child's control channel instead — see `TODO(child-exit-attribution)`.
 pub const KIND_CHILD_EXITED: u32 = 0x0200;
 /// Process lifecycle: an IPC peer closed.
 ///

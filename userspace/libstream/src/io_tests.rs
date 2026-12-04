@@ -190,6 +190,20 @@ fn a_setup_too_large_to_send_closes_its_handles_and_says_so() {
     assert!(!mock::is_open(t));
 }
 
+/// **A setup is checked before its stage starts**, by the same encoding the send makes, at its
+/// bound: one byte under fits, one over is `SetupTooLarge`.
+#[test]
+fn a_setup_is_checked_before_its_stage_starts() {
+    let fits = |n: usize| {
+        let arg = alloc::format!("{:>n$}", "x");
+        crate::setup::stage_setup_fits(&StageStreams::default(), true, &[&arg], &Record::default())
+    };
+    let base = crate::setup::SetupPayload { argv: alloc::vec![String::new()], terminal: true, ..Default::default() };
+    let room = crate::setup::SETUP_PAYLOAD_MAX - base.encode().unwrap().len();
+    assert_eq!(fits(room), Ok(()));
+    assert_eq!(fits(room + 1), Err(WireError::SetupTooLarge));
+}
+
 /// A setup message made by hand, `extra` handles beyond the ones its payload names.
 fn handmade(streams: u32, terminal: bool, handles: usize) -> (Handle<Channel, Only>, Vec<u64>) {
     let (shell, stage) = pair();

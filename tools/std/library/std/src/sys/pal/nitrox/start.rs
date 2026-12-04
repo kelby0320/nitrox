@@ -27,8 +27,9 @@ pub(crate) static STDOUT: Mutex<Option<Stream>> = Mutex::new(None);
 /// The stage's stderr, likewise.
 pub(crate) static STDERR: Mutex<Option<Stream>> = Mutex::new(None);
 /// A second handle to each of its streams, `[stdin, stdout, stderr]`, for a child that inherits
-/// one: a stream is lent to a read or write for as long as it waits.
-pub(crate) static INHERITED: OnceLock<[Option<Handle<Channel, Only>>; 3]> = OnceLock::new();
+/// one, as a stream is lent to a read or write for as long as it waits; or why one could not be
+/// made.
+pub(crate) static INHERITED: OnceLock<[libos::Result<Option<Handle<Channel, Only>>>; 3]> = OnceLock::new();
 /// The namespace the program resolves names in, if it was given one.
 pub(crate) static ROOT: OnceLock<Handle<Namespace, NsReadOnly>> = OnceLock::new();
 /// The terminal the stage was handed, which it reads when it is fed nothing.
@@ -112,7 +113,7 @@ fn take_setup(start: &mut Start) {
     let _ = SENT_ENV.set(setup.env);
     let streams = [setup.streams.stdin, setup.streams.stdout, setup.streams.stderr];
     let second =
-        |h: &Option<Handle<Channel, Only>>| h.as_ref().and_then(|h| h.duplicate(Rights::from_bits(u64::MAX)).ok());
+        |h: &Option<Handle<Channel, Only>>| h.as_ref().map(|h| h.duplicate(Rights::from_bits(u64::MAX))).transpose();
     let _ = INHERITED.set([second(&streams[0]), second(&streams[1]), second(&streams[2])]);
     let [stdin, stdout, stderr] = streams;
     FED.store(stdin.is_some(), Ordering::Relaxed);
@@ -137,8 +138,8 @@ fn start_runtime(notify: Handle<Notify, Only>) {
 }
 
 /// The notification queue's one reader: a stop ends the process `0`, as a native stage's does; a fault
-/// ends it crashed; a child's end is kept for its `Child`. **It has no TLS block**, and runs only
-/// what reads none: `libos`, and `children`.
+/// ends it crashed; either asks its children to stop first. A child's end is kept for its `Child`.
+/// **It has no TLS block**, and runs only what reads none: `libos`, and `children`.
 extern "C" fn runtime(_: u64, _: u64, _: u64, raw: u64) -> ! {
     // SAFETY: the queue's handle, `start_runtime` gave this thread alone.
     let notify = unsafe { Handle::<Notify, Only>::from_raw(RawHandle(raw), Rights::WAIT) };
@@ -149,8 +150,14 @@ extern "C" fn runtime(_: u64, _: u64, _: u64, raw: u64) -> ! {
         }
         while let Ok(Some(n)) = notify.recv() {
             match Notice::of(&n) {
-                Notice::Stop => libos::exit(0),
-                Notice::Fault(kind) => libos::crash(kind as i32),
+                Notice::Stop => {
+                    super::children::stop_all(true);
+                    libos::exit(0)
+                }
+                Notice::Fault(kind) => {
+                    super::children::stop_all(false);
+                    libos::crash(kind as i32)
+                }
                 Notice::ChildExited { pid, kind, code } => super::children::ended(pid, (kind, code)),
                 _ => {}
             }

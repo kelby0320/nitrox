@@ -60,7 +60,7 @@ pub fn handle_duplicate(h: u64, rights: u64) -> i64 {
 
 /// `sys_handle_stat(h)` into `out`.
 pub fn handle_stat(h: u64, out: &mut HandleInfo) -> i64 {
-    // SAFETY: `out` is a live `HandleInfo`, the 24 bytes the kernel writes.
+    // SAFETY: `out` is a live `HandleInfo`, the layout the kernel writes, which `abi.rs` asserts.
     unsafe { syscall2(libkern::SYS_HANDLE_STAT, h, out as *mut HandleInfo as u64) }
 }
 

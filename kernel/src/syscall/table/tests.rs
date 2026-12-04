@@ -469,7 +469,8 @@ fn stat_on_reports_type_rights_generation() {
 fn stat_on_reports_a_processs_pid_and_a_threads_tid() {
     init_global_heap();
     let t = fresh_table();
-    let process = t.install(1, ObjectRef::new(mk_process(4321)), Rights::INSPECT).unwrap();
+    // With a spawn's rights, which must let its parent read the pid.
+    let process = t.install(1, ObjectRef::new(mk_process(4321)), spawn::CHILD_RIGHTS).unwrap();
     let space = crate::mm::addr_space::AddressSpace::new().unwrap();
     let owner = Ref::new(Process::try_new_user(4322, space, crate::libkern::SysCaps::empty()).unwrap());
     let thread = crate::object::thread::test_support::user_thread_no_stack(55, owner, 0x40_0000, 0x7fff_f000);
