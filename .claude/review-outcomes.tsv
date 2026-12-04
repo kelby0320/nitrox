@@ -1179,3 +1179,18 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-04	482	94a51566	12	tests	optional	unverified	fixed	f78bde2c	mock create-new refuses a directory (bindings under the path); libos test fails without it
 2026-12-04	482	94a51566	13	rules-and-docs	optional	demonstrated	fixed	f78bde2c	SAFETY comments on std-env's set_var and remove_var
 2026-12-04	482	94a51566	14	rules-and-docs	optional	demonstrated	fixed	f78bde2c	the plan's B.2 note says D.5 resolved TODO(std-random)
+2026-12-04	483	e126ee1e	1	logic	blocking	demonstrated	fixed	f86c40fe	current_dir("..") from /system prints cwd /; with the cwd block removed the child printed cwd /system, what the old test wanted
+2026-12-04	483	e126ee1e	2	architecture	blocking	demonstrated	fixed	f86c40fe	service-mgr, init (main.rs, CLAUDE.md), boot-probe, notification.rs, the spec and both deferral entries say a handle stat gives the pid; the sweep found init and the recycled-pid claim too
+2026-12-04	483	e126ee1e	3	logic+error-paths	worth-fixing	demonstrated	fixed	f86c40fe	a refused sibling runs the child without a terminal; std-process terminal run, its played terminal granting one sibling: before, the spawn panicked "the terminal refused another"
+2026-12-04	483	e126ee1e	4	error-paths	worth-fixing	demonstrated	fixed	f86c40fe	stage_setup_fits before the spawn, ArgumentListTooLong; std-process printed Err(Other) before; host test at the bound
+2026-12-04	483	e126ee1e	5	logic	worth-fixing	unverified	fixed	f86c40fe	PWD falls back to ours, PATH lookup too; reproduced: env_clear was NotFound, env_remove(PWD) crashed the child
+2026-12-04	483	e126ee1e	6	error-paths	worth-fixing	unverified	fixed	f86c40fe	stop, fault and abort ask children to stop; std-process stop run: before, its stdout stayed open; the native child writing typed into bytes deferred, TODO(std-native-child-streams)
+2026-12-04	483	e126ee1e	7	tests	worth-fixing	demonstrated	fixed	f86c40fe	LEVEL Int 2 unchanged; with the keep-type arm off the test fails (String "2" vs Int 2)
+2026-12-04	483	e126ee1e	8	error-paths+rules-and-docs+architecture	worth-fixing	demonstrated	fixed	f86c40fe	libos real.rs and eshell twice say the layout the kernel writes; swept for other 24-byte HandleInfo claims
+2026-12-04	483	e126ee1e	9	logic+error-paths+architecture	optional	unverified	deferred	-	TODO(std-child-end-dropped): a dropped ChildExited cannot be paired; needs an exit state on the handle
+2026-12-04	483	e126ee1e	10	logic	optional	unverified	fixed	f86c40fe	the table reserves entries and grows outside its lock; std-process wedge run: before, the program never ended at its ud2
+2026-12-04	483	e126ee1e	11	error-paths	optional	unverified	fixed	f86c40fe	each terminal request has its own id; std-stdin played terminal resends each last reply: before, every line was read twice
+2026-12-04	483	e126ee1e	12	architecture	optional	unverified	deferred	-	TODO(std-terminal-one-asker): two askers on one terminal channel need replies sorted to them
+2026-12-04	483	e126ee1e	13	logic	optional	demonstrated	fixed	f86c40fe	unseen vars pass on unless removed or cleared, an emptied list is empty; host test fails with either half reverted
+2026-12-04	483	e126ee1e	14	error-paths	optional	unverified	fixed	f86c40fe	a failed duplicate is kept and refuses the inherit; std-process bare run: before, Ok(exit status: 0) with no stderr
+2026-12-04	483	e126ee1e	15	logic+tests+rules-and-docs+architecture	optional	demonstrated	fixed	f86c40fe	spawn::CHILD_RIGHTS, installed by the kernel stat test, which fails NoAccess without INSPECT; spawn.rs and libos stat docs
