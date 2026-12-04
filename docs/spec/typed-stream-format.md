@@ -159,11 +159,13 @@ exit_status: i32
 
 ## Text fallback
 
-Programs that produce raw text (via `println!` and similar) have their output automatically wrapped by the runtime:
+A program that writes raw bytes, as every program Rust's `std` builds does, has its output wrapped by the shell (`pipeline-stdio.md` § Two kinds of stream): by the `lines` adapter it places before a stage that reads the stream, or in itself when it takes the output as a value:
 
 - Schema: one field, name `"line"`, type `String`
-- One data record per output line, with the line's text (newline stripped)
+- One data record per output line, with the line's text (newline stripped, anything not UTF-8 replaced, a line over a megabyte cut at a megabyte)
 - Terminator on EOF or program exit
+
+The coreutils write their `--help` and `--version` this way themselves.
 
 The wrapping sets `StreamFlags::TEXT_FALLBACK`. Consumers may use this to render differently — for example, `display` may render text-fallback streams as plain text without table chrome.
 
