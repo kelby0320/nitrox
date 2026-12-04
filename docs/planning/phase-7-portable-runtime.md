@@ -332,9 +332,11 @@ session's and application's from named members. The maintainer's call:
 - **libheap's lock** may sleep on A.2 under contention, if C's gate measures it spinning.
 
 **Built 2026-12-03** ([`toolchain.md`](../architecture/toolchain.md), [`libos.md`](../architecture/libos.md)). Where it departs:
-- **A thread's stack is demand-paged, 2 MiB** (the maintainer's call): `sys_memory_map` of the null
-  handle is anonymous memory, at most 256 MiB, and every libos stack is one. The guard is the page
-  the kernel leaves free below every mapping it places.
+- **A thread's stack is demand-paged, 2 MiB** (the maintainer's call), 64 KiB at least:
+  `sys_memory_map` of the null handle is anonymous memory, at most 256 MiB. A native thread's
+  `Stack` stays a memory object. The guard is the page the kernel leaves free below every mapping it
+  places.
+- **`Instant` came forward from D.4**, so the gate holds a timed wait and a sleep to their length.
 - **`yield_now` is a syscall, `sys_thread_yield`** (the maintainer's call).
 - **The dropper closes a detached thread's handle**; the thread unmaps its region and exits.
 - **The region's protocol is libos's `Detachable`**, held by host tests in both orders.

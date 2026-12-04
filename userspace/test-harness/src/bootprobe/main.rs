@@ -54,6 +54,7 @@ mod std_programs;
 mod storage;
 mod storage_admin;
 mod surface;
+mod threads;
 mod tls;
 mod tty;
 mod views;
@@ -181,6 +182,8 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & joins::a_join_waits_for_the_threads_end_test()
         & joins::a_faulted_thread_has_not_ended_test(notify.as_ref())
         & joins::a_joiner_lets_a_stack_go_as_its_thread_ends_test(notify.as_ref())
+        & threads::a_yield_runs_a_ready_peer_test()
+        & threads::a_detached_thread_gives_its_mapping_back_test()
         & many_timers_test()
         & refused::deadlines::wait_on_nothing_test()
         & received_closes_what_was_not_taken_test()

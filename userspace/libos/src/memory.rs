@@ -168,6 +168,17 @@ impl<M> Drop for Mapping<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **Anonymous memory is as large as the kernel's bound**, rounded up to a page, and a page
+    /// more is `TooLarge`, as the kernel answers.
+    #[test]
+    #[cfg_attr(miri, ignore = "the model zeroes the 256 MiB it maps")]
+    fn anonymous_memory_is_bounded_as_the_kernels() {
+        sys::reset();
+        let most = libkern::abi::ANONYMOUS_MAX as usize;
+        assert_eq!(Mapping::anonymous(most).map(|m| m.len()).map_err(|e| e.code()), Ok(most));
+        assert_eq!(Mapping::anonymous(most + 1).err().map(|e| e.code()), Some(KError::TooLarge));
+    }
     use crate::handle::{File, MapRead};
 
     #[test]

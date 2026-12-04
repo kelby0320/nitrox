@@ -212,8 +212,8 @@ pub(super) fn std_threads_and_locks_test(root: Root<'_>, notify: Option<&Handle<
         condvar: 2000 rounds there and back\n\
         rwlock: 3 readers saw 500 writes whole\n\
         once: ran once for 8 threads\n\
-        condvar: a 30 ms wait timed out; a sleep and a yield returned\n\
-        stacks: 8 threads at once on 192 MiB each, 4 MiB deep\n\
+        condvar: a 30 ms wait timed out no sooner; a 20 ms sleep slept as long; a yield returned\n\
+        stacks: 8 threads at once on 192 MiB each, 4 MiB deep; one asked for none, 32 KiB\n\
         detached: one while it ran, one after\n\
         thread-locals: 26 dropped at their threads' ends\n\
         cpus "

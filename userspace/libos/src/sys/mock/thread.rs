@@ -20,9 +20,9 @@ pub fn thread_exit(status: i32) -> ! {
 /// The unmap, then the end the model cannot run, as [`thread_exit`].
 /// # Safety
 /// None in the model, which frees no memory.
-pub unsafe fn thread_exit_unmapping(addr: u64, status: i32) -> ! {
+pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i32) -> ! {
     // SAFETY: the model frees nothing.
-    unsafe { memory_unmap(addr, 0) };
+    unsafe { memory_unmap(addr, len) };
     thread_exit(status)
 }
 
@@ -90,6 +90,9 @@ pub fn yields() -> u64 {
 /// # Safety
 /// None in the model, which only records it; as the kernel's otherwise.
 pub unsafe fn thread_set_tls(base: u64) -> i64 {
+    if let Some(status) = with(|m| m.fail_tls.take()) {
+        return status as i64;
+    }
     if base >= libkern::abi::USER_VIRT_END {
         return e(KError::InvalidArgument);
     }

@@ -76,6 +76,15 @@ fn a_block_holds_the_template_then_zeros_then_its_own_pointer() {
 }
 
 #[test]
+fn a_template_longer_than_its_block_is_refused() {
+    let image = [7u8; 64];
+    let template = Template { image: image.as_ptr() as u64, image_len: 64, size: 8, align: 8 };
+    assert_eq!(template.layout(), None);
+    // SAFETY: `image` is this test's and nothing writes it.
+    assert_eq!(unsafe { Block::new(&template) }.err().map(|e| e.code()), Some(KError::InvalidArgument));
+}
+
+#[test]
 fn a_template_no_block_can_align_is_refused() {
     let template = Template { image: 0, image_len: 0, size: 0x10, align: 2 * PAGE };
     // SAFETY: no bytes are read.

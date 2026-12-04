@@ -4,7 +4,7 @@
 use libkern::{IoResult, RawHandle, RegisterValues, Rights, ThreadArgs};
 
 use crate::error::{Error, Result, check};
-use crate::handle::{Handle, MapReadWrite, Only, Thread, both};
+use crate::handle::{Handle, MapReadWrite, Memory, Only, Thread, both};
 use crate::memory::Mapping;
 use crate::sys;
 use crate::time::Deadline;
@@ -16,15 +16,15 @@ pub use detachable::{Detachable, Run};
 /// Where a thread begins: `rdi`, `rsi` and `rdx` are `0`, and `rcx`, the fourth, its `arg0`.
 pub type Entry = extern "C" fn(u64, u64, u64, u64) -> !;
 
-/// A thread's stack: anonymous memory of its own, above a page the kernel leaves unmapped, each page
-/// taken as the thread first reaches it.
+/// A thread's stack: a mapping of its own, above a page the kernel leaves unmapped, its frames taken
+/// when it is made, so a thread never faults for want of one.
 pub struct Stack(Mapping<MapReadWrite>);
 
 impl Stack {
     /// `bytes` of stack, rounded up to a page.
     pub fn new(bytes: usize) -> Result<Stack> {
         let len = bytes.checked_next_multiple_of(4096).ok_or(Error::from(KError::TooLarge))?;
-        Ok(Stack(Mapping::anonymous(len)?))
+        Ok(Stack(Handle::<Memory, MapReadWrite>::create(len)?.map(len)?))
     }
 
     /// Keep it mapped for the rest of the process's life, for a thread that may still run on it.
@@ -258,6 +258,15 @@ mod tests {
         sys::end_thread(t.raw().0);
         assert_eq!(t.ended(Deadline::POLL).ok(), Some(true));
         assert_eq!(blind.ended(Deadline::NEVER).err().map(|e| e.code()), Some(KError::NoAccess), "ended");
+    }
+
+    /// **A stack's frames are taken when it is made**, so one the machine cannot back is refused
+    /// there, not met by a thread that faults on its first touch.
+    #[test]
+    fn a_stack_is_backed_when_it_is_made() {
+        sys::reset();
+        sys::fail_next_create(KError::OutOfMemory as i32);
+        assert_eq!(Stack::new(4096).err().map(|e| e.code()), Some(KError::OutOfMemory));
     }
 
     #[test]

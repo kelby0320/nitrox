@@ -571,8 +571,11 @@ taken until a page is first touched, when it is zeroed and mapped, so a reservat
 used of it. `rights` are `MAP_READ`, and `MAP_WRITE` if asked; `MAP_EXEC` is `InvalidArgument`, as
 are an `offset` other than `0` and a `size` of `0`. **256 MiB is the most**, `TooLarge` past it: an
 unmap walks each of a mapping's pages with interrupts masked, and the bound bounds that walk. It is placed as any other mapping is, `hint`
-and all. A thread's stack is one: unlike a `MemoryObject`, whose frames are all taken and zeroed
-when it is made, its unused pages cost nothing.
+and all. A `std` thread's stack is one: unlike a `MemoryObject`, whose frames are all taken and
+zeroed when it is made, its unused pages cost nothing. **A first touch the kernel cannot find a frame
+for is refused as a touch no mapping covers**: the thread is suspended on a `SegFault`, or a kernel
+copy of the page is refused `FaultFromUser`. So a mapping that succeeds may still fail at its first
+use; a memory object fails when it is made.
 
 ```rust
 fn sys_memory_unmap(addr: usize, size: usize) -> isize

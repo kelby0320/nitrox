@@ -66,8 +66,12 @@ impl Template {
 
     /// Where a block's copy starts, its thread pointer, and its bytes: the linker reaches the copy at
     /// the pointer less `size` rounded up to the template's alignment, which with the pointer's word
-    /// aligns the pointer. `None` for an alignment past a page, which a mapping's start may miss.
+    /// aligns the pointer. `None` for an alignment past a page, which a mapping's start may miss, or
+    /// an image longer than the block.
     pub fn layout(&self) -> Option<(usize, usize, usize)> {
+        if self.image_len > self.size {
+            return None;
+        }
         let align = self.align.max(1);
         if !align.is_power_of_two() || align > PAGE {
             return None;

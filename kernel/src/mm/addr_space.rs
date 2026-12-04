@@ -43,7 +43,7 @@ const MMAP_MAX: u64 = USER_STACK_GUARD_BOTTOM;
 const MMAP_GAP: u64 = PAGE_SIZE as u64;
 
 /// **The largest anonymous mapping**, 256 MiB: its unmap walks each of its pages with interrupts
-/// masked, as it holds this lock, and this bounds that walk. A thread's stack takes what it touches.
+/// masked, as a syscall runs, and this bounds that walk. A thread's stack takes what it touches.
 pub const ANONYMOUS_MAX: u64 = 256 << 20;
 
 /// **Where a mapping goes**, placed under the hold that inserts it, so two at once never meet.

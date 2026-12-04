@@ -143,18 +143,21 @@ first grant is the child's `rdx`. **Without `namespace()`, the child shares this
 process's life; `spawn_on` returns a `Joinable`, whose `join` gives the stack back once the thread's
 handle signals its end (`WAIT`, which `Thread::ended` waits on alone), for the caller to let go or
 start another thread on. A `Joinable` dropped unjoined keeps its stack, as the thread may still run
-on it, and so does a join whose wait failed. `Stack::new` is one anonymous mapping each, its pages
-taken as the thread first reaches them, and `start` hands the kernel its top, which enters every thread with `rsp` 8 below a 16-byte boundary, as a `call` would
+on it, and so does a join whose wait failed. `Stack::new` is one mapping each, of a memory object
+whose frames are taken when it is made, so a thread never faults for want of one, and `start` hands
+the kernel its top, which enters every thread with `rsp` 8 below a 16-byte boundary, as a `call` would
 leave it (`enter_user`). A thread's entry is `extern "C" fn(u64, u64, u64, u64) -> !`, `rcx` its
 `arg0`. An overrun meets the page the kernel leaves unmapped below every mapping it places, and
 faults. `map_range` maps an object from a page of it.
 
-**A `Detachable` is the thread `std` spawns**, in one anonymous mapping: its stack, above it the
-`Start` it is handed, then its TLS block, which its entry makes its TLS base before it runs anything.
+**A `Detachable` is the thread `std` spawns**, in one anonymous mapping, its pages taken as they
+are first touched: its stack, at least 64 KiB, above it the `Start` it is handed, then its TLS
+block, which its entry makes its TLS base before it runs anything.
 A word in the `Start` says who gives the mapping back, each side swapping its own mark into it:
 `join` waits for the thread's end and unmaps; a `Detachable` dropped while its thread runs leaves the
-mapping to the thread, which unmaps it as it ends, `libkern::thread_exit_unmapping`'s unmap and exit
-touching no memory between them, its stack included; one dropped after the thread ran waits for its
+mapping to the thread, which unmaps it, by its base and length, as it ends,
+`libkern::thread_exit_unmapping`'s unmap and exit touching no memory between them, its stack
+included; one dropped after the thread ran waits for its
 end and unmaps it there. A failed wait keeps the mapping, as the thread may still run in it.
 
 ## The async model

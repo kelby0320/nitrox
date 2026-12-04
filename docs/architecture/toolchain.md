@@ -5,7 +5,8 @@ toolchain, `nitrox`, which `cargo xtask toolchain` has assembled since 2026-12-0
 B.1). Its `std` builds for `x86_64-unknown-nitrox`, and a program links with it, since 2026-12-03
 (Part B.2), and since 2026-12-03 (Part B.3) such a program starts, prints, ends, and crashes as a
 crash, which boot-probe runs four of to see. Since 2026-12-03 (Part C) its threads run, and its locks
-wait in the kernel. Files, stdin, time and processes are Part D's.
+wait in the kernel, and `Instant` reads the monotonic clock. Files, stdin, the wall clock and
+processes are Part D's.
 
 ## What builds what
 
@@ -76,17 +77,18 @@ programs build on the pinned nightly with its `rust-src` library patched.
 |---|---|---|
 | `pal` | `pal/nitrox/`: `_start` (`start.rs`, below), and `abort_internal` a crash | `libos::crash(CRASH_ABORTED)`: a panic's end too |
 | `sync`: mutex, condvar, rwlock, once, thread parking | `std`'s futex arms | `pal/nitrox/futex.rs`: `libos::word::{wait, wake}` (A.2) |
-| `thread` | `thread/nitrox.rs`: each thread a `libos::thread::Detachable`, its stack 2 MiB unless asked otherwise, taken as touched; its run ends with its thread-locals' destructors and `rt::thread_cleanup`, as Hermit's does | `sleep` to the clock's tick; `yield_now` the kernel's; `available_parallelism` from `/proc/cpus` in the program's namespace; names `std`'s alone |
+| `thread` | `thread/nitrox.rs`: each thread a `libos::thread::Detachable`, its stack 2 MiB unless asked otherwise, and 64 KiB at least, taken as touched; its run ends with its thread-locals' destructors and `rt::thread_cleanup`, as Hermit's does | `sleep` to the clock's tick; `yield_now` the kernel's; `available_parallelism` from `/proc/cpus` in the program's namespace; names `std`'s alone |
+| `time` | `time/nitrox.rs`: `Instant` | `libos::time::now`, the monotonic clock; `SystemTime` is `unsupported`'s |
 | `alloc` | `alloc/nitrox.rs` | `libheap::Heap`, the engine every program's heap is |
 | `io::error` | `io/error/nitrox.rs`: a code is a `KError`'s wire value | its kind is `libos::Error::kind()`'s |
-| `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | the thread's end will run the destructors |
+| `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | a spawned thread's run ends with them |
 | `random` | `std`'s `unsupported` arm | `fill_bytes` panics: `TODO(std-random)` |
 | `args`, `env` | `args/nitrox.rs`, `env/nitrox.rs` | the setup message's `argv` and environment, as strings (`libstream::setup::environment_strings`); `set_var` changes this copy |
 | `stdio` | `stdio/nitrox.rs`: stdout and stderr raw bytes, a message a write | the stage's channels, through `libstream`'s `IpcPort`; stdin reads nothing yet, `TODO(std-stdin)`; a panic's message on stderr |
 | `exit` | `libos::exit` | `std::process::exit`, and `main`'s return |
 
-Every other module takes `std`'s catch-all, `unsupported`: files, processes and time answer
-`Unsupported`, or nothing, until Part D. A futex wait whose deadline cannot be read times
+Every other module takes `std`'s catch-all, `unsupported`: files, processes and the wall clock
+answer `Unsupported`, or nothing, until Part D. A futex wait whose deadline cannot be read times
 out; one the kernel refuses reads as a wake, so the lock looks at its word again.
 
 ### A program's start
@@ -134,8 +136,9 @@ its environment and a thread-local starting at 100, then returns 72 from `main`;
 why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs into its stack's guard and
 ends `Crashed` on the segment fault, which is how the kernel reports every page fault; and
 `std-stop`, parked for ever, ends `Normal` `0` once asked to stop. `std-threads` runs threads
-contending a `Mutex`, a `Condvar` ping-pong, `RwLock` readers and a writer, a `Once`, a timed wait,
-named threads, eight at once on 192 MiB stacks in a 256 MiB machine, a thread-local per thread whose
+contending a `Mutex`, a `Condvar` ping-pong, `RwLock` readers and a writer, a `Once`, a timed wait
+and a sleep held to their length by `Instant`, named threads, eight at once on 192 MiB stacks in a
+256 MiB machine, one asked for no stack, a thread-local per thread whose
 `Drop` is counted at its thread's end, and threads detached while they run and after; boot-probe
 holds its output, its `0`, and the kernel's count of blocked word waits and of the waiters wakes
 ended during its run to a floor of 1000 each, which a lock that spun in place of waiting misses.

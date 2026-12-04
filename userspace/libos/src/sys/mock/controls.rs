@@ -53,6 +53,16 @@ pub fn fail_next_thread(status: i32) {
     with(|m| m.fail_thread = Some(status));
 }
 
+/// Refuse the next `thread_set_tls` with `status`, setting nothing.
+pub fn fail_next_tls(status: i32) {
+    with(|m| m.fail_tls = Some(status));
+}
+
+/// Each unmap asked for, as `(addr, size)`.
+pub fn unmaps() -> Vec<(u64, u64)> {
+    with(|m| m.unmaps.clone())
+}
+
 /// Refuse the next `channel_recv` with `status`, its message left queued, as `OutOfMemory` is.
 pub fn fail_next_recv(status: i32) {
     with(|m| m.fail_recv = Some(status));

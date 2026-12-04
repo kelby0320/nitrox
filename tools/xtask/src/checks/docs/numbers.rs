@@ -51,6 +51,20 @@ pub(super) fn stated(text: &str) -> Vec<(usize, String, i64)> {
     out
 }
 
+/// Each count of calls a line states, by line: `N syscalls`.
+pub(super) fn counted(text: &str) -> Vec<(usize, i64)> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        for (at, _) in line.match_indices(" syscalls") {
+            let start = line[..at].trim_end_matches(|c: char| c.is_ascii_digit()).len();
+            if let Some(n) = number(&line[start..at]) {
+                out.push((i + 1, n));
+            }
+        }
+    }
+    out
+}
+
 /// `12`, or `0xFFFF_0000`.
 fn number(t: &str) -> Option<i64> {
     match t.strip_prefix("0x") {
@@ -59,10 +73,17 @@ fn number(t: &str) -> Option<i64> {
     }
 }
 
-/// The findings in one doc, given the table's numbers by name: a stated number that is not the
-/// call's, and a per-call sentence that follows no numbered call.
+/// The findings in one doc, given the table's numbers by name: a count of calls that is not the
+/// table's, a stated number that is not the call's, and a per-call sentence that follows no
+/// numbered call.
 pub(super) fn check(doc: &str, text: &str, numbers: &BTreeMap<String, i64>) -> Vec<String> {
     let mut found = Vec::new();
+    let calls = numbers.values().filter(|&&n| n < 0xFFFF_0000).count() as i64;
+    for (line, n) in counted(text) {
+        if n != calls {
+            found.push(format!("{doc}:{line}: states {n} syscalls, but `table.rs` numbers {calls}"));
+        }
+    }
     for (line, name, n) in stated(text) {
         match numbers.get(&name) {
             Some(&want) if want != n => {
@@ -102,6 +123,15 @@ mod tests {
         let found = check("d.md", doc, &table());
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].starts_with("d.md:11:") && found[0].contains("27"), "{found:?}");
+    }
+
+    /// **A count of calls is the table's, its debug calls aside**: two here, and a third is stale.
+    #[test]
+    fn a_count_of_calls_is_the_tables() {
+        assert_eq!(counted("the boundary (2 syscalls, and 1 debug call); 12 syscalls\n"), [(1, 2), (1, 12)]);
+        assert!(check("d.md", "(2 syscalls)", &table()).is_empty());
+        let found = check("d.md", "\nsyscall boundary (3 syscalls)", &table());
+        assert_eq!(found, ["d.md:2: states 3 syscalls, but `table.rs` numbers 2"]);
     }
 
     #[test]

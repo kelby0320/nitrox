@@ -39589,8 +39589,8 @@ base before it runs anything. A word in the `Start` says who gives the mapping b
 swapping its own mark in: `join` waits on the `Thread` handle (A.3) and unmaps; a `JoinHandle`
 dropped while its thread runs leaves the mapping to the thread, which unmaps it as it ends with
 `libkern::thread_exit_unmapping`, the unmap and the exit two `syscall`s with nothing between them
-that touches memory, its stack included, as musl's `__unmapself`; one dropped after the thread ran
-waits for its end and unmaps there. **The dropper closes the handle**, not the thread, as the plan
+that touches memory, its stack included, as musl's `__unmapself`, by the mapping's base and length,
+which the `Start` keeps; one dropped after the thread ran waits for its end and unmaps there. **The dropper closes the handle**, not the thread, as the plan
 had it: the handle is the `JoinHandle`'s, and closing it ends nothing. The protocol is libos's, so
 the host tests drive both orders against the model.
 
@@ -39599,10 +39599,14 @@ ported programs were written against, costing only what a thread touches. **`sys
 null handle is anonymous memory**, lazy, placed as any other mapping, a page free below it as its
 guard: the kernel's `map_vma_lazy`, which only the main stack had, opened to userspace. Rejected: a
 memory object, all of whose frames are taken and zeroed when it is made, which would have cost every
-thread 2 MiB at spawn. **libos's every stack is anonymous now**, the native threads' too.
-**An anonymous mapping is at most 256 MiB** (`ANONYMOUS_MAX`, `TooLarge` past it): its unmap walks
-each of its pages under the address space's lock, which masks interrupts, and the bound bounds that
-walk; a walk that skipped empty tables would lift it. **An unmap reserves room for the frames its
+thread 2 MiB at spawn. **A native thread's `Stack` stays a memory object**: its few pages are taken
+when it is made, so a spawn that cannot back it fails there, and no thread, the runtime thread
+reading the notification queue among them, faults later for want of a frame. **A stack is at least
+64 KiB**, as `std` asks for a least, not an exact size: `stack_size(0)` had a thread start below its
+own mapping. **An anonymous mapping is at most 256 MiB** (`ANONYMOUS_MAX`, `TooLarge` past it, held
+to userspace's copy by `abi-sync-check`): its unmap walks each of its pages with interrupts masked,
+as a syscall runs, and the bound bounds that walk; a walk that skipped empty tables would lift it.
+A first touch no frame can be found for faults as a wild access, which the spec says. **An unmap reserves room for the frames its
 pages hold**, counted under the same hold: it reserved one a page of the range, so a 64 GiB stack's
 would have asked the heap for 128 MiB and been refused.
 
@@ -39612,7 +39616,8 @@ given a meaning; a no-op, which leaves a spinning thread its CPU until the tick.
 moved into the table's `spawn` module, as `table.rs` stood at its size entry.
 
 **The rest of the arm**: `sleep` to the clock's tick, checked against it on waking; `yield_now` the
-kernel's; `available_parallelism` from `/proc/cpus` in the namespace the program was started with,
+kernel's; **`Instant` came forward from D.4**, on the monotonic clock, for the gate to hold a timed
+wait to its length, `SystemTime` left `unsupported`'s as Vex's arm leaves it; `available_parallelism` from `/proc/cpus` in the namespace the program was started with,
 which `_start` now keeps; `set_name` nothing, as `std` keeps the name; `current_os_id` none. A
 thread's run ends with its thread-locals' destructors and `rt::thread_cleanup`, as Hermit's does
 (C.3). C.2's futex arms came forward in B.2 and needed nothing more.

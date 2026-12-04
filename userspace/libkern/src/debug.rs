@@ -82,13 +82,13 @@ pub fn thread_exit(status: i64) -> ! {
     panic!("thread_exit({status})")
 }
 
-/// End the calling thread with `status`, the mapping covering `addr` unmapped first, which may be
-/// the thread's own stack: nothing between the two calls touches memory. An unmap the kernel
+/// End the calling thread with `status`, the `len` bytes mapped at `addr` unmapped first, which may
+/// be the thread's own stack: nothing between the two calls touches memory. An unmap the kernel
 /// refuses leaves the mapping, and the thread ends all the same. Diverges (never returns).
 /// # Safety
 /// Nothing in the process uses that mapping once this is called, the calling thread included.
 #[cfg(not(miri))]
-pub unsafe fn thread_exit_unmapping(addr: u64, status: i64) -> ! {
+pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i64) -> ! {
     // SAFETY: the unmap is this fn's contract; `rdx` survives a `syscall`, and `sys_thread_exit`
     // never returns, so `options(noreturn)` is sound.
     unsafe {
@@ -100,7 +100,7 @@ pub unsafe fn thread_exit_unmapping(addr: u64, status: i64) -> ! {
             exit = const crate::syscall::SYS_THREAD_EXIT,
             in("rax") crate::syscall::SYS_MEMORY_UNMAP,
             in("rdi") addr,
-            in("rsi") 0u64,
+            in("rsi") len,
             in("rdx") status,
             options(noreturn, nostack),
         );
@@ -111,7 +111,7 @@ pub unsafe fn thread_exit_unmapping(addr: u64, status: i64) -> ! {
 /// # Safety
 /// None under Miri, where nothing is unmapped.
 #[cfg(miri)]
-pub unsafe fn thread_exit_unmapping(_addr: u64, status: i64) -> ! {
+pub unsafe fn thread_exit_unmapping(_addr: u64, _len: u64, status: i64) -> ! {
     panic!("thread_exit({status})")
 }
 

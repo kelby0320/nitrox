@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Once, RwLock, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ADDERS: usize = 4;
 const ADDS: u64 = 20_000;
@@ -144,12 +144,14 @@ fn once() -> usize {
 }
 
 fn timed_wait() {
-    let (lock, cv) = (Mutex::new(()), Condvar::new());
+    let (lock, cv, began) = (Mutex::new(()), Condvar::new(), Instant::now());
     let (_held, waited) = cv.wait_timeout(lock.lock().unwrap(), Duration::from_millis(30)).unwrap();
-    assert!(waited.timed_out());
+    assert!(waited.timed_out() && began.elapsed() >= Duration::from_millis(30), "{:?}", began.elapsed());
+    let began = Instant::now();
     thread::sleep(Duration::from_millis(20));
+    assert!(began.elapsed() >= Duration::from_millis(20), "slept {:?}", began.elapsed());
     thread::yield_now();
-    println!("condvar: a 30 ms wait timed out; a sleep and a yield returned");
+    println!("condvar: a 30 ms wait timed out no sooner; a 20 ms sleep slept as long; a yield returned");
 }
 
 /// How deep `depth` calls of a 4 KiB frame reach: each touches its own page of the stack.
@@ -176,7 +178,9 @@ fn deep_stacks() -> usize {
         .collect();
     let reached: usize = deep.into_iter().map(|d| d.join().unwrap()).sum();
     assert_eq!(reached, DEEP * (1..=1024).map(|d| d as u8 as usize).sum::<usize>());
-    println!("stacks: {DEEP} threads at once on {} MiB each, 4 MiB deep", DEEP_STACK >> 20);
+    let least = thread::Builder::new().stack_size(0).spawn(|| recurse(8)).unwrap();
+    assert_eq!(least.join().unwrap(), (1..=8).sum::<usize>());
+    println!("stacks: {DEEP} threads at once on {} MiB each, 4 MiB deep; one asked for none, 32 KiB", DEEP_STACK >> 20);
     DEEP
 }
 

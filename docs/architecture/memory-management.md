@@ -401,9 +401,10 @@ ELF loader's, is filled eagerly, so its rollback frees without one.
   loader reserves user stacks lazily; PT_LOAD segments stay eager because the
   loader copies file bytes into their frames. **A user mapping of no object**,
   `sys_memory_map` of the null handle, is lazy anonymous memory placed as any
-  other (`map_anonymous`): every thread stack libos makes is one. It is bounded
+  other (`map_anonymous`): every `std` thread's stack is one. It is bounded
   at `ANONYMOUS_MAX`, 256 MiB, as its unmap walks each of its pages with
-  interrupts masked. `Backing::File { file, first }`
+  interrupts masked, as a syscall runs. A first touch no frame can be found
+  for is refused as a touch no mapping covers. `Backing::File { file, first }`
   is the page-cache backing, from the file's page `first`: `fault_in` only
   signals it, and the fault path pages the file in outside the AS lock
   (`file_backing`, `map_file_page`). `map_file_page` installs the page only if

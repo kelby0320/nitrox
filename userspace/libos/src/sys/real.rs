@@ -206,12 +206,12 @@ pub fn thread_exit(status: i32) -> ! {
     libkern::thread_exit(status as i64)
 }
 
-/// `sys_memory_unmap(addr)` then `sys_thread_exit(status)`, touching no memory between them.
+/// `sys_memory_unmap(addr, len)` then `sys_thread_exit(status)`, touching no memory between them.
 /// # Safety
-/// Nothing uses the mapping covering `addr` once this is called, the calling thread included.
-pub unsafe fn thread_exit_unmapping(addr: u64, status: i32) -> ! {
+/// Nothing uses the mapping at `addr` once this is called, the calling thread included.
+pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i32) -> ! {
     // SAFETY: forwarded from this fn's contract.
-    unsafe { libkern::thread_exit_unmapping(addr, status as i64) }
+    unsafe { libkern::thread_exit_unmapping(addr, len, status as i64) }
 }
 
 /// `sys_thread_get_registers(thread, out)` — the registers a thread suspended on a fault stopped with.

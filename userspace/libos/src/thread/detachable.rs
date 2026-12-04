@@ -17,6 +17,8 @@ use crate::tls::Template;
 pub type Run = unsafe fn(u64);
 
 const PAGE: usize = 4096;
+/// The least stack a thread gets, whatever it asks for.
+const MIN_STACK: usize = 64 * 1024;
 /// The thread runs, and nothing has let go of it.
 const RUNNING: u32 = 0;
 /// The thread has run: its mapping is whoever joins or detaches it's to give back.
@@ -32,8 +34,9 @@ struct Start {
     arg: u64,
     /// The thread pointer of its TLS block, `0` for none.
     tls: u64,
-    /// Where its mapping starts.
+    /// Where its mapping starts, and how long it is.
     base: u64,
+    len: u64,
 }
 
 /// **A thread in an anonymous mapping of its own**: its stack, what it starts from, its TLS block.
@@ -51,14 +54,14 @@ unsafe impl Send for Detachable {}
 unsafe impl Sync for Detachable {}
 
 impl Detachable {
-    /// **Start a thread running `run(arg)`** on `stack` bytes, rounded up to a page, with a TLS block
-    /// of `template` if there is one. It ends once `run` returns.
+    /// **Start a thread running `run(arg)`** on `stack` bytes, rounded up to a page and at least
+    /// `MIN_STACK`, with a TLS block of `template` if there is one. It ends once `run` returns.
     /// # Safety
     /// `run(arg)` may be called on the new thread; `template` is the program's own, as
     /// [`Template::write_block`] says.
     pub unsafe fn spawn(run: Run, arg: u64, stack: usize, template: Option<&Template>) -> Result<Detachable> {
         let too_large = || Error::from(KError::TooLarge);
-        let top = stack.checked_next_multiple_of(PAGE).ok_or_else(too_large)?;
+        let top = stack.max(MIN_STACK).checked_next_multiple_of(PAGE).ok_or_else(too_large)?;
         let above = top.checked_add(size_of::<Start>()).ok_or_else(too_large)?;
         let (tls_at, end) = match template {
             None => (above, above),
@@ -78,7 +81,8 @@ impl Detachable {
         };
         // SAFETY: `top` is a page into the mapping, aligned for a `Start`, which fits below `tls_at`.
         let start = unsafe { base.add(top) }.cast::<Start>();
-        let begun = Start { state: AtomicU32::new(RUNNING), run, arg, tls, base: base as u64 };
+        let len = mapping.len() as u64;
+        let begun = Start { state: AtomicU32::new(RUNNING), run, arg, tls, base: base as u64, len };
         // SAFETY: as above, and no thread has the mapping yet.
         unsafe { start.write(begun) };
         let (stack_top, handed) = (base as u64 + top as u64, start.expose_provenance() as u64);
@@ -149,11 +153,11 @@ fn begun(start: *const Start) -> ! {
 /// it or detaches it does, once it has ended.
 fn end(start: *const Start) -> ! {
     // SAFETY: the `Start` lives until the swap, the thread's last touch of it.
-    let base = unsafe { (*start).base };
+    let (base, len) = unsafe { ((*start).base, (*start).len) };
     // SAFETY: as above.
     if unsafe { &(*start).state }.swap(DONE, Ordering::AcqRel) == DETACHED {
         // SAFETY: detached, nothing else holds the mapping, and nothing here touches it again.
-        unsafe { sys::thread_exit_unmapping(base, 0) }
+        unsafe { sys::thread_exit_unmapping(base, len, 0) }
     }
     sys::thread_exit(0)
 }

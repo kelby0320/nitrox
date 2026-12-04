@@ -6,7 +6,9 @@ use crate::libkern::SysCaps;
 use crate::libkern::ipc::SendMode;
 use crate::libkern::pod::Pod;
 use crate::libkern::spawn::SpawnArgs;
-use crate::mm::addr_space::AddressSpace;
+use crate::mm::Caching;
+use crate::mm::addr_space::{AddressSpace, FaultIn, page_flags_for};
+use crate::mm::vmm::FaultAccess;
 use crate::object::ipc_channel::StoredMsg;
 use crate::object::thread::test_support::user_thread_no_stack;
 use crate::object::{IpcChannel, MemoryObject, Namespace, PendingOperation};
@@ -173,8 +175,36 @@ fn a_map_of_no_object_is_anonymous_memory() {
         let most = crate::mm::addr_space::ANONYMOUS_MAX;
         assert_eq!(map(most + 1, rw, 0), Err(KError::TooLarge), "a page more, as rounded up");
         let largest = map(most, rw, 0).unwrap() as u64;
-        assert_eq!(sys_memory_unmap(largest, 0), Ok(0), "untouched, its unmap reserves nothing");
+        assert_eq!(sys_memory_unmap(largest, 0), Ok(0), "the largest, mapped and unmapped");
+        let hint = 0x7_0000_0000;
+        let at = sys_memory_map(RawHandle::NULL.bits(), hint, page, rw, 0);
+        assert_eq!(at, Ok(hint as isize), "where its hint asks");
     });
+}
+
+/// **A map is writable only if it asks for `MAP_WRITE`**: anonymous memory takes its first write
+/// only then, and an object's pages are mapped writable only then.
+#[test]
+fn a_map_is_writable_only_if_it_asks() {
+    const PID: u32 = 4503;
+    init_global_heap();
+    global::init_for_tests();
+    let h = user_page(PID, Rights::MAP_READ | Rights::MAP_WRITE);
+    let (r, rw, page) = (Rights::MAP_READ.bits(), (Rights::MAP_READ | Rights::MAP_WRITE).bits(), PAGE_SIZE as u64);
+    as_user(PID, SysCaps::empty(), || {
+        let process = crate::sched::current_process().unwrap();
+        let asp = process.address_space().unwrap();
+        let at = |mapped: SysResult| VirtAddr::new(mapped.unwrap() as u64);
+        let (anon_r, anon_rw) = (at(sys_memory_map(0, 0, page, r, 0)), at(sys_memory_map(0, 0, page, rw, 0)));
+        assert_eq!(asp.fault_in(anon_r, FaultAccess::Write), FaultIn::Protection, "anonymous, read");
+        assert_eq!(asp.fault_in(anon_rw, FaultAccess::Write), FaultIn::Mapped, "anonymous, written");
+        let (obj_r, obj_rw) =
+            (at(sys_memory_map(h.bits(), 0, page, r, 0)), at(sys_memory_map(h.bits(), 0, page, rw, 0)));
+        let mapped = |va, prot| asp.with_tables(|t| t.mapped_with(va, page_flags_for(prot, Caching::Normal)));
+        let (read, written) = (Protection::USER, Protection::USER | Protection::WRITE);
+        assert!(mapped(obj_r, read) && mapped(obj_rw, written), "an object's, read and written");
+    });
+    global::close_all_owned_by(PID);
 }
 
 /// **A child gets no syscap its parent lacks**, whatever it asks for: `parent & requested`. Its
