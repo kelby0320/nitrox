@@ -61,6 +61,9 @@ fn only_a_note_segment_is_a_note_and_only_one_of_a_bounded_size() {
     ]
     .concat();
     assert_eq!(note_segments(&table), vec![(0x1bbe0, 0x1c), (0x2000, MAX_NOTES)]);
+    let native = [program_header(1, 0, 0xf489), program_header(PT_NOTE, 0, 0)].concat();
+    assert_eq!(note_segments(&native), vec![], "the empty one a native program's link leaves");
+    assert_eq!(note_segments(&program_header(PT_NOTE, 0x2000, 1)), vec![(0x2000, 1)], "one byte is one");
     assert_eq!(note_segments(&table[..HEADER_LEN + 10]), vec![], "a header cut short is none");
 }
 

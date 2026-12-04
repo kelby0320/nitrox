@@ -8,6 +8,7 @@ members = [
     "std-clock",
     "std-env",
     "std-files",
+    "std-filter",
     "std-hello",
     "std-panic",
     "std-process",

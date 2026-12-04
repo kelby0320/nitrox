@@ -1581,33 +1581,6 @@ a font up for `MAP_READ | INSPECT` and maps it, rights a projection passes, as i
 program's. Either fix closes it: the fonts in a store package projected the same way, or
 authority on the binding. Trigger: the next change to how fonts are staged or found.
 
-**Per-stage attribution in `PipelineStatus` — `TODO(pipeline-stage-attribution)`.**
-§1 makes `PipelineStatus` a headline: a composite exit status with one `StageStatus` per stage, in
-pipeline order, so a script can ask *which* stage failed rather than making do with a bash-style
-scalar. `nxsh` builds it (Milestone 3 Part C) and it is exact for a **one-stage** chain, which is
-every pipeline the standard coreutils can form. For a longer chain the per-stage entries are not
-trustworthy, and the reason is an ABI gap rather than an implementation shortcut.
-
-`sys_process_spawn` returns a **handle**. `ChildExited` carries a **ProcessId**. Nothing mapped one
-to the other until D.6, and `sys_wait` does not accept a process handle (`Timer`, `NotificationChannel`,
-`IpcChannel`, `PendingOperation`, `InterruptObject` only). So a shell holding four child handles and
-receiving four exit notifications cannot say which notification belongs to which stage.
-
-The shell therefore reports the aggregate truthfully — a failure anywhere fails the pipeline, which
-is what §1's fail-loud default actually needs — and does not claim per-stage attribution it cannot
-support. An incomplete report beats a confidently wrong one.
-
-**The ABI half landed on 2026-12-04** (Phase 7 Part D.6, the maintainer's call): a child's handle
-stats with its pid in `HandleInfo.id` (`libos`'s `Process::pid`), which `std::process` pairs with
-its `ChildExited`. What is left is `nxsh`'s: keep each stage's pid as it spawns it, and place each
-exit at its stage. The other shape, `sys_wait` taking a process handle, was not taken: exits stay
-on the notification queue alone.
-
-Trigger: the first pipeline with more than one external stage that anyone wants a per-stage report
-from. Not urgent — §10a dissolved every classic filter into an in-process generic operator, so with
-the shipped programs a pipeline has at most one external stage — but it should be batched into the
-next ABI pass rather than rediscovered.
-
 **A profile's contents are fixed at server startup — `TODO(profile-generation-refresh)`.**
 `profile-server` reads its manifest once, at startup, from the initramfs, and never looks
 again. Installing a package therefore cannot become visible to a running session: the new
@@ -2738,6 +2711,7 @@ decision log entry for the date shown.
 
 | What was deferred | Resolved | How |
 |---|---|---|
+| Per-stage attribution in `PipelineStatus` (`pipeline-stage-attribution`) | 2026-12-04 | Phase 7 Part E.3. A spawn's handle states its child's pid since D.6 (`HandleInfo.id`); `nxsh` keeps each stage's pid as it spawns it and pairs each `ChildExited` with its stage by pid, so every entry of a longer chain is its own stage's, an adapter the shell placed among them, and an exit that is none of the chain's is left alone. Pressing once adapters made a chain's exits more than the stages typed. |
 | `std`'s stdin on Nitrox (`std-stdin`) | 2026-12-04 | Phase 7 Part D.2. stdin reads the raw bytes of the channel the setup message feeds a stage, a message at a time, and when it is fed nothing, the terminal the message hands it, a `ReadLine` at a time with its newline put back, `Ctrl-D` its end. `is_terminal` answers from the message: stdin when it reads the terminal, stdout when the shell shows it. boot-probe feeds `std-stdin` from a channel and from a terminal it plays. |
 | `std`'s randomness on Nitrox (`std-random`) | 2026-12-04 | Phase 7 Part D.5. `fill_bytes` and `HashMap`'s keys read the kernel's generator through the `/dev/entropy` the program's namespace binds. In a namespace with none, `fill_bytes` panics and the keys come from addresses, as `std`'s `unsupported` arm's do: a map must be made either way. boot-probe requires two runs of `std-random` to hash one string differently, which keys from addresses do not. |
 | `std` starting a program on Nitrox (`std-start`) | 2026-12-03 | Phase 7 Part B.3. The platform layer's `_start` builds the main thread's TLS block from the program's `PT_TLS`, found through `__ehdr_start`, takes the setup message's arguments, environment, stdout and stderr, starts a runtime thread that owns the notification queue, and calls `main`, whose return is the exit. An abort, a panic's among them, ends the process `Crashed` with `CRASH_ABORTED`, through `sys_process_exit`'s new kind, rather than trapping: on Nitrox a trap suspends its thread for good. boot-probe runs four `std` programs from the test image, one printing, one panicking, one overflowing its stack and one asked to stop. |

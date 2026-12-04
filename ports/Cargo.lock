@@ -19,6 +19,10 @@ name = "std-files"
 version = "0.1.0"
 
 [[package]]
+name = "std-filter"
+version = "0.1.0"
+
+[[package]]
 name = "std-hello"
 version = "0.1.0"
 

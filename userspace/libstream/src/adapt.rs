@@ -131,6 +131,11 @@ impl Decoder {
         self.done && self.schema.is_some()
     }
 
+    /// Whether no byte of a stream has come: a writer that ended before it wrote one sent none.
+    pub fn untouched(&self) -> bool {
+        self.schema.is_none() && !self.done && self.buf.len() == self.read
+    }
+
     fn fail(&mut self, e: WireError) -> Option<Result<Event>> {
         self.done = true;
         self.schema = None;
@@ -148,7 +153,7 @@ pub struct Text {
 }
 
 impl Text {
-    /// Append to `out` the text `event` adds. An error record adds none: it is the reader's to report.
+    /// Append to `out` the text `event` adds. An error record adds none: the reader reports it.
     pub fn take(&mut self, event: Event, out: &mut Vec<u8>) {
         match event {
             Event::Header(flags, schema) => {
@@ -195,8 +200,8 @@ pub fn text_of(stream: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// `bytes`, a stage's whole output, as a text-fallback stream, a row a line: what the shell makes of
-/// what a program that writes bytes said, when it is a value.
+/// `bytes`, a stage's whole output, as a text-fallback stream, a row a line: what the shell makes
+/// of what a program that writes bytes said, when it is a value.
 pub fn lines_of(bytes: &[u8]) -> Result<Vec<u8>> {
     let (mut cut, mut lines) = (Lines::default(), Vec::new());
     cut.push(bytes, &mut |line| lines.push(line));

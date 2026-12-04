@@ -61,8 +61,9 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
         said = said.and_then(|()| put(&mut out, &written));
         said.is_ok() && !bad
     });
-    // Cut short, a table is still shown as far as it came, and the end is reported.
-    let short = read.is_ok() && !bad && !decoder.ended();
+    // Cut short, a table is still shown as far as it came, and the end is reported; a writer that
+    // wrote nothing has its own failure to report.
+    let short = read.is_ok() && !bad && !decoder.ended() && !decoder.untouched();
     let mut rest = Vec::new();
     if short {
         text.take(Event::End(0), &mut rest);

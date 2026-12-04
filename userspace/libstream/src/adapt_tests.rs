@@ -79,6 +79,13 @@ fn a_stream_cut_short_has_not_ended_and_one_that_is_not_one_fails_once() {
     short.push(&bytes[..bytes.len() - 1]);
     while short.next().is_some() {}
     assert!(!short.ended());
+    assert!(!short.untouched());
+    let mut none = Decoder::default();
+    none.push(&[]);
+    assert!(none.untouched() && none.next().is_none() && !none.ended(), "no byte at all is no stream");
+    let mut one = Decoder::default();
+    one.push(&bytes[..1]);
+    assert!(one.next().is_none() && !one.untouched(), "a byte is the start of one");
     let mut bad = Decoder::default();
     bad.push(b"TSM2 and the rest");
     assert_eq!(bad.next(), Some(Err(WireError::BadMagic)));

@@ -32,8 +32,10 @@ use libstream::channel::{ChannelSink, IpcPort, MsgPort};
 use libstream::setup::{StageStreams, receive_setup, setup_is_pending};
 use libstream::wire::ByteSink;
 use notices::Notices;
+use nxsh::adapt::{PlainLines, place};
 use nxsh::host::{Host, PipelineRun, StageSpec, StageStatus};
-use nxsh::pipeline::{Pipeline, Sys};
+use nxsh::notes::Kind;
+use nxsh::pipeline::{Pipeline, Stage, Sys};
 use nxsh::{Interp, RunMode};
 use tty::Tty;
 
@@ -103,6 +105,7 @@ fn drain_diagnostics(err: Option<Ref<'_, Channel, Only>>, tty: Option<&Tty>) {
 }
 
 mod notices;
+mod plain;
 mod stage;
 mod stages;
 mod tty;
@@ -150,16 +153,12 @@ impl Host for NitroxHost {
         if stages.is_empty() {
             return Ok(PipelineRun::default());
         }
-        // Resolve every image first: a chain that cannot run must not leave half its stages
-        // spawned.
-        let mut images = stage::Images(Vec::with_capacity(stages.len()));
-        let mut argvs = Vec::with_capacity(stages.len());
+        // Resolve every image first, the adapters' too: a chain that cannot run must not leave half
+        // its stages spawned.
+        let mut asked = Vec::with_capacity(stages.len());
         for s in stages {
             match self.resolve_stage(s, env) {
-                Ok((img, argv)) => {
-                    images.0.push(Some(img));
-                    argvs.push(argv);
-                }
+                Ok(r) => asked.push(Some(r)),
                 Err(e) => {
                     // Said on the debug console too: under `nxterm` errors go to a grid that
                     // renders only under `test-harness`, so an unfound command would fail silently.
@@ -168,12 +167,47 @@ impl Host for NitroxHost {
                 }
             }
         }
+        let steps = place(&asked.iter().flatten().map(|r| r.2).collect::<Vec<_>>());
+        let mut images = stage::Images(Vec::with_capacity(steps.len()));
+        let (mut argvs, mut placed) = (Vec::with_capacity(steps.len()), Vec::with_capacity(steps.len()));
+        for step in &steps {
+            let (name, (img, argv, kinds)) = match (step, step.adapter()) {
+                (nxsh::adapt::Step::Asked(i), _) => {
+                    (stages[*i].program.clone(), asked[*i].take().ok_or("a stage placed twice")?)
+                }
+                (_, Some((name, want))) => {
+                    let spec = StageSpec { program: String::from(name), argv: alloc::vec![String::from(name)] };
+                    let r = self.resolve_stage(&spec, env)?;
+                    if r.2 != want {
+                        return Err(alloc::format!("`/bin/{name}` does not say it is the adapter its place needs"));
+                    }
+                    (String::from(name), r)
+                }
+                (_, None) => return Err(String::from("a step with no program")),
+            };
+            images.0.push(Some(img));
+            argvs.push(argv);
+            placed.push((name, kinds));
+        }
+        let plan: Vec<Stage<'_>> = placed.iter().map(|(name, kinds)| Stage { name, kinds: *kinds }).collect();
+        let bytes_in = plan.first().is_some_and(|s| s.kinds.stdin == Kind::Bytes);
+        let bytes_out = plan.last().is_some_and(|s| s.kinds.stdout == Kind::Bytes);
+        // A program that reads bytes is fed the value as text.
+        let fed = match input {
+            Some(stream) if bytes_in => Some(
+                libstream::adapt::text_of(stream)
+                    .map_err(|_| String::from("the piped value could not be written as text"))?,
+            ),
+            other => other.map(<[u8]>::to_vec),
+        };
 
         let (notices, tty) = (self.notices.clone(), self.tty.clone());
         let tty = tty.as_deref();
-        let names: Vec<&str> = stages.iter().map(|s| s.program.as_str()).collect();
+        // A program that writes bytes, last and shown, is shown on the terminal as it writes.
+        let shown_tty = tty.filter(|_| shown && bytes_out);
+        let mut plain_lines = PlainLines::default();
         let mut p = Pipeline::new(stages::Stages::new(self, images, &argvs, env));
-        let ends = p.start(&names, input.is_some(), shown)?;
+        let ends = p.start(&plan, fed.is_some(), shown)?;
 
         // An interrupt that arrived during setup: handing a stage its terminal is a tty exchange,
         // and `Tty::await_reply` records a `Ctrl-C` there rather than leaving it queued, so the
@@ -188,7 +222,7 @@ impl Host for NitroxHost {
         // The one window where the shell is not draining: `put` blocks on a depth-4 pipe, so a head
         // stage that stops reading `stdin` stops the shell, and a stage blocked on its 37th unread
         // diagnostic is such a stage. Closing it needs an interleaved send in `ChannelSink`.
-        if let (Some(tx), Some(bytes)) = (ends.feed, input) {
+        if let (Some(tx), Some(bytes)) = (ends.feed, fed.as_deref()) {
             drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
             if let Some(feed) = p.sys.take_channel(tx) {
                 let mut sender = ChannelSink::new(IpcPort::owning(feed), IPC_PAYLOAD_SIZE);
@@ -228,6 +262,7 @@ impl Host for NitroxHost {
                 // that edge, and the tty queues the interrupt in the same console read as the line
                 // that started the pipeline.
                 drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
+                plain::drain(ends.plain.and_then(|h| p.sys.channel(h)), &mut plain_lines, tty);
                 if let Some(tty) = tty
                     && tty.poll_interrupt()
                 {
@@ -235,10 +270,12 @@ impl Host for NitroxHost {
                     continue;
                 }
                 let waited = {
-                    let mut set = WaitSet::<4>::new();
+                    let mut set = WaitSet::<5>::new();
                     let _ = set.add(port.channel());
-                    if let Some(diagnostics) = p.sys.channel(ends.diagnostics) {
-                        let _ = set.add(diagnostics);
+                    for ch in
+                        [Some(ends.diagnostics), ends.plain].into_iter().flatten().filter_map(|h| p.sys.channel(h))
+                    {
+                        let _ = set.add(ch);
                     }
                     if let Some(notify) = notices.notify() {
                         let _ = set.add(notify);
@@ -254,15 +291,21 @@ impl Host for NitroxHost {
                 };
                 // Only `rx` means output; reading on any other wake would block.
                 if output_ready {
+                    let before = bytes.len();
                     match port.recv(&mut bytes) {
-                        Ok(true) => {
-                            complete = true;
-                            break;
-                        }
-                        Ok(false) => {}
+                        Ok(last) => complete = last,
+                        // A program that writes bytes ends its output by closing it.
+                        Err(libstream::wire::WireError::PeerClosed) if bytes_out => complete = true,
                         // The peer closed without finishing: a fragment of a typed stream is not
                         // for the evaluator.
                         Err(_) => break,
+                    }
+                    if let Some(tty) = shown_tty {
+                        plain::show(tty, &bytes[before..]);
+                        bytes.truncate(before);
+                    }
+                    if complete {
+                        break;
                     }
                     if bytes.len() > MAX_CAPTURE {
                         overflowed = true;
@@ -274,19 +317,29 @@ impl Host for NitroxHost {
             if overflowed {
                 return Err(String::from("a stage produced more output than nxsh will hold"));
             }
-            if complete && !bytes.is_empty() {
-                output = Some(bytes);
-            }
+            // What a program that writes bytes said is its lines, none among them; shown, it was
+            // its own.
+            output = match (complete, bytes_out, shown_tty) {
+                (true, true, None) => libstream::adapt::lines_of(&bytes).ok(),
+                (true, false, _) if !bytes.is_empty() => Some(bytes),
+                _ => None,
+            };
             drop(port);
             p.close(rx);
         }
 
-        let reaped = reap(&mut p, &notices, tty, ends.diagnostics, stages, strict, stop_sent);
+        let errs = (ends.diagnostics, ends.plain, &mut plain_lines);
+        let reaped = reap(&mut p, &notices, tty, errs, &plan, strict, stop_sent);
         p.reaped();
         // One last drain, after every stage is gone: a program's final word can be sent just before
         // `exit`, after the wait that noticed the exit returned.
         drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
+        plain::drain(ends.plain.and_then(|h| p.sys.channel(h)), &mut plain_lines, tty);
+        plain::finish(&mut plain_lines, tty);
         p.close(ends.diagnostics);
+        if let Some(h) = ends.plain {
+            p.close(h);
+        }
 
         Ok(PipelineRun { stages: reaped, output })
     }
@@ -397,37 +450,32 @@ impl Host for NitroxHost {
     }
 }
 
-/// Collect one `ChildExited` per spawned stage.
-///
-/// Per-stage attribution is exact only for a one-stage chain: each `ChildExited` is kept in the
-/// order it came, not by its stage. A longer chain reports the aggregate truthfully and marks each
-/// entry with the status of some stage, not claiming which. Filed as
-/// `TODO(pipeline-stage-attribution)`: a stage's handle says its pid (`Process::pid`), which pairs
-/// it with its exit.
+/// Collect each stage's `ChildExited`, by its pid, and report each stage the shell started, an
+/// adapter among them, in the order of the chain.
 fn reap(
     p: &mut Pipeline<stages::Stages<'_>>,
     notices: &Notices,
     tty: Option<&Tty>,
-    err: u64,
-    stages: &[StageSpec],
+    (err, plain, plain_lines): (u64, Option<u64>, &mut PlainLines),
+    stages: &[Stage<'_>],
     strict: bool,
     // Whether the capture wait passed a terminate request on.
     stop_sent: bool,
 ) -> Vec<StageStatus> {
-    let children = p.parts().0.len();
     let mut asked = stop_sent;
-    while p.parts().1.len() < children {
+    while !p.all_exited() {
         // Wait on the terminal as well as the children: this is the only place `Ctrl-C` is noticed
         // while a stage is slow (§11h). Diagnostics are drained here too: a pipeline with nothing
         // on its tail spends the whole job in this loop.
         drain_diagnostics(p.sys.channel(err), tty);
+        plain::drain(plain.and_then(|h| p.sys.channel(h)), plain_lines, tty);
         let waited = {
-            let mut set = WaitSet::<3>::new();
+            let mut set = WaitSet::<4>::new();
             if let Some(notify) = notices.notify() {
                 let _ = set.add(notify);
             }
-            if let Some(diagnostics) = p.sys.channel(err) {
-                let _ = set.add(diagnostics);
+            for ch in [Some(err), plain].into_iter().flatten().filter_map(|h| p.sys.channel(h)) {
+                let _ = set.add(ch);
             }
             if let Some(tty) = tty {
                 let _ = set.add(tty.channel());
@@ -435,6 +483,7 @@ fn reap(
             set.wait(Deadline::NEVER)
         };
         drain_diagnostics(p.sys.channel(err), tty);
+        plain::drain(plain.and_then(|h| p.sys.channel(h)), plain_lines, tty);
         if !matches!(waited, Ok(found) if !found.is_empty()) {
             continue;
         }
@@ -450,29 +499,28 @@ fn reap(
         drain_notifications(p, notices, &mut asked);
     }
 
-    let seen = p.parts().1.clone();
     let mut out = Vec::with_capacity(stages.len());
     let mut aborted = false;
     for (i, s) in stages.iter().enumerate() {
+        let command = String::from(s.name);
         if aborted {
-            out.push(StageStatus { command: s.program.clone(), exit_status: 0, crashed: false, cancelled: true });
+            out.push(StageStatus { command, exit_status: 0, crashed: false, cancelled: true });
             continue;
         }
-        let (code, crashed) = seen.get(i).copied().unwrap_or((0, false));
+        let (code, crashed) = p.exit_of(i).unwrap_or((0, false));
         if strict && (code != 0 || crashed) {
             aborted = true;
             // §1's eager abort: the later stages are asked to stop.
             terminate_all(p);
         }
-        out.push(StageStatus { command: s.program.clone(), exit_status: code, crashed, cancelled: false });
+        out.push(StageStatus { command, exit_status: code, crashed, cancelled: false });
     }
     out
 }
 
 /// Ask every stage to stop: a request, which a stage may take its time over.
 fn terminate_all(p: &mut Pipeline<stages::Stages<'_>>) {
-    let children = p.parts().0.to_vec();
-    for c in children {
+    for c in p.children() {
         p.sys.terminate(c);
     }
 }
@@ -480,7 +528,7 @@ fn terminate_all(p: &mut Pipeline<stages::Stages<'_>>) {
 /// Read what the notification queue holds while a pipeline runs: exits are kept for `reap`, and a
 /// terminate request asks every stage to stop once (`asked`).
 fn drain_notifications(p: &mut Pipeline<stages::Stages<'_>>, notices: &Notices, asked: &mut bool) {
-    if notices.drain(p.parts().1) && !*asked {
+    if notices.drain(p.exits()) && !*asked {
         *asked = true;
         terminate_all(p);
     }

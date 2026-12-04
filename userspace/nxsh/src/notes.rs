@@ -51,12 +51,12 @@ pub fn header_table(head: &[u8]) -> Option<(u64, usize)> {
         .then_some((offset, usize::from(count) * HEADER_LEN))
 }
 
-/// Each `PT_NOTE` that `table`, the program headers, names: its offset and size. One larger than
-/// [`MAX_NOTES`] is left out.
+/// Each `PT_NOTE` that `table`, the program headers, names: its offset and size. One empty, as the
+/// link script leaves a program with no notes, or larger than [`MAX_NOTES`], is left out.
 pub fn note_segments(table: &[u8]) -> Vec<(u64, usize)> {
     let note = |h: &[u8]| -> Option<(u64, usize)> {
         (u32::from_le_bytes(word(h, 0)?) == PT_NOTE).then_some(())?;
-        let size = usize::try_from(u64::from_le_bytes(word(h, 32)?)).ok().filter(|&s| s <= MAX_NOTES)?;
+        let size = usize::try_from(u64::from_le_bytes(word(h, 32)?)).ok().filter(|&s| s > 0 && s <= MAX_NOTES)?;
         Some((u64::from_le_bytes(word(h, 8)?), size))
     };
     table.as_chunks::<HEADER_LEN>().0.iter().filter_map(|h| note(h)).collect()
