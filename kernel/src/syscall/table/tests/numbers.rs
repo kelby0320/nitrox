@@ -26,7 +26,7 @@ fn a_number_past_the_last_is_unsupported_before_it_reads_an_argument() {
 
 /// **Every number below `SYSCALLS` reaches its call**: a dropped or misrouted arm would answer
 /// `Unsupported`, which `sys_process_terminate` also answers for a target with nowhere to say so.
-/// The two exits do not return, and are left out.
+/// The two exits do not return, and are left out; the yield takes nothing to refuse, and answers 0.
 #[test]
 fn every_number_below_the_last_reaches_a_call() {
     let exits = [SYS_PROCESS_EXIT, SYS_THREAD_EXIT];
@@ -40,7 +40,8 @@ fn every_number_below_the_last_reaches_a_call() {
     });
     assert_eq!(answers.len() as u64, SYSCALLS - 2);
     for (nr, answer) in answers {
-        assert!(answer < 0 && answer != KError::Unsupported.as_isize(), "number {nr} answered {answer}");
+        let refused = answer < 0 && answer != KError::Unsupported.as_isize();
+        assert!(refused || (nr == SYS_THREAD_YIELD && answer == 0), "number {nr} answered {answer}");
     }
 }
 
@@ -91,6 +92,7 @@ fn the_numbers_are_dense_and_in_the_specs_order() {
         SYS_IO_SUBMIT,
         SYS_THREAD_SET_TLS,
         SYS_WAKE,
+        SYS_THREAD_YIELD,
     ];
     assert!(order.iter().copied().eq(0..SYSCALLS));
 }

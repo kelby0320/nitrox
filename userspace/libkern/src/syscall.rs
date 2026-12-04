@@ -79,8 +79,10 @@ pub const SYS_THREAD_SET_TLS: u64 = 28;
 /// `sys_wake(word, count)` — wake up to `count` of the process's threads waiting on `word` in
 /// `sys_wait`: how many it woke.
 pub const SYS_WAKE: u64 = 29;
+/// `sys_thread_yield()` — give the calling thread's CPU to another ready there; `0`.
+pub const SYS_THREAD_YIELD: u64 = 30;
 /// How many calls are numbered, `0` to `SYSCALLS - 1`; past them only the debug calls answer.
-pub const SYSCALLS: u64 = 30;
+pub const SYSCALLS: u64 = 31;
 /// The power node's halt, the byte a `Write` to it carries: every disk flushed, every processor
 /// stopped, and the machine stays on, saying it is safe to turn it off. Only `init` holds the node,
 /// and its write **returns only to refuse**.

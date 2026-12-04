@@ -17,6 +17,15 @@ pub fn thread_exit(status: i32) -> ! {
     panic!("thread_exit({status})")
 }
 
+/// The unmap, then the end the model cannot run, as [`thread_exit`].
+/// # Safety
+/// None in the model, which frees no memory.
+pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i32) -> ! {
+    // SAFETY: the model frees nothing.
+    unsafe { memory_unmap(addr, len) };
+    thread_exit(status)
+}
+
 pub fn thread_get_registers(thread: u64, out: &mut RegisterValues) -> i64 {
     with(|m| match m.typed(thread, Rights::SIGNAL, KObjectType::Thread) {
         Ok((o, _)) => match m.objects[o] {
@@ -67,9 +76,23 @@ pub fn settled() -> Vec<(u64, u64)> {
     with(|m| m.settled.clone())
 }
 
+/// A yield, which the model counts: it runs no other thread.
+pub fn thread_yield() -> i64 {
+    with(|m| m.yields += 1);
+    0
+}
+
+/// How many yields the model took.
+pub fn yields() -> u64 {
+    with(|m| m.yields)
+}
+
 /// # Safety
 /// None in the model, which only records it; as the kernel's otherwise.
 pub unsafe fn thread_set_tls(base: u64) -> i64 {
+    if let Some(status) = with(|m| m.fail_tls.take()) {
+        return status as i64;
+    }
     if base >= libkern::abi::USER_VIRT_END {
         return e(KError::InvalidArgument);
     }

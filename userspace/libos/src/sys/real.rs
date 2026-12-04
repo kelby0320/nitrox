@@ -4,7 +4,7 @@ use core::sync::atomic::AtomicU32;
 
 use libkern::{
     HandleInfo, IPC_HANDLE_MAX, IoOp, IoResult, IpcMsg, Notification, NsEntry, RegisterValues, SpawnArgs, ThreadArgs,
-    syscall1, syscall2, syscall3, syscall4, syscall5, syscall6,
+    syscall0, syscall1, syscall2, syscall3, syscall4, syscall5, syscall6,
 };
 
 use super::Resolve;
@@ -206,6 +206,14 @@ pub fn thread_exit(status: i32) -> ! {
     libkern::thread_exit(status as i64)
 }
 
+/// `sys_memory_unmap(addr, len)` then `sys_thread_exit(status)`, touching no memory between them.
+/// # Safety
+/// Nothing uses the mapping at `addr` once this is called, the calling thread included.
+pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i32) -> ! {
+    // SAFETY: forwarded from this fn's contract.
+    unsafe { libkern::thread_exit_unmapping(addr, len, status as i64) }
+}
+
 /// `sys_thread_get_registers(thread, out)` — the registers a thread suspended on a fault stopped with.
 pub fn thread_get_registers(thread: u64, out: &mut RegisterValues) -> i64 {
     // SAFETY: `out` is a live `RegisterValues`, which the kernel writes.
@@ -224,6 +232,12 @@ pub fn exception_resume(thread: u64, disposition: u64, code: u64) -> i64 {
 pub unsafe fn thread_set_tls(base: u64) -> i64 {
     // SAFETY: a register-only call, its effect on TLS accesses this fn's contract.
     unsafe { syscall1(libkern::SYS_THREAD_SET_TLS, base) }
+}
+
+/// `sys_thread_yield()`.
+pub fn thread_yield() -> i64 {
+    // SAFETY: a call with no argument, which touches nothing of this process.
+    unsafe { syscall0(libkern::SYS_THREAD_YIELD) }
 }
 
 /// `sys_timer_create`, with no flags, as none is defined.

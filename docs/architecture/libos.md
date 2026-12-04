@@ -80,15 +80,15 @@ gives one out once.
 
 | Module | What it holds |
 |---|---|
-| `memory` | `Handle<Memory, MapReadWrite>::create`, and `map(len) -> Mapping<M>` on memory or a file |
+| `memory` | `Handle<Memory, MapReadWrite>::create`, and `map(len) -> Mapping<M>` on memory or a file; `Mapping::anonymous`, memory of no object, each page taken as it is first touched |
 | `channel` | `Msg`, and a `Channel` endpoint's `pair`, `send`, `send_held`, `send_by` and `recv` |
 | `wait` | `WaitSet<N>`, borrowing up to `N` handles or operations, and `Signalled`, which of them a wait found |
 | `ns` | a namespace's `create`, `lookup`, `start_lookup`, `copy`, `bind`, `bind_server`, `unbind`, `bindings`, `flush`, `flush_by` (a deadline) and `held` |
 | `fs` | `create`, `grow`, `truncate`, `rename` and `flush`: a file by path |
 | `process` | `Spawn`, by image or by path; `exit`, and `crash`, an end its parent reads as `Crashed`; `Notice`, what a notification on the queue says to a runtime |
 | `word` | `wait` on a `u32` the process's threads share, while it holds what is expected, and `wake` |
-| `tls` | `Template`, a program's `PT_TLS` read through its ELF header, and a `Block` made of it, x86-64's variant II, which `install_for_good` makes the calling thread's |
-| `thread` | `Stack`, `start` and `start_on`, a mask of CPUs, `spawn_on` and its `Joinable`'s `join`, a thread's end waited on (`ended`), the calling thread's `exit` and `set_tls_base`, and a thread suspended on a fault: its `fault_registers`, and `settle`, to resume it or end it |
+| `tls` | `Template`, a program's `PT_TLS` read through its ELF header, whose `write_block` writes a block into memory the caller holds, and a `Block` made of it, x86-64's variant II, which `install_for_good` makes the calling thread's |
+| `thread` | `Stack`, `start` and `start_on`, a mask of CPUs, `spawn_on` and its `Joinable`'s `join`; a `Detachable`, a thread whose stack and TLS block are one mapping, joined or detached; a thread's end waited on (`ended`), the calling thread's `exit`, `yield_now` and `set_tls_base`, and a thread suspended on a fault: its `fault_registers`, and `settle`, to resume it or end it |
 | `time` | `now`, `wall`, `sleep`, `sleep_until`, `Deadline`, and a `Timer`'s `create`, `set` and `disarm` |
 | `log` | `write`, and `Line`, one write a line |
 | `entropy` | `Source::open(ns)` resolves `/dev/entropy` (`entropy::PATH`) in the namespace the caller passes, `Source::from_handle(node)` takes a node already held; `Source::fill` waits for the seeding and reads again as needed, `Source::try_fill` is refused `WouldBlock` before the seeding, for a caller that cannot wait; `entropy::fill(ns, buf)` and `entropy::try_fill(ns, buf)` open a source for the call. libos holds no namespace of its own |
@@ -143,11 +143,22 @@ first grant is the child's `rdx`. **Without `namespace()`, the child shares this
 process's life; `spawn_on` returns a `Joinable`, whose `join` gives the stack back once the thread's
 handle signals its end (`WAIT`, which `Thread::ended` waits on alone), for the caller to let go or
 start another thread on. A `Joinable` dropped unjoined keeps its stack, as the thread may still run
-on it, and so does a join whose wait failed. `Stack::new` is one mapping each, and `start` hands the
-kernel its top, which enters every thread with `rsp` 8 below a 16-byte boundary, as a `call` would
+on it, and so does a join whose wait failed. `Stack::new` is one mapping each, of a memory object
+whose frames are taken when it is made, so a thread never faults for want of one, and `start` hands
+the kernel its top, which enters every thread with `rsp` 8 below a 16-byte boundary, as a `call` would
 leave it (`enter_user`). A thread's entry is `extern "C" fn(u64, u64, u64, u64) -> !`, `rcx` its
 `arg0`. An overrun meets the page the kernel leaves unmapped below every mapping it places, and
 faults. `map_range` maps an object from a page of it.
+
+**A `Detachable` is the thread `std` spawns**, in one anonymous mapping, its pages taken as they
+are first touched: its stack, at least 64 KiB, above it the `Start` it is handed, then its TLS
+block, which its entry makes its TLS base before it runs anything.
+A word in the `Start` says who gives the mapping back, each side swapping its own mark into it:
+`join` waits for the thread's end and unmaps; a `Detachable` dropped while its thread runs leaves the
+mapping to the thread, which unmaps it, by its base and length, as it ends,
+`libkern::thread_exit_unmapping`'s unmap and exit touching no memory between them, its stack
+included; one dropped after the thread ran waits for its
+end and unmaps it there. A failed wait keeps the mapping, as the thread may still run in it.
 
 ## The async model
 

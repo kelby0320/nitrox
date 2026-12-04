@@ -166,8 +166,10 @@ pub const SYS_IO_SUBMIT: u64 = 27;
 pub const SYS_THREAD_SET_TLS: u64 = 28;
 /// `sys_wake` — wake the threads waiting on a word.
 pub const SYS_WAKE: u64 = 29;
+/// `sys_thread_yield` — give the calling thread's CPU to another ready there.
+pub const SYS_THREAD_YIELD: u64 = 30;
 /// How many calls are numbered, `0` to `SYSCALLS - 1`; past them only the debug calls answer.
-pub const SYSCALLS: u64 = 30;
+pub const SYSCALLS: u64 = 31;
 
 /// Debug: write a user byte buffer to the kernel serial log. Not ABI-stable.
 pub const SYS_DEBUG_KPRINT: u64 = 0xFFFF_0000;
@@ -214,6 +216,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_NS_ENUMERATE => encode(sys_ns_enumerate(a0, a1, a2, a3)),
         SYS_IO_SUBMIT => encode(sys_io_submit(a0, a1)),
         SYS_THREAD_SET_TLS => encode(sys_thread_set_tls(a0)),
+        SYS_THREAD_YIELD => encode(sys_thread_yield()),
         SYS_WAKE => encode(sys_wake(a0, a1)),
         SYS_DEBUG_KPRINT => encode(sys_kprint(a0, a1 as usize)),
         // Test build only: end the QEMU run with the caller's verdict. Without `isa-debug-exit`
@@ -230,21 +233,6 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_THREAD_EXIT => sys_thread_exit(a0 as i32),
         _ => KError::Unsupported.as_isize(),
     }
-}
-
-/// `sys_process_terminate(process)` — **ask** a process to exit (§11h).
-///
-/// Gated on `SIGNAL`, not `TERMINATE`: this is a *request*, and `TERMINATE` stays free to gate
-/// a forcible kill later. The authority is the handle: no pid is nameable anywhere in the
-/// syscall surface, so "you may terminate your own children" needs no check. `Unsupported` if
-/// the target has no notification channel (it cannot be asked).
-pub fn sys_process_terminate(process_h: u64) -> SysResult {
-    let pid = crate::sched::current_owner_pid();
-    let ok = lookup_as::<Process>(process_h, pid, Rights::SIGNAL)?;
-    if !crate::sched::request_terminate(&ok) {
-        return Err(KError::Unsupported);
-    }
-    Ok(0)
 }
 
 /// Print the deepest kernel-stack usage over the run, in bytes and as a percentage of one
@@ -1257,7 +1245,7 @@ mod wait;
 use fill::complete_read_range_reply;
 use listing::sys_ns_enumerate;
 use memory::{sys_memory_create, sys_memory_map, sys_memory_unmap};
-use spawn::{sys_process_exit, sys_process_spawn};
+use spawn::{sys_process_exit, sys_process_spawn, sys_process_terminate};
 use submit::sys_io_submit;
 use thread::*;
 use time::*;

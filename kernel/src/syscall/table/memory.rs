@@ -51,9 +51,10 @@ pub fn sys_memory_create(size: u64, flags: u64) -> SysResult {
 }
 
 /// `sys_memory_map(obj, hint, size, rights, offset)` — map `size` bytes of `obj`, from the
-/// page-aligned byte `offset`, into the caller's address
-/// space with `rights` (a subset of the `MAP_*` band). `hint == 0` picks any free range;
-/// otherwise `hint` is the requested page-aligned base. Returns the mapped base address.
+/// page-aligned byte `offset`, into the caller's address space with `rights` (a subset of the
+/// `MAP_*` band). `hint == 0` picks any free range; otherwise `hint` is the requested page-aligned
+/// base. **With no object** (`obj` null), anonymous memory from offset 0, never executable, each page
+/// zeroed and mapped on first touch. Returns the mapped base address.
 pub fn sys_memory_map(obj_h: u64, hint: u64, size: u64, rights: u64, offset: u64) -> SysResult {
     let req = Rights::from_bits_truncate(rights);
     // The handle must carry the `MAP_*` bits installed, and `MAP_READ` always: every mapping reads.
@@ -62,6 +63,18 @@ pub fn sys_memory_map(obj_h: u64, hint: u64, size: u64, rights: u64, offset: u64
     let pid = crate::sched::current_owner_pid();
     let proc_ref = crate::sched::current_process().ok_or(KError::KernelError)?;
     let asp = current_address_space(&proc_ref).ok_or(KError::KernelError)?;
+
+    if obj_h == RawHandle::NULL.bits() {
+        let size = round_up_page(size);
+        if size == 0 || offset != 0 || req.contains(Rights::MAP_EXEC) {
+            return Err(KError::InvalidArgument);
+        }
+        if size > crate::mm::addr_space::ANONYMOUS_MAX {
+            return Err(KError::TooLarge);
+        }
+        let range = asp.map_anonymous(placement(hint, size)?, protection(req)).map_err(map_mem_map_err)?;
+        return Ok(range.start().as_u64() as isize);
+    }
 
     // A `MemoryObject` (eager) or demand-paged `FileObject`; others lack the `MAP_*` right.
     let ok = global::get().lookup(RawHandle(obj_h), pid, required).map_err(map_handle_err)?;
@@ -72,31 +85,7 @@ pub fn sys_memory_map(obj_h: u64, hint: u64, size: u64, rights: u64, offset: u64
     };
 
     let (size, first) = window(size, offset, max_bytes)?;
-
-    let at = if hint == 0 {
-        Placement::Anywhere(size)
-    } else {
-        let start = VirtAddr::new(hint);
-        if !start.is_page_aligned() {
-            return Err(KError::InvalidArgument);
-        }
-        let end = hint.checked_add(size).ok_or(KError::InvalidArgument)?;
-        // The stack guard gap must bind hinted mappings too: `MMAP_MAX` bounds only the
-        // `hint == 0` search, so an overrun into a hinted mapping would land in mapped memory
-        // silently. `in_stack_guard` is host-tested; this call is not covered end to end.
-        if AddressSpace::in_stack_guard(hint, end) {
-            return Err(KError::InvalidArgument);
-        }
-        Placement::At(VAddrRange::new(start, VirtAddr::new(end)).ok_or(KError::InvalidArgument)?)
-    };
-
-    let mut prot = Protection::USER;
-    if req.contains(Rights::MAP_WRITE) {
-        prot = prot | Protection::WRITE;
-    }
-    if req.contains(Rights::MAP_EXEC) {
-        prot = prot | Protection::EXEC;
-    }
+    let (at, prot) = (placement(hint, size)?, protection(req));
 
     // `MemoryObject` maps eagerly; `FileObject` **lazily** (`fault_in` pages in on first touch).
     let result = match object {
@@ -106,6 +95,37 @@ pub fn sys_memory_map(obj_h: u64, hint: u64, size: u64, rights: u64, offset: u64
     let range = result.map_err(map_mem_map_err)?;
     Paging::flush_tlb_all();
     Ok(range.start().as_u64() as isize)
+}
+
+/// Where a mapping of `size` bytes goes: anywhere for a `hint` of 0, else at `hint`, a page boundary.
+fn placement(hint: u64, size: u64) -> Result<Placement, KError> {
+    if hint == 0 {
+        return Ok(Placement::Anywhere(size));
+    }
+    let start = VirtAddr::new(hint);
+    if !start.is_page_aligned() {
+        return Err(KError::InvalidArgument);
+    }
+    let end = hint.checked_add(size).ok_or(KError::InvalidArgument)?;
+    // The stack guard gap must bind hinted mappings too: `MMAP_MAX` bounds only the
+    // `hint == 0` search, so an overrun into a hinted mapping would land in mapped memory
+    // silently. `in_stack_guard` is host-tested; this call is not covered end to end.
+    if AddressSpace::in_stack_guard(hint, end) {
+        return Err(KError::InvalidArgument);
+    }
+    Ok(Placement::At(VAddrRange::new(start, VirtAddr::new(end)).ok_or(KError::InvalidArgument)?))
+}
+
+/// What `req`'s `MAP_*` rights let a mapping do.
+fn protection(req: Rights) -> Protection {
+    let mut prot = Protection::USER;
+    if req.contains(Rights::MAP_WRITE) {
+        prot = prot | Protection::WRITE;
+    }
+    if req.contains(Rights::MAP_EXEC) {
+        prot = prot | Protection::EXEC;
+    }
+    prot
 }
 
 /// `sys_memory_unmap(addr, size)` — unmap the region at `addr` from the caller's address

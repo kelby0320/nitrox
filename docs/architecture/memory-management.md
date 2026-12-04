@@ -1,7 +1,8 @@
 # Memory management
 
 **Status:** Implemented — buddy + slab allocators, VMA/address-space management and user
-access primitives under `kernel/src/mm/`. Verified 2026-08-11.
+access primitives under `kernel/src/mm/`. Verified 2026-08-11; anonymous user mappings,
+demand-paged, since 2026-12-03.
 
 Three layers, each owning a single concern:
 
@@ -398,7 +399,12 @@ ELF loader's, is filled eagerly, so its rollback frees without one.
   page allocates + zeroes one frame, installs the leaf PTE, and flushes the
   stale not-present TLB entry (the faulting AS is live in the MMU). The ELF
   loader reserves user stacks lazily; PT_LOAD segments stay eager because the
-  loader copies file bytes into their frames. `Backing::File { file, first }`
+  loader copies file bytes into their frames. **A user mapping of no object**,
+  `sys_memory_map` of the null handle, is lazy anonymous memory placed as any
+  other (`map_anonymous`): every `std` thread's stack is one. It is bounded
+  at `ANONYMOUS_MAX`, 256 MiB, as its unmap walks each of its pages with
+  interrupts masked, as a syscall runs. A first touch no frame can be found
+  for is refused as a touch no mapping covers. `Backing::File { file, first }`
   is the page-cache backing, from the file's page `first`: `fault_in` only
   signals it, and the fault path pages the file in outside the AS lock
   (`file_backing`, `map_file_page`). `map_file_page` installs the page only if
@@ -408,7 +414,9 @@ ELF loader's, is filled eagerly, so its rollback frees without one.
   `UserTables::unmap` returns the `PhysAddr` it cleared;
   `unmap_covering` and `Drop` branch on `Vma.backing`: for
   `Backing::Anonymous` the frame was owned by the mapping, and is
-  taken back as a `Frame` (`from_pte`) and freed as it drops, an unmap's after its shootdown;
+  taken back as a `Frame` (`from_pte`) and freed as it drops, an unmap's after its shootdown.
+  An unmap reserves room for the frames its pages hold, counted under the hold, not for every
+  page of the range, which for a lazy mapping may be mostly untouched;
   for `Backing::Object` the frame is owned by
   the `MemoryObject` (kept alive by the reference the backing holds) and is
   **not** freed — the object frees its frames when its last reference drops.

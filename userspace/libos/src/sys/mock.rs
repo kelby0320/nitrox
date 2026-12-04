@@ -98,7 +98,8 @@ struct Page([u8; PAGE]);
 
 impl Pages {
     fn new(bytes: usize) -> Pages {
-        let pages = vec![Page([0; PAGE]); bytes.div_ceil(PAGE)].into_boxed_slice();
+        // SAFETY: zero bytes are a `Page`.
+        let pages = unsafe { Box::<[Page]>::new_zeroed_slice(bytes.div_ceil(PAGE)).assume_init() };
         let count = pages.len();
         let first = NonNull::new(Box::into_raw(pages)).expect("a box is never null").cast();
         Pages { first, count }
@@ -168,6 +169,8 @@ struct Mock {
     objects: Vec<Object>,
     table: BTreeMap<u64, (usize, u64)>,
     maps: BTreeMap<u64, (usize, usize)>,
+    /// Each unmap asked for, as `(addr, size)`.
+    unmaps: Vec<(u64, u64)>,
     /// Completions armed for upcoming `io_submit`s: `(status, result, ready_now, never)`.
     script: VecDeque<(i32, u64, bool, bool)>,
     fail_wait: Option<i64>,
@@ -177,6 +180,7 @@ struct Mock {
     fail_bind_at: Option<(Vec<u8>, i32)>,
     fail_sync: Option<i32>,
     fail_thread: Option<i32>,
+    fail_tls: Option<i32>,
     fail_recv: Option<i32>,
     fail_send: Option<i32>,
     fail_create: Option<i32>,
@@ -221,6 +225,7 @@ struct Mock {
     settled: Vec<(u64, u64)>,
     /// The TLS base the model's one thread last set.
     tls_base: u64,
+    yields: u64,
     /// The word the next wait on it finds woken, and each wake asked for, as `(word, count)`.
     wake_next: Option<u64>,
     woken: Vec<(u64, u64)>,
@@ -570,6 +575,9 @@ pub fn memory_create(size: u64) -> i64 {
 }
 
 pub fn memory_map(h: u64, _hint: u64, size: u64, rights: u64, offset: u64) -> i64 {
+    if h == 0 {
+        return anonymous(size, rights, offset);
+    }
     with(|m| {
         let (obj, have) = match m.get(h, Rights::empty()) {
             Ok(got) => got,
@@ -604,9 +612,27 @@ pub fn memory_map(h: u64, _hint: u64, size: u64, rights: u64, offset: u64) -> i6
     })
 }
 
+/// A map of no object: fresh pages no handle names, as the kernel's anonymous memory has none.
+fn anonymous(size: u64, rights: u64, offset: u64) -> i64 {
+    if size == 0 || offset != 0 || Rights::from_bits(rights).contains(Rights::MAP_EXEC) {
+        return e(KError::InvalidArgument);
+    }
+    if size.next_multiple_of(PAGE as u64) > libkern::abi::ANONYMOUS_MAX {
+        return e(KError::TooLarge);
+    }
+    with(|m| {
+        let pages = Pages::new(size as usize);
+        let at = pages.base();
+        let obj = m.object(Object::Memory(pages));
+        m.maps.insert(at, (obj, 1));
+        at as i64
+    })
+}
+
 /// # Safety
 /// Nothing: the model frees no memory at an unmap.
-pub unsafe fn memory_unmap(addr: u64, _size: u64) -> i64 {
+pub unsafe fn memory_unmap(addr: u64, size: u64) -> i64 {
+    with(|m| m.unmaps.push((addr, size)));
     with(|m| match m.maps.get_mut(&addr) {
         Some((_, n)) if *n > 1 => {
             *n -= 1;

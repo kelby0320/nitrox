@@ -70,9 +70,9 @@ Syscall numbers are not yet stabilized; stable assignments are made before the v
 Userspace code references syscalls by name through `libkern`, not by number, and both copies are
 held equal by `cargo xtask abi-sync-check`.
 
-**The numbers are `0` to `29`, dense**, the first 28 in family order: the handles, memory, the clock
+**The numbers are `0` to `30`, dense**, the first 28 in family order: the handles, memory, the clock
 and timers, waits and notifications, the channels, processes and threads, namespaces, and I/O.
-Those added since follow in the order they came. `SYSCALLS` (`30`) is how many there are, and **every other number below the debug calls'
+Those added since follow in the order they came. `SYSCALLS` (`31`) is how many there are, and **every other number below the debug calls'
 (§ *Debug syscalls*) answers `Unsupported`**, as one past the last does:
 
 | Number | Syscall |
@@ -107,6 +107,7 @@ Those added since follow in the order they came. `SYSCALLS` (`30`) is how many t
 | `27` | `sys_io_submit` |
 | `28` | `sys_thread_set_tls` |
 | `29` | `sys_wake` |
+| `30` | `sys_thread_yield` |
 
 A new syscall takes the next number, `SYSCALLS`, whatever its family, and `SYSCALLS` moves past it.
 
@@ -473,7 +474,7 @@ The image (`args.image`) is a **`MemoryObject` handle** holding the child's ELF:
 ```rust
 fn sys_thread_create(args: UserPtr<ThreadArgs>) -> isize
 ```
-Creates a new thread in the **calling process** and returns a `Thread` handle (`SIGNAL | TERMINATE | INSPECT | DUPLICATE | WAIT`), which `sys_wait` finds signaled once the thread has ended. The new thread begins at `args.entry` (ring 3) with `rsp = args.user_sp` and `rcx = args.arg0`; the caller owns the user stack (allocate + map it via `sys_memory_create` / `sys_memory_map`, pass its top). `entry`/`user_sp` must be non-null user-half addresses — that they are *mapped* is the caller's responsibility. See [ThreadArgs spec](thread-args.md). (Syscall number `19`.) This is the supervisor primitive behind exception handling: a sibling thread holds a faulting thread's handle and acts on it via `sys_thread_get_registers` / `sys_exception_resume`.
+Creates a new thread in the **calling process** and returns a `Thread` handle (`SIGNAL | TERMINATE | INSPECT | DUPLICATE | WAIT`), which `sys_wait` finds signaled once the thread has ended. The new thread begins at `args.entry` (ring 3) with `rsp = args.user_sp` and `rcx = args.arg0`; the caller owns the user stack (map it, anonymous memory or an object's, with `sys_memory_map`, and pass its top). `entry`/`user_sp` must be non-null user-half addresses — that they are *mapped* is the caller's responsibility. See [ThreadArgs spec](thread-args.md). (Syscall number `19`.) This is the supervisor primitive behind exception handling: a sibling thread holds a faulting thread's handle and acts on it via `sys_thread_get_registers` / `sys_exception_resume`.
 
 ```rust
 fn sys_thread_exit(status: i32) -> !
@@ -503,6 +504,14 @@ thread, a spawned process's first among them, until it calls this. A base at or 
 user half, `0x0000_8000_0000_0000`, is `InvalidArgument` and changes nothing. Any other is taken,
 mapped or not: a read through an unmapped one faults as any other does. Returns `0`. (Syscall
 number `28`.)
+
+```rust
+fn sys_thread_yield() -> isize
+```
+Gives the **calling thread's** CPU to the next thread ready on that CPU, round-robin, and returns
+once the thread is run again in its turn; at once if no other is ready there. A thread ready on
+another CPU is not looked at, and the idle thread is never run in its place. Returns `0`. (Syscall
+number `30`.)
 
 ```rust
 fn sys_thread_get_registers(thread: RawHandle, out: UserMutPtr<RegisterValues>) -> isize
@@ -557,10 +566,21 @@ fn sys_memory_map(
 ```
 Maps `size` bytes of `obj`, from byte `offset`, into the calling process's address space. `hint` is an advisory page-aligned address (`0` = "anywhere", chosen from a kernel mmap window: the lowest range free with **an unmapped page below it and below the next mapping above it**, so a stack placed there faults as it overruns, and found under the same lock hold as the mapping is made, so two threads mapping at once never meet). A hinted range is not held off those pages. **A non-zero `hint` intersecting the stack guard gap is refused** with `InvalidArgument` — the gap below the initial thread's stack is reserved so that a stack overrun faults instead of landing in mapped memory, and the "anywhere" window's own bound cannot enforce that against a caller naming its own address. **So is one reaching the top page of the user half**, which no mapping covers: a `syscall` in its last bytes would return to a non-canonical address. `rights` is the `MAP_*` subset to install; the handle must carry every requested `MAP_*` bit (so a mapping cannot amplify — e.g. mapping writable requires `MAP_WRITE`), **and `MAP_READ` whatever was asked**, since every mapped page can be read, else `NoAccess`. `size` is rounded up to a page; `offset` must be page-aligned, and `offset + size` ≤ the object's size rounded up to a page, else `InvalidArgument`: a file's last page maps whole. Returns the mapped base virtual address. Mapping the same object twice **aliases the same physical memory** (the object owns the frames).
 
+**With no object**, `obj` the null handle `0`, the mapping is **anonymous memory**: no frame is
+taken until a page is first touched, when it is zeroed and mapped, so a reservation costs what is
+used of it. `rights` are `MAP_READ`, and `MAP_WRITE` if asked; `MAP_EXEC` is `InvalidArgument`, as
+are an `offset` other than `0` and a `size` of `0`. **256 MiB is the most**, `TooLarge` past it: an
+unmap walks each of a mapping's pages with interrupts masked, and the bound bounds that walk. It is placed as any other mapping is, `hint`
+and all. A `std` thread's stack is one: unlike a `MemoryObject`, whose frames are all taken and
+zeroed when it is made, its unused pages cost nothing. **A first touch the kernel cannot find a frame
+for is refused as a touch no mapping covers**: the thread is suspended on a `SegFault`, or a kernel
+copy of the page is refused `FaultFromUser`. So a mapping that succeeds may still fail at its first
+use; a memory object fails when it is made.
+
 ```rust
 fn sys_memory_unmap(addr: usize, size: usize) -> isize
 ```
-Unmaps the mapping at `addr`. **Phase 1 unmaps the whole VMA covering `addr`; the `size` argument is not yet honored** (partial/splitting unmap is a later refinement — see the kernel TODO). Returns `0`, or `InvalidArgument` if nothing is mapped at `addr`. For an object-backed mapping the object's frames are *not* freed — they are released when the object's last handle/mapping is dropped.
+Unmaps the mapping at `addr`. **Phase 1 unmaps the whole VMA covering `addr`; the `size` argument is not yet honored** (partial/splitting unmap is a later refinement — see the kernel TODO). Returns `0`, or `InvalidArgument` if nothing is mapped at `addr`. For an object-backed mapping the object's frames are *not* freed — they are released when the object's last handle/mapping is dropped. An anonymous mapping's touched pages are freed with it.
 
 ### IPC
 

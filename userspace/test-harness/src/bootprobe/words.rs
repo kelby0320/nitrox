@@ -25,7 +25,7 @@ pub(super) fn within(ms: u64) -> Deadline {
 }
 
 /// `name=` in `/proc/sched/stats`.
-fn sched_count(root: Root<'_>, name: &[u8]) -> Option<u64> {
+pub(super) fn sched_count(root: Root<'_>, name: &[u8]) -> Option<u64> {
     let stats = lookup::<File, MapRead, _>(root, "/proc/sched/stats", Rights::MAP_READ).ok()?;
     let mut text = [0u8; 4096];
     stats.map(4096).ok()?.read_into(0, &mut text).ok()?;

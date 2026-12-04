@@ -352,6 +352,8 @@ pub const IO_OPCODE_EJECT: u32 = 4;
 pub const IO_NOCACHE: u32 = 1 << 0;
 /// The end of the user half: an address at or past it is never a program's, nor its TLS base.
 pub const USER_VIRT_END: u64 = 0x0000_8000_0000_0000;
+/// The most anonymous memory one `sys_memory_map` of no object maps; past it, `TooLarge`.
+pub const ANONYMOUS_MAX: u64 = 256 << 20;
 
 /// **The most one `Read` or `Write` of a file moves**, a copy's window.
 pub const MAX_USER_COPY_SIZE: u64 = 16 << 20;

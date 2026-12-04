@@ -227,6 +227,7 @@ const ABI_PAIRS: &[(&str, &str, &str, &str)] = &[
     ("kernel/src/rsproto.rs", "TOUCH_BY_ID_LEN", "userspace/librsproto/src/file.rs", "TOUCH_REQUEST_LEN"),
     ("kernel/src/object/namespace.rs", "NS_SUBTREE_BASE_MAX", "userspace/libusers/src/lib.rs", "HOME_MAX"),
     ("kernel/src/arch/x86_64/abi.rs", "USER_VIRT_END", "userspace/libkern/src/abi.rs", "USER_VIRT_END"),
+    ("kernel/src/mm/addr_space.rs", "ANONYMOUS_MAX", "userspace/libkern/src/abi.rs", "ANONYMOUS_MAX"),
     ("kernel/src/libkern/notification.rs", "CRASH_ABORTED", "userspace/libkern/src/abi.rs", "CRASH_ABORTED"),
     ("kernel/src/libkern/notification.rs", "ExitKind::Normal", "userspace/libkern/src/abi.rs", "EXIT_NORMAL"),
     ("kernel/src/libkern/notification.rs", "ExitKind::Killed", "userspace/libkern/src/abi.rs", "EXIT_KILLED"),

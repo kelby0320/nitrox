@@ -4,7 +4,7 @@
 use libkern::KError;
 
 use crate::error::{Error, Result};
-use crate::handle::{Handle, MapReadWrite, Memory};
+use crate::handle::MapReadWrite;
 use crate::memory::Mapping;
 use crate::thread::set_tls_base;
 
@@ -66,8 +66,12 @@ impl Template {
 
     /// Where a block's copy starts, its thread pointer, and its bytes: the linker reaches the copy at
     /// the pointer less `size` rounded up to the template's alignment, which with the pointer's word
-    /// aligns the pointer. `None` for an alignment past a page, which a mapping's start may miss.
+    /// aligns the pointer. `None` for an alignment past a page, which a mapping's start may miss, or
+    /// an image longer than the block.
     pub fn layout(&self) -> Option<(usize, usize, usize)> {
+        if self.image_len > self.size {
+            return None;
+        }
         let align = self.align.max(1);
         if !align.is_power_of_two() || align > PAGE {
             return None;
@@ -77,13 +81,31 @@ impl Template {
         let pointer = below.checked_add(word - 1)? & !(word - 1);
         Some((pointer - below, pointer, pointer.checked_add(POINTER)?))
     }
+
+    /// **Write a block of this template at `at`**, where [`layout`](Self::layout)'s bytes start: its
+    /// initial bytes copied and the pointer's word its own. The thread pointer; `None`, writing
+    /// nothing, for a template with no layout.
+    /// # Safety
+    /// `at` starts that many writable bytes, zero, aligned to the template's alignment and to 8, that
+    /// nothing else uses meanwhile; and `self.image` names `self.image_len` readable bytes nothing
+    /// writes meanwhile: the program's own template.
+    pub unsafe fn write_block(&self, at: *mut u8) -> Option<u64> {
+        let (image_at, pointer, _) = self.layout()?;
+        // SAFETY: both writes lie in the block, as this fn's contract says, and the word's offset is
+        // a multiple of 8 from a start aligned to 8.
+        unsafe {
+            core::ptr::copy_nonoverlapping(self.image as *const u8, at.add(image_at), self.image_len);
+            let word = at.add(pointer).cast::<u64>();
+            word.write(word as u64);
+            Some(word as u64)
+        }
+    }
 }
 
-/// A thread's TLS block, mapped for as long as it lives.
+/// A thread's TLS block, in anonymous memory mapped for as long as it lives.
 pub struct Block {
-    _object: Handle<Memory, MapReadWrite>,
-    mapping: Mapping<MapReadWrite>,
-    pointer: usize,
+    _mapping: Mapping<MapReadWrite>,
+    pointer: u64,
 }
 
 impl Block {
@@ -92,20 +114,18 @@ impl Block {
     /// `template.image` names `template.image_len` readable bytes nothing writes meanwhile: the
     /// program's own template.
     pub unsafe fn new(template: &Template) -> Result<Block> {
-        let (image_at, pointer, len) = template.layout().ok_or(Error::from(KError::InvalidArgument))?;
-        let object = Handle::<Memory, MapReadWrite>::create(len)?;
-        let mut mapping = object.map(len)?;
-        // SAFETY: as this fn's contract says.
-        let image = unsafe { core::slice::from_raw_parts(template.image as *const u8, template.image_len) };
-        mapping.write_from(image_at, image)?;
-        let at = mapping.as_ptr() as u64 + pointer as u64;
-        mapping.write_from(pointer, &at.to_le_bytes())?;
-        Ok(Block { _object: object, mapping, pointer })
+        let refused = || Error::from(KError::InvalidArgument);
+        let (_, _, len) = template.layout().ok_or_else(refused)?;
+        let mut mapping = Mapping::anonymous(len)?;
+        // SAFETY: a fresh mapping of `len` zero bytes, its start a page, past any alignment the
+        // layout takes; the image as this fn's contract says.
+        let pointer = unsafe { template.write_block(mapping.as_mut_ptr()) }.ok_or_else(refused)?;
+        Ok(Block { _mapping: mapping, pointer })
     }
 
     /// The thread pointer: the address the pointer's word holds, which the thread's TLS base is to be.
     pub fn pointer(&self) -> u64 {
-        self.mapping.as_ptr() as u64 + self.pointer as u64
+        self.pointer
     }
 
     /// Make this the calling thread's TLS, for as long as the process lives: the main thread's,

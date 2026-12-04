@@ -37,6 +37,17 @@ both!([T: Mappable, M: MemMode] T, M {
     }
 });
 
+impl Mapping<MapReadWrite> {
+    /// **`len` bytes of anonymous memory**, rounded up to a page, wherever the kernel chooses, a page
+    /// left free below: each page is zeroed and taken on its first touch, so what is never touched
+    /// costs nothing, and those touched are given back with the mapping.
+    pub fn anonymous(len: usize) -> Result<Mapping<MapReadWrite>> {
+        let addr = check(sys::memory_map(0, 0, len as u64, MapReadWrite::map_rights(), 0))?;
+        let base = NonNull::new(addr as usize as *mut u8).ok_or(Error::from(KError::KernelError))?;
+        Ok(Mapping { base, len, _m: PhantomData })
+    }
+}
+
 /// `len` bytes of an object mapped into this process with mode `M`, unmapped on drop.
 pub struct Mapping<M> {
     base: NonNull<u8>,
@@ -157,6 +168,17 @@ impl<M> Drop for Mapping<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **Anonymous memory is as large as the kernel's bound**, rounded up to a page, and a page
+    /// more is `TooLarge`, as the kernel answers.
+    #[test]
+    #[cfg_attr(miri, ignore = "the model zeroes the 256 MiB it maps")]
+    fn anonymous_memory_is_bounded_as_the_kernels() {
+        sys::reset();
+        let most = libkern::abi::ANONYMOUS_MAX as usize;
+        assert_eq!(Mapping::anonymous(most).map(|m| m.len()).map_err(|e| e.code()), Ok(most));
+        assert_eq!(Mapping::anonymous(most + 1).err().map(|e| e.code()), Some(KError::TooLarge));
+    }
     use crate::handle::{File, MapRead};
 
     #[test]
