@@ -50,7 +50,8 @@ enum Object {
     /// A userspace server that answers every lookup at once with the object it names, as the
     /// logging service answers with an endpoint.
     Answers(usize),
-    Process,
+    /// A child spawned, by the pid its handle's stat reports.
+    Process(u32),
     Thread(ThreadIs),
     /// `/dev/entropy`'s char node, whose `Read` answers bytes, or waits while unseeded.
     Entropy,
@@ -72,7 +73,7 @@ impl Object {
             Object::Notify(_) => KObjectType::NotificationChannel,
             Object::Device | Object::Entropy => KObjectType::DeviceNode,
             Object::Server | Object::Answers(_) => KObjectType::UserspaceServerReg,
-            Object::Process => KObjectType::Process,
+            Object::Process(_) => KObjectType::Process,
             Object::Thread(_) => KObjectType::Thread,
             Object::Timer(_) => KObjectType::Timer,
             Object::Power | Object::Clock => KObjectType::DeviceNode,
@@ -556,7 +557,8 @@ pub fn handle_stat(h: u64, out: &mut HandleInfo) -> i64 {
             Object::File { size, .. } => *size,
             _ => 0,
         };
-        *out = HandleInfo { rights, object_type: m.objects[obj].kind() as u32, generation: 0, size };
+        let id = if let Object::Process(pid) = m.objects[obj] { pid as u64 } else { 0 };
+        *out = HandleInfo { rights, object_type: m.objects[obj].kind() as u32, generation: 0, size, id };
         0
     })
 }
@@ -932,7 +934,9 @@ pub fn process_spawn(args: &SpawnArgs) -> i64 {
         }
         m.children.push(child);
         m.spawned.push(*args);
-        m.mint(Object::Process, Rights::SIGNAL | Rights::TERMINATE)
+        // As the kernel numbers processes, from past its first few.
+        let pid = 100 + m.spawned.len() as u32;
+        m.mint(Object::Process(pid), Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT)
     })
 }
 

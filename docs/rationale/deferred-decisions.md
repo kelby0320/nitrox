@@ -1596,10 +1596,11 @@ The shell therefore reports the aggregate truthfully — a failure anywhere fail
 is what §1's fail-loud default actually needs — and does not claim per-stage attribution it cannot
 support. An incomplete report beats a confidently wrong one.
 
-Fixing it is small but it is an **ABI change**: either a `pid` field on `HandleInfo` for a process
-handle, or a handle alongside the pid in the `ChildExited` body. Making `sys_wait` accept a process
-handle would also do it and is arguably the better shape, since it lets a supervisor await a
-specific child rather than draining a queue — but it is a bigger change to the wait path.
+**The ABI half landed on 2026-12-04** (Phase 7 Part D.6, the maintainer's call): a child's handle
+stats with its pid in `HandleInfo.id` (`libos`'s `Process::pid`), which `std::process` pairs with
+its `ChildExited`. What is left is `nxsh`'s: keep each stage's pid as it spawns it, and place each
+exit at its stage. The other shape, `sys_wait` taking a process handle, was not taken: exits stay
+on the notification queue alone.
 
 Trigger: the first pipeline with more than one external stage that anyone wants a per-stage report
 from. Not urgent — §10a dissolved every classic filter into an in-process generic operator, so with

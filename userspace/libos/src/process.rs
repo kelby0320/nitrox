@@ -132,7 +132,7 @@ impl<'a> Spawn<'a> {
         match check(sys::process_spawn(&self.args)) {
             Ok(h) => {
                 self.moved.moved();
-                Ok(Handle::fresh(h, Rights::SIGNAL | Rights::TERMINATE))
+                Ok(Handle::fresh(h, Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT))
             }
             Err(error) => Err(Refused { error, moved: core::mem::take(&mut self.moved) }),
         }
@@ -140,6 +140,12 @@ impl<'a> Spawn<'a> {
 }
 
 both!([] Process, Only {
+    /// Its pid, which its `ChildExited` carries: what pairs a child with its end. Needs `INSPECT`,
+    /// which a spawn's handle has.
+    pub fn pid(&self) -> Result<u32> {
+        Ok(self.stat()?.id as u32)
+    }
+
     /// Ask the process to exit: a `TerminateRequested` on its queue, which it may ignore, as no
     /// process is stopped from outside. Needs `SIGNAL`; `Unsupported` if it has no queue.
     pub fn terminate(&self) -> Result<()> {
@@ -151,7 +157,7 @@ both!([] Process, Only {
 /// a device; `None` for an image that is memory already. Its size is the file's stat, and a read
 /// shorter than that is refused; one that runs past [`IMAGE_READ_NS`] is abandoned, `TimedOut`.
 fn read_image(image: u64, file: bool) -> Result<Option<Handle<Memory, MapReadWrite>>> {
-    let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0 };
+    let mut info = HandleInfo { rights: 0, object_type: 0, generation: 0, size: 0, id: 0 };
     match check(sys::handle_stat(image, &mut info)) {
         Err(e) if file => return Err(e),
         Ok(_) if info.object_type == libkern::handle::KOBJ_FILE_OBJECT => {}
@@ -232,7 +238,7 @@ impl Notice {
 pub fn spawn(args: &SpawnArgs) -> Result<Handle<Process, Only>> {
     let h = check(sys::process_spawn(args))?;
     // SAFETY: `sys_process_spawn` returned a fresh child-process handle we own.
-    Ok(unsafe { Handle::from_raw(RawHandle(h), Rights::SIGNAL | Rights::TERMINATE) })
+    Ok(unsafe { Handle::from_raw(RawHandle(h), Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT) })
 }
 
 #[cfg(test)]
@@ -246,6 +252,17 @@ mod tests {
         let image = Handle::<Memory, MapReadWrite>::create(4096).unwrap();
         ns.bind("/bin/x", &image).unwrap();
         (ns, image)
+    }
+
+    /// **A child's handle says its pid**, each its own, as its `ChildExited` will.
+    #[test]
+    fn a_childs_handle_says_its_pid() {
+        sys::reset();
+        let (ns, _image) = program();
+        let spawned = || block_on(Spawn::path(&ns, "/bin/x")).unwrap().spawn().ok().unwrap();
+        let (a, b) = (spawned(), spawned());
+        let (a, b) = (a.pid().unwrap(), b.pid().unwrap());
+        assert!(a != 0 && b != 0 && a != b, "{a} and {b}");
     }
 
     #[test]

@@ -426,7 +426,7 @@ pub const RESOLVE_OP_HELD: u32 = 6;
 /// Make the file, which must not exist, at least `size` bytes, and resolve it.
 pub const RESOLVE_OP_CREATE_NEW: u32 = 7;
 
-/// Handle metadata written by `sys_handle_stat`; 24 bytes.
+/// Handle metadata written by `sys_handle_stat`; 32 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct HandleInfo {
@@ -439,9 +439,12 @@ pub struct HandleInfo {
     /// The referenced object's byte size for sized resources (a `MemoryObject`'s
     /// page-rounded size, a `FileObject`'s exact file size), else `0` (offset 16).
     pub size: u64,
+    /// The id the system knows the object by: a process's pid, a thread's tid; else `0` (offset
+    /// 24).
+    pub id: u64,
 }
 
-const _: () = assert!(size_of::<HandleInfo>() == 24);
+const _: () = assert!(size_of::<HandleInfo>() == 32);
 const _: () = assert!(align_of::<HandleInfo>() == 8);
 
 /// Longest binding path an [`NsEntry`] carries inline; a longer path is truncated

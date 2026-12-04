@@ -114,8 +114,9 @@ fn sys_process_spawn_inner(args_ptr: u64, _spawn_started: u64) -> SysResult {
 
     // The parent's handle to the child before the child runs: nothing may fail once it does.
     let mut parent = installing::<1>(parent_pid);
-    let parent_handle =
-        parent.install(proc_obj.clone().erase(), Rights::SIGNAL | Rights::TERMINATE).map_err(refused)?;
+    let parent_handle = parent
+        .install(proc_obj.clone().erase(), Rights::SIGNAL | Rights::TERMINATE | Rights::INSPECT)
+        .map_err(refused)?;
 
     let boot = [notif_h.bits(), child_ns_h.bits(), endpoint_h.bits(), args.arg0];
     crate::sched::spawn_user(proc_obj, info.entry_point.as_u64(), info.stack_top.as_u64(), boot)

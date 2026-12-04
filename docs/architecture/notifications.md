@@ -80,7 +80,9 @@ exception-channel priority chain.
   `Crashed` (`sys_process_exit`'s kind): a `std` program does the second on a
   panic or an abort, `CRASH_ABORTED` its code, and when its runtime thread hears
   one of its threads faulted, the exception's kind its code. A page fault, a run
-  into a stack's guard among them, is a `SegFault`: nothing sends `StackOverflow`.
+  into a stack's guard among them, is a `SegFault`: nothing sends `StackOverflow`. **A parent
+  pairs a child with its end by its pid**, which the child's handle states in `HandleInfo.id`
+  (since 2026-12-04), as `std::process` does for each `Child`.
 - **Deferred to Phase 2:** `PeerClosed` is produced (IPC slice); the debugger
   extras (`ResumeSkip` / `ModifyAndResume`, the 30 s auto-terminate timeout, the
   debugger exception-channel priority chain) and per-process queue-capacity

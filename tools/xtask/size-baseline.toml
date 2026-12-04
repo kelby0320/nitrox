@@ -5,7 +5,7 @@
 "kernel/src/arch/x86_64/acpi.rs" = 1035
 "kernel/src/main.rs" = 1033
 "kernel/src/object/file_object.rs" = 1093
-"kernel/src/syscall/table.rs" = 1255
+"kernel/src/syscall/table.rs" = 1225
 "userspace/compositor/src/input/tests.rs" = 1716
 "userspace/compositor/src/main.rs" = 1912
 "userspace/compositor/src/tests.rs" = 1548
