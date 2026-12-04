@@ -39798,3 +39798,15 @@ note lies past `.rodata` (`0x1bbe0`), so the shell reads the header table, then 
 names, each a mapping of the pages that hold it. At most 64 headers and 4,096 bytes a note, and a
 note it does not know is skipped by its sizes, as the spec asks. Host-tested: each bound at its
 neighbour, the note as `std` writes it, the adapters' two, another owner's skipped, a note cut short.
+
+**E.2: the adapters** (`libstream::adapt`, run by the `lines` and `text` coreutils). Both convert
+as their input comes, not once it has ended: `lines` cuts bytes into rows wherever its messages
+part, a line over a megabyte cut at a megabyte, invalid UTF-8 replaced, and sends each batch of rows
+as it has them (`ChannelSink::flush`); `text` decodes a stream a record at a time (`Decoder`, which
+waits for the rest of a record rather than failing on it, up to 4 MiB of one), writing a one-column
+stream a line a row as each comes and any other table aligned once it has ended, as `display` lays
+it out. **One column, not the flag, makes a stream lines**: a stream flagged text-fallback with two
+columns is a table, as `display` shows it, whose second column a line would hide. Each reads its
+stdin waiting on its notification queue too, so a stop ends it at once. `text`'s `--help` is text,
+not a stream, as its stdout is bytes. A boot test runs each fed in pieces that part mid-line and
+mid-record.

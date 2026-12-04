@@ -17,6 +17,7 @@
 
 extern crate alloc;
 
+pub mod adapter;
 pub mod args;
 pub mod format;
 pub mod manual;

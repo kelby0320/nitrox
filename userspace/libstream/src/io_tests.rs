@@ -30,6 +30,20 @@ fn a_port_gives_back_its_endpoint_open() {
     assert_eq!(mock::stray_closes(), 0);
 }
 
+/// **A lent port reads what has come and says when nothing has**, its marker read as an owning
+/// port's, and `PeerClosed` once its writer has gone and nothing is left.
+#[test]
+fn a_lent_port_reads_by_a_deadline() {
+    mock::reset();
+    let (a, b) = pair();
+    let mut port = IpcPortRef::new(b.as_ref());
+    let mut out = Vec::new();
+    assert_eq!(port.recv_by(&mut out, Deadline::POLL), Ok(None));
+    IpcPort::owning(a).send(b"last", true).unwrap();
+    assert_eq!((port.recv_by(&mut out, Deadline::POLL), &out[..]), (Ok(Some(true)), &b"last"[..]));
+    assert_eq!(port.recv_by(&mut out, Deadline::POLL), Err(WireError::PeerClosed));
+}
+
 #[test]
 fn a_frame_sent_arrives_with_its_marker() {
     mock::reset();
