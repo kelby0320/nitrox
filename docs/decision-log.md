@@ -39780,3 +39780,21 @@ over its model; `environment_record`; `IpcPort::into_endpoint`) and boot-probe.
 - **The pid's other readers were told**: `service-mgr`'s, `init`'s and the specs' claims that nothing
   maps a handle to a pid now say a handle's stat does, and that they attribute by channel still
   (`TODO(child-exit-attribution)`, whose candidate fix this built).
+
+## 2026-12-04 — Phase 7 Part E: the shell meets ported programs
+
+**The adapters are two coreutils in `/bin`, `lines` and `text`, and the `stdio` note says which
+stream is bytes** (the maintainer's call). `lines` reads bytes and writes a table of lines; `text`
+reads a stream and writes it as text. Each carries the note too, with a description of its own:
+`bytes-in` for `lines`, `bytes-out` for `text`, beside `std`'s `bytes`. So the shell's one rule,
+read the note and adapt where two kinds meet, takes them as it takes any program, and they compose
+by hand: `prog | lines` wraps once. Rejected: hidden programs only the shell runs, outside `/bin`,
+which would need a directory bound into every session and would wrap twice when reached by path;
+and one program with two modes, whose note could not say which stream is bytes.
+
+**E.1: the note, read where the headers say** (`nxsh::notes`). A `std` program's program headers
+pass the 256 bytes the shell reads to decide what runs (`std-hello`'s five run to byte 344), and its
+note lies past `.rodata` (`0x1bbe0`), so the shell reads the header table, then each `PT_NOTE` it
+names, each a mapping of the pages that hold it. At most 64 headers and 4,096 bytes a note, and a
+note it does not know is skipped by its sizes, as the spec asks. Host-tested: each bound at its
+neighbour, the note as `std` writes it, the adapters' two, another owner's skipped, a note cut short.
