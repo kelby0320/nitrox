@@ -662,7 +662,7 @@ fn resolve_and_start(
         None => Some((KError::NotFound as i32, None)),
         Some((ResolvedTarget::DirectHandle(target), binding_rights, suffix)) => {
             if suffix.is_empty() {
-                Some(granted(requested, target, binding_rights))
+                Some(resolve::resolved_here(op, requested, target, binding_rights))
             } else {
                 drop(target);
                 Some((KError::NotFound as i32, None))
@@ -672,8 +672,8 @@ fn resolve_and_start(
         Some((ResolvedTarget::KernelServer(_), _, _)) if depth > 0 => Some((KError::Unsupported as i32, None)),
         Some((ResolvedTarget::KernelServer(id), binding_rights, suffix)) => {
             match kernel_server::dispatch(id, suffix, requested) {
-                OpStatus::Completed(obj) => Some(granted(requested, obj, binding_rights)),
-                OpStatus::Rejected(err) => Some((err as i32, None)),
+                OpStatus::Completed(obj) => Some(resolve::resolved_here(op, requested, obj, binding_rights)),
+                OpStatus::Rejected(err) => Some((resolve::refused_here(op, err) as i32, None)),
                 OpStatus::Pending => {
                     // A Kernel Server never forwards; an internal error, not a panic.
                     debug_assert!(false, "kernel-server dispatch returned Pending");

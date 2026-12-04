@@ -343,7 +343,7 @@ mod tests {
     fn touch_file_moves_mtime_without_touching_content_and_stays_e2fsck_clean() {
         use std::cell::RefCell;
         let rw = RwImage(RefCell::new(fixture(1024, b"gen\n")));
-        let ino = ext4::create_file(&rw, b"/system", b"edited", TEST_NOW).unwrap();
+        let ino = ext4::create_file(&rw, b"/system", b"edited", TEST_NOW).unwrap().0;
         ext4::grow_file(&rw, b"/system/edited", 1500, TEST_NOW).unwrap();
         assert_eq!(entry_stat(&rw, b"/system", b"edited"), (TEST_NOW, 1500));
         let mut runs = [BlockRun::default(); 8];
@@ -379,10 +379,10 @@ mod tests {
         use std::cell::RefCell;
         let rw = RwImage(RefCell::new(fixture(4096, b"gen\n")));
         let sys = ext4::resolve_dir(&rw, b"/system").unwrap();
-        let victim = ext4::create_file(&rw, b"/system", b"victim", TEST_NOW).unwrap();
+        let victim = ext4::create_file(&rw, b"/system", b"victim", TEST_NOW).unwrap().0;
         ext4::grow_file(&rw, b"/system/victim", 5000, TEST_NOW).unwrap();
         ext4::mkdir_at(&rw, sys, b"adir", TEST_NOW).unwrap();
-        let orphan_ino = ext4::create_file(&rw, b"/system", b"orphan", TEST_NOW).unwrap();
+        let orphan_ino = ext4::create_file(&rw, b"/system", b"orphan", TEST_NOW).unwrap().0;
         let orphan = ext4::unlink_at(&rw, sys, b"orphan", TEST_NOW).unwrap().unwrap();
         assert_eq!(orphan, orphan_ino);
         let before = rw.0.borrow().clone();
@@ -536,9 +536,9 @@ mod tests {
     fn a_touch_by_id_after_a_rename_stamps_the_renamed_file() {
         use std::cell::RefCell;
         let rw = RwImage(RefCell::new(fixture(1024, b"gen\n")));
-        let ino = ext4::create_file(&rw, b"/system", b"draft", TEST_NOW).unwrap();
+        let ino = ext4::create_file(&rw, b"/system", b"draft", TEST_NOW).unwrap().0;
         ext4::rename_path(&rw, b"/system/draft", b"/system/final", false, TEST_NOW).unwrap();
-        let other = ext4::create_file(&rw, b"/system", b"draft", TEST_NOW).unwrap();
+        let other = ext4::create_file(&rw, b"/system", b"draft", TEST_NOW).unwrap().0;
         assert_ne!(other, ino, "the name now belongs to another file");
 
         const LATER: i64 = TEST_NOW + 100;
@@ -972,7 +972,7 @@ mod tests {
         let mut highest = 0u32;
         for i in 0..want {
             let name = std::format!("f{i:04}");
-            let ino = ext4::create_file(&rw, b"/", name.as_bytes(), TEST_NOW)
+            let (ino, _) = ext4::create_file(&rw, b"/", name.as_bytes(), TEST_NOW)
                 .unwrap_or_else(|e| panic!("create {name} (number {i}) failed: {e:?}"));
             highest = highest.max(ino);
         }
@@ -1277,7 +1277,7 @@ mod tests {
         const BLOCKS: u64 = 2048;
         let rw = Counting::new(fixture(4096, b"seed\n"));
         let sys = ext4::resolve_dir(&rw, b"/system").unwrap();
-        let ino = ext4::create_file(&rw, b"/system", b"big", TEST_NOW).unwrap();
+        let ino = ext4::create_file(&rw, b"/system", b"big", TEST_NOW).unwrap().0;
         rw.take();
 
         ext4::grow_file(&rw, b"/system/big", (BLOCKS * 4096) as usize, TEST_NOW).unwrap();
@@ -1509,7 +1509,7 @@ mod tests {
         let rw = RwImage(RefCell::new(fixture(4096, b"seed\n")));
         let sys = dir_ino(&rw, b"/system");
 
-        let ino = ext4::create_file(&rw, b"/system", b"scratch", TEST_NOW).unwrap();
+        let ino = ext4::create_file(&rw, b"/system", b"scratch", TEST_NOW).unwrap().0;
         ext4::grow_file(&rw, b"/system/scratch", 4096, TEST_NOW).unwrap();
         assert!(names_of(&rw, b"/system").iter().any(|n| n == "scratch"));
 
@@ -1752,10 +1752,10 @@ mod tests {
         use std::cell::RefCell;
         let rw = RwImage(RefCell::new(fixture(4096, b"seed\n")));
 
-        let ino = ext4::create_file(&rw, b"/system", b"newfile", TEST_NOW).unwrap();
+        let ino = ext4::create_file(&rw, b"/system", b"newfile", TEST_NOW).unwrap().0;
         assert!(ino > 10, "should not reuse a reserved inode");
         assert_eq!(ext4::stat_file(&rw, b"/system/newfile"), Ok(0));
-        assert_eq!(ext4::create_file(&rw, b"/system", b"newfile", TEST_NOW), Ok(ino));
+        assert_eq!(ext4::create_file(&rw, b"/system", b"newfile", TEST_NOW), Ok((ino, false)));
         assert_eq!(ext4::grow_file(&rw, b"/system/newfile", 100, TEST_NOW), Ok(100));
         assert_eq!(ext4::stat_file(&rw, b"/system/newfile"), Ok(100));
 

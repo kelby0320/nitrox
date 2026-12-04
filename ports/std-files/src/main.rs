@@ -43,6 +43,14 @@ fn main() {
     assert_eq!(fs::metadata("big.bin").expect("stated").len(), 300_000);
     println!("300000 bytes written, read back and stated");
 
+    let mut sparse = File::create("sparse.bin").expect("made");
+    sparse.seek(SeekFrom::Start(70_000)).expect("sought past the end");
+    sparse.write_all(&big[..100_000]).expect("written across buffers");
+    let back = fs::read("sparse.bin").expect("read");
+    assert!(back.len() == 170_000 && back[..70_000].iter().all(|&b| b == 0), "zeros before the write");
+    assert!(back[70_000..] == big[..100_000], "the bytes, from 70000");
+    println!("a write past the end, at 70000, grew the file to 170000");
+
     assert_eq!(File::create_new("big.bin").map_err(|e| e.kind()).err(), Some(ErrorKind::AlreadyExists));
     File::create_new("fresh.txt").expect("made new");
     println!("create_new refused a taken name, and made a fresh one");

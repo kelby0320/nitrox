@@ -895,8 +895,8 @@ mod tests {
         assert_eq!(forget_request(&buf[..RS_HEADER_LEN + FORGET_LEN]), None);
     }
 
-    /// **Each size change carries its own flags**, a create-new the exclusive one beside a create's,
-    /// so a server can tell it from a create of a name that may be taken.
+    /// **Each size change carries its own flags**, a create-new the exclusive one beside a
+    /// create's, so a server can tell it from a create of a name that may be taken.
     #[test]
     fn each_size_change_carries_its_flags() {
         let mut out = [0u8; 128];

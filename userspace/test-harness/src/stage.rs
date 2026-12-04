@@ -513,12 +513,14 @@ extern "C" fn exit_exiter(_: u64, _: u64, _: u64, _: u64) -> ! {
     exit(0);
 }
 
-/// `EXIT_RACED`: a thread on CPU 3 crashes once `ch` is closed, and one on CPU 2 exits the process
-/// holding 512 timers besides, so the crash comes while the exit closes them.
+/// `EXIT_RACED`: a thread on CPU 3 crashes once `ch` is closed, and one on CPU 2 exits the process.
+/// It holds fewer handles than a sweep takes at once, two of them 16 MiB memory objects, so the
+/// exit closes every handle together and then frees their 8,192 frames, and the crash's own sweep
+/// finds nothing to close, and comes while the exit frees them.
 fn exit_raced(ch: Option<Handle<Channel, Only>>) -> ! {
     let Some(ch) = ch else { exit(1) };
     EXIT_HANDLE.store(ch.raw().0, Ordering::Release);
-    let held: Result<Vec<_>, _> = (0..512).map(|_| Handle::<Timer, Only>::create()).collect();
+    let held: Result<Vec<_>, _> = (0..2).map(|_| Handle::<Memory, MapReadWrite>::create(16 << 20)).collect();
     if held.is_err() || !start_thread(exit_racer, 1 << 3) || !start_thread(exit_first, 1 << 2) {
         exit(1);
     }

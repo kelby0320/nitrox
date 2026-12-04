@@ -8,13 +8,13 @@ use libkern::KError;
 use libkern::abi::{CRASH_ABORTED, EXIT_CRASHED, EXIT_NORMAL, KIND_SEG_FAULT};
 use libos::{Carried, Notice, Notify, Spawn};
 use librsproto::error::error_body;
-use librsproto::{OP_TTY_READ_LINE, RS_FLAG_ERROR, RS_FLAG_REPLY};
+use librsproto::{OP_TTY_INTERRUPT, OP_TTY_READ_LINE, RS_FLAG_ERROR, RS_FLAG_REPLY};
 use libstream::channel::{IpcPort, MsgPort};
 use libstream::setup::{StageStreams, bootstrap_arg0, open_pipe, send_stage_setup};
 use libstream::wire::{Record, Schema, TypeModifiers, TypeTag, Value};
 
-/// What a program wrote; whether its streams closed, as they do when it ends; the `(kind, code)`
-/// of the last `ChildExited`, and whether one was the run's own; and the reads its terminal answered.
+/// What a program wrote; whether its streams closed, as they do when it ends; the `(kind, code)` of
+/// the last `ChildExited`, and whether one was the run's own; and the reads its terminal answered.
 pub(super) struct Ran {
     pub(super) out: Vec<u8>,
     pub(super) err: Vec<u8>,
@@ -25,6 +25,10 @@ pub(super) struct Ran {
     pub(super) reads: usize,
 }
 
+/// A line the played terminal answers as `Ctrl-C` cuts a read short: an `Interrupt`, then the read
+/// answered empty.
+pub(super) const INTERRUPT: &[u8] = b"\x03";
+
 /// What a stage is handed beside its stdout and stderr.
 #[derive(Default)]
 pub(super) struct Given<'a> {
@@ -32,8 +36,11 @@ pub(super) struct Given<'a> {
     pub(super) stdin: Option<&'a [&'a [u8]]>,
     /// Its stdin ends by closing; otherwise its last message is marked the last, and it stays open.
     pub(super) stdin_closes: bool,
-    /// The lines a terminal boot-probe plays answers its reads with, then `Ctrl-D`.
+    /// The lines a terminal boot-probe plays answers its reads with, then `Ctrl-D`; [`INTERRUPT`]
+    /// answers one as `Ctrl-C` does.
     pub(super) terminal: Option<&'a [&'a [u8]]>,
+    /// The terminal answers no read until stdout holds this.
+    pub(super) hold: Option<&'a [u8]>,
     /// Its stdout is shown on that terminal.
     pub(super) shown: bool,
 }
@@ -49,8 +56,8 @@ fn run(
 }
 
 /// Run `path` as a stage handed `given`, reading stdout and stderr until both close, asking it to
-/// stop once stdout ends with `stop_after`; its end is a `ChildExited` that `ours` takes. `None` if it
-/// did not start.
+/// stop once stdout ends with `stop_after`; its end is a `ChildExited` that `ours` takes. `None` if
+/// it did not start.
 pub(super) fn run_given(
     root: Root<'_>,
     notify: &Handle<Notify, Only>,
@@ -86,7 +93,8 @@ pub(super) fn run_given(
     let (mut written, mut open, mut asked) = ([Vec::new(), Vec::new()], [true, true], stop_after.is_none());
     let (deadline, mut msg) = (clock_ns() + 10_000 * MS, Msg::new());
     while open.iter().any(|&o| o) && clock_ns() < deadline {
-        if let (Some(tty), Some(lines)) = (&tty, given.terminal) {
+        let held = given.hold.is_some_and(|h| !written[0].windows(h.len()).any(|w| w == h));
+        if let (Some(tty), Some(lines), false) = (&tty, given.terminal, held) {
             answer_reads(tty, lines, &mut reads);
         }
         for (i, ch) in [&out, &err].into_iter().enumerate() {
@@ -128,14 +136,21 @@ pub(super) fn run_given(
     Some(Ran { out, err, closed: !open.iter().any(|&o| o), end, ours: found.get(), exits, reads })
 }
 
-/// Answer each read queued on `tty`, as a terminal would: the next of `lines`, and once they are all
-/// read, `PeerClosed`, as `Ctrl-D` on an empty line is. Anything else is refused `Unsupported`.
+/// Answer each read queued on `tty`, as a terminal would: the next of `lines`, and once they are
+/// all read, `PeerClosed`, as `Ctrl-D` on an empty line is. Anything else is refused `Unsupported`.
 fn answer_reads(tty: &Handle<Channel, Only>, lines: &[&[u8]], reads: &mut usize) {
     let (mut msg, mut reply) = (Msg::new(), Msg::new());
     while tty.recv(&mut msg).is_ok() {
         let Ok(asked) = librsproto::decode(msg.payload()) else { continue };
         let (mut out, mut body) = ([0u8; 512], [0u8; 64]);
         let line = lines.get(*reads).filter(|_| asked.op == OP_TTY_READ_LINE);
+        if line == Some(&INTERRUPT) {
+            let n = librsproto::encode(&mut out, OP_TTY_INTERRUPT, 0, RS_FLAG_REPLY, &[], 0).unwrap_or(0);
+            if reply.set(&out[..n]).is_ok() {
+                let _ = tty.send(&reply, &mut Carried::new());
+            }
+        }
+        let line = line.map(|l| if *l == INTERRUPT { &[][..] } else { l });
         let len = match line {
             Some(line) => librsproto::encode(&mut out, asked.op, asked.request_id, RS_FLAG_REPLY, line, 0),
             None => {

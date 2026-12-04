@@ -2419,10 +2419,20 @@ again, on the laptop or in a gate.
 
 **A `std` file is resized by its path — `TODO(file-resize-by-handle)`.** A file's handle reads
 and writes it, but only a resolve of its path grows or cuts it, so `std`'s `File` keeps the path it
-was opened by. A file renamed or removed while it is open is grown or cut at its old name: the write
-past its end then fails `NotFound`, or grows another file put there since. A resize carried by the
-handle, an I/O operation the kernel forwards to the file's server, would follow the file. Trigger:
-a ported program that renames or replaces a file it holds open, and writes on.
+was opened by. A file renamed or removed while it is open is grown or cut at its old name: **the
+file now there, if any, is grown with zeros or cut**, and the write or `set_len` that asked fails
+`NotFound`, as the open file's own handle shows it unchanged. Only a file with no blocks, or one cut
+to none, takes the handle the resolve answers, as FAT makes it another object: one put at the old
+name since is written in its place. A resize carried by the handle, an I/O operation the kernel
+forwards to the file's server, would follow the file. Trigger: a ported program that renames or
+replaces a file it holds open, and writes on.
+
+**A create's failed grow leaves the file it made — `TODO(create-grow-undo)`.** A resolve carrying
+`RESOLVE_CREATE` makes the file, then grows it; a grow that fails gives back its blocks and fails
+the resolve, but the name stays, an empty file. A create-new asked again is then refused
+`AlreadyExists` for a file its caller never got. Removing it there would free an inode, which only
+follows a `File::Forget` the resolve's pure core cannot send. `std` creates at size 0, whose grow
+changes nothing. Trigger: a caller of `libos::fs::create_new` with a size that may not fit.
 
 **Per-thread CPU accounting (`ProcessCpu` / `ThreadCpu` clocks) — `TODO(sched-acct)`.**
 `sys_clock_read` services `Monotonic` and `Realtime`; the two CPU-time clocks return

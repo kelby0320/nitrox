@@ -1,8 +1,10 @@
 //! Files and directories by path in the program's namespace (`pal::names`). A file is the page
 //! cache's, read and written through `sys_io_submit` by way of a thread's bounce buffer, and grown
-//! and cut by resolves of the path it was opened by, which it keeps: a file renamed while it is
-//! open grows at its old name (`TODO(file-resize-by-handle)`).
+//! and cut by resolves of the path it was opened by, which it keeps: one moved or replaced while
+//! open refuses a resize, which grows or cuts what its old name names
+//! (`TODO(file-resize-by-handle)`).
 
+use libfs::FileError;
 use libkern::Rights;
 use libkern::handle::{KOBJ_FILE_OBJECT, KOBJ_IPC_CHANNEL, KOBJ_MEMORY_OBJECT};
 use libos::{File as FileObject, Handle, MapRead, MapReadWrite, Mapping, Memory, Msg, block_on, fs as files};
@@ -115,44 +117,41 @@ impl State {
         }
     }
 
-    /// Write `buf` at `at`, the file grown first if it ends short of where the write does.
+    /// Write `buf` at `at`, through `libfs::write_at`: the file grown first if it ends short of
+    /// where the write does, and cut back if the write then fails.
     fn write_at(&mut self, path: &str, buf: &[u8], at: u64) -> io::Result<usize> {
+        let Backing::File(file) = &mut self.backing else { return Err(NOT_WRITTEN) };
         let n = buf.len().min(BOUNCE);
-        let end = at.checked_add(n as u64).ok_or(TOO_LARGE)?;
-        if n > 0 && end > self.size()? {
-            self.resize(path, end)?;
-        }
-        let Backing::File(file) = &self.backing else { return Err(NOT_WRITTEN) };
         if n == 0 {
             return Ok(0);
         }
+        let ns = root()?;
         bounced(|b| {
             b.view.write_from(0, &buf[..n]).map_err(error)?;
-            Ok(block_on(file.write(&b.memory, 0, at, n as u64)).map_err(error)?.min(n))
+            Ok(libfs::write_at(ns, path, file, &b.memory, at, n as u64).map_err(file_error)?.min(n))
         })
     }
 
-    /// Grow or cut the file to `size` by its path, then hold the handle the resolve gave: a file
-    /// with no blocks may have been another object.
+    /// Grow or cut the file to `size` by its path, keeping its own handle (`libfs::resize`).
     fn resize(&mut self, path: &str, size: u64) -> io::Result<()> {
-        let Backing::File(_) = &self.backing else { return Err(NOT_WRITTEN) };
-        let now = self.size()?;
-        let resized = match size {
-            _ if size > now => block_on(files::grow(root()?, path, size, rw())),
-            _ if size < now => block_on(files::truncate(root()?, path, size, rw())),
-            _ => return Ok(()),
-        };
-        self.backing = Backing::File(resized.map_err(sized)?);
-        Ok(())
+        let Backing::File(file) = &mut self.backing else { return Err(NOT_WRITTEN) };
+        libfs::resize(root()?, path, file, size).map_err(file_error)
     }
 }
 
 const NOT_WRITTEN: io::Error = io::const_error!(io::ErrorKind::PermissionDenied, "not opened to be written");
 const TOO_LARGE: io::Error = io::const_error!(io::ErrorKind::FileTooLarge, "a file holds 4 GiB less a byte");
 
-/// A size the wire's 32 bits cannot carry is a file too large, not an argument refused.
-fn sized(e: libos::Error) -> io::Error {
-    if e.code() == libkern::KError::TooLarge { TOO_LARGE } else { error(e) }
+/// `libfs`'s error as `std`'s: a size the wire's 32 bits cannot carry is a file too large.
+fn file_error(e: FileError) -> io::Error {
+    match e {
+        FileError::TooLarge => TOO_LARGE,
+        FileError::Io(code) if code == libkern::KError::TooLarge as i32 => TOO_LARGE,
+        FileError::Io(code) => io::Error::from_raw_os_error(code),
+        FileError::NotFound => io::const_error!(io::ErrorKind::NotFound, "no file there"),
+        FileError::Moved => io::const_error!(io::ErrorKind::NotFound, "the file was moved or replaced while open"),
+        _ => io::const_error!(io::ErrorKind::Other, "the file was not cut to its length"),
+    }
 }
 
 /// An open file: its clones share it, its position among them.
@@ -172,21 +171,20 @@ impl File {
         let ns = root()?;
         let write = opts.write || opts.append;
         let rights = if write { rw() } else { ro() };
-        let opened: libos::Result<Handle<FileObject, MapReadWrite>> = if opts.create_new {
-            block_on(files::create_new(ns, &path, 0, rights))
+        let handle: Handle<FileObject, MapReadWrite> = if opts.create_new {
+            block_on(files::create_new(ns, &path, 0, rights)).map_err(error)?
         } else if opts.create {
-            match block_on(files::create(ns, &path, 0, rights)) {
-                Ok(file) if opts.truncate && file.stat().is_ok_and(|info| info.size > 0) => {
-                    block_on(files::truncate(ns, &path, 0, rights))
-                }
-                made => made,
+            let made: Handle<FileObject, MapReadWrite> =
+                block_on(files::create(ns, &path, 0, rights)).map_err(error)?;
+            match made.stat() {
+                Ok(info) if opts.truncate && info.size > 0 => libfs::cut(ns, &path, 0, rights).map_err(file_error)?,
+                _ => made,
             }
         } else if opts.truncate {
-            block_on(files::truncate(ns, &path, 0, rights))
+            libfs::cut(ns, &path, 0, rights).map_err(file_error)?
         } else {
-            block_on(ns.lookup(&path, rights))
+            block_on(ns.lookup(&path, rights)).map_err(error)?
         };
-        let handle = opened.map_err(error)?;
         let info = handle.stat().map_err(error)?;
         let backing = match info.object_type {
             KOBJ_FILE_OBJECT => Backing::File(handle),
@@ -653,10 +651,5 @@ pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
 /// Copied by the kernel a window at a time (`libfs::copy`), the destination cut or grown to fit.
 pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     let (from, to) = (absolute(from)?, absolute(to)?);
-    libfs::copy(root()?, &from, &to, true).map_err(|e| match e {
-        libfs::FileError::NotFound => io::const_error!(io::ErrorKind::NotFound, "no file to copy"),
-        libfs::FileError::TooLarge => TOO_LARGE,
-        libfs::FileError::Io(code) => io::Error::from_raw_os_error(code),
-        _ => io::const_error!(io::ErrorKind::Other, "the copy's destination was not made its length"),
-    })
+    libfs::copy(root()?, &from, &to, true).map_err(file_error)
 }

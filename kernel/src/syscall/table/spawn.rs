@@ -148,8 +148,8 @@ pub(super) fn sys_process_exit(status: i32, kind: u64) -> KError {
         _ => return KError::InvalidArgument,
     };
     let status = ExitStatus { kind: kind as u32, code: status };
-    // **Claimed before anything closes**: a sibling that sees a handle go and exits itself finds the
-    // process ending with this status, which `begin_ending` keeps against every later one.
+    // **Claimed before anything closes**: a sibling that sees a handle go and exits itself finds
+    // the process ending with this status, which `begin_ending` keeps against every later one.
     if let Some(process) = crate::sched::current_process() {
         process.begin_ending(status);
     }

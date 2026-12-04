@@ -72,3 +72,20 @@ impl Resolve {
         })
     }
 }
+
+/// **What a resolve of `obj` answers where no filesystem holds it**, a direct binding's or a kernel
+/// server's: `obj`, unless `op` would resize it, which nothing there can. A create-new finds the
+/// name taken; a create, grow or truncate is `Unsupported`, rather than `obj` handed back
+/// unchanged.
+pub(super) fn resolved_here(op: ForwardOp, requested: Rights, obj: ObjectRef, binding_rights: Rights) -> Resolved {
+    match op {
+        ForwardOp::Size(_, SizeChange::CreateNew) => (KError::AlreadyExists as i32, None),
+        ForwardOp::Size(..) => (KError::Unsupported as i32, None),
+        _ => granted(requested, obj, binding_rights),
+    }
+}
+
+/// Why a kernel server's resolve fails: `err`, or for a size change, that nothing there resizes.
+pub(super) fn refused_here(op: ForwardOp, err: KError) -> KError {
+    if matches!(op, ForwardOp::Size(..)) { KError::Unsupported } else { err }
+}

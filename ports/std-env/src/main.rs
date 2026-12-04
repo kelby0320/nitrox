@@ -28,7 +28,9 @@ fn main() {
     assert_eq!(env::set_current_dir(&file).map_err(|e| e.kind()).err(), Some(ErrorKind::NotADirectory));
     println!("moved down to {}, and refused nowhere and a file", env::current_dir().expect("one").display());
 
+    // SAFETY: the program has one thread, so nothing reads the environment as it changes.
     unsafe { env::set_var("ADDED", "yes") };
+    // SAFETY: as above.
     unsafe { env::remove_var("GREETING") };
     println!("set ADDED={}, removed GREETING: {}", env::var("ADDED").expect("set"), env::var("GREETING").is_err());
     println!("home {}, temp {}", env::home_dir().expect("a home").display(), env::temp_dir().display());

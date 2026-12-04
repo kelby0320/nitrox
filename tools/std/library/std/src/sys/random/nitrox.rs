@@ -1,5 +1,5 @@
-//! Random bytes from the kernel's generator, read through the `/dev/entropy` the program's namespace
-//! binds (`libos::entropy`).
+//! Random bytes from the kernel's generator, read through the `/dev/entropy` the program's
+//! namespace binds (`libos::entropy`).
 
 use crate::sys::pal::names::root;
 

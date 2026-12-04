@@ -77,8 +77,9 @@ pub trait Volume {
     fn read_file(&self, path: &[u8], out: &mut [u8]) -> Result<usize, FsError>;
     /// Read `len` bytes of `path` from `offset` into `out` (`File::ReadRange`); fewer at the end.
     fn read_file_range(&self, path: &[u8], offset: u64, len: usize, out: &mut [u8]) -> Result<usize, FsError>;
-    /// Create the empty regular file `name` in `parent`; an existing one is left as it is.
-    fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<(), FsError>;
+    /// Create the empty regular file `name` in `parent`: whether it made it. An entry already
+    /// there, of any kind, is left as it is and answers `false`.
+    fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<bool, FsError>;
     /// Grow the file at `path` to `size` bytes, what it adds reading as zeroes. **The size it had
     /// before**: everything from there reads as zero, which the server loop tells the kernel. A
     /// grow to no more than its size changes nothing and answers its size.

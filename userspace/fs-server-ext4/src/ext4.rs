@@ -452,22 +452,22 @@ fn record(buf: &[u8], off: usize) -> Option<Record> {
 }
 
 /// Create an empty regular file `name` in the directory at `parent_path`: allocate and init an
-/// inode (regular, empty extent tree, size 0) and link it into the parent. Idempotent — if `name`
-/// already exists, returns its inode. The caller grows the file afterwards. `NotFound` if the
-/// parent is not a directory. See `docs/architecture/ext4-fs-server-rw.md`.
+/// inode (regular, empty extent tree, size 0) and link it into the parent: its inode, and whether
+/// it made it, `false` for an entry of any kind named `name`. The caller grows the file after;
+/// `NotFound` if the parent is not a directory. See `docs/architecture/ext4-fs-server-rw.md`.
 pub fn create_file<RW: BlockReader + BlockWriter>(
     rw: &RW,
     parent_path: &[u8],
     name: &[u8],
     now: i64,
-) -> Result<u32, FsError> {
+) -> Result<(u32, bool), FsError> {
     let sb = read_superblock(rw)?;
     let (_, parent_inode) = resolve_path_ino(rw, &sb, parent_path)?;
     if rd_u16(&parent_inode, 0) & S_IFMT != S_IFDIR {
         return Err(FsError::NotFound);
     }
     if let Ok(existing) = dir_lookup(rw, &sb, &parent_inode, name) {
-        return Ok(existing); // already exists — idempotent
+        return Ok((existing, false)); // already exists — idempotent
     }
     if !writable_name(name) {
         return Err(FsError::Unsupported);
@@ -497,7 +497,7 @@ pub fn create_file<RW: BlockReader + BlockWriter>(
     };
     // The parent's contents changed, so its times move; linked, the file is made whether they do.
     let _ = touch_inode(rw, &sb, parent_ino, now, Stamp::Modified);
-    Ok(ino)
+    Ok((ino, true))
 }
 
 /// **Whether an inode is a directory a session may still use**: a directory with a link counted.

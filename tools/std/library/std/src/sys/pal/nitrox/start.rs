@@ -29,6 +29,8 @@ pub(crate) static ROOT: OnceLock<Handle<Namespace, NsReadOnly>> = OnceLock::new(
 pub(crate) static TERMINAL: OnceLock<Handle<Channel, Only>> = OnceLock::new();
 /// Whether its stdout is shown on that terminal as it comes.
 pub(crate) static SHOWN: AtomicBool = AtomicBool::new(false);
+/// Whether it was handed a stdin, which it then reads in place of the terminal.
+pub(crate) static FED: AtomicBool = AtomicBool::new(false);
 
 const RUNTIME_STACK: usize = 16 * 1024;
 
@@ -101,6 +103,7 @@ fn take_setup(start: &mut Start) {
     let _ = ARGS.set(setup.argv.into_iter().map(OsString::from).collect());
     let env = environment_strings(&setup.env).into_iter().map(|(k, v)| (k.into(), v.into())).collect();
     *ENV.lock().unwrap_or_else(|e| e.into_inner()) = env;
+    FED.store(setup.streams.stdin.is_some(), Ordering::Relaxed);
     *STDIN.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stdin.map(IpcPort::owning);
     *STDOUT.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stdout.map(IpcPort::owning);
     *STDERR.lock().unwrap_or_else(|e| e.into_inner()) = setup.streams.stderr.map(IpcPort::owning);

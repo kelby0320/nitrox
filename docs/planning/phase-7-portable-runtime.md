@@ -267,7 +267,7 @@ session's and application's from named members. The maintainer's call:
   `no_threads` ones refuse to compile). So `nitrox` joins the futex arms now, over A.2's calls
   through libos, and the thread-local guard arm Hermit's and Xous's share; C.2 and C.3 keep their
   gates. The allocator is `libheap::Heap`, an I/O error a `KError`'s code, and randomness `std`'s
-  `unsupported` arm until D.5 (`TODO(std-random)`).
+  `unsupported` arm until D.5 (`TODO(std-random)`, which D.5 resolved).
 - **The five crates are copied into the toolchain** by `cargo xtask toolchain`, and the stamp
   covers them. Their `rustc-dep-of-std` feature takes `core` and `alloc` through
   `rustc-std-workspace-*`, which userspace's workspace patches to two stand-ins of its own, so no

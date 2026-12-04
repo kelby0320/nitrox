@@ -51,10 +51,14 @@ pub const MAX_RUNS: usize = 64;
 /// The `(request_id, directory)` of a resolve whose suffix names a directory, which opens a session.
 /// **A suffix over [`MAX_SUFFIX`] opens none**, and [`serve`] refuses it `TooLarge`, rather than
 /// opening what its first [`MAX_SUFFIX`] bytes name, an ancestor or a sibling cut short. **Only a
-/// walk finding no directory goes on as a file's**: a directory read as a file is `NotFound`.
+/// walk finding no directory goes on as a file's**: a directory read as a file is `NotFound`. **An
+/// exclusive create opens none**, and goes on to [`apply_size`], which refuses a taken name.
 pub fn directory_open<V: Volume>(vol: &V, request: &[u8]) -> Option<(u64, Result<u64, FsError>)> {
     let m = decode(request).ok().filter(|m| m.op == OP_NS_RESOLVE)?;
     let r = parse_resolve_request(m.body).filter(|r| r.suffix.len() <= MAX_SUFFIX)?;
+    if exclusive(r.flags) {
+        return None;
+    }
     match vol.resolve_dir(r.suffix) {
         Err(FsError::NotFound) => None,
         walked => Some((m.request_id, walked)),
@@ -147,13 +151,13 @@ pub struct Resized {
 }
 
 /// **Apply a resolve's `RESOLVE_CREATE`, then its `RESOLVE_GROW` or `RESOLVE_TRUNCATE`**, before it
-/// is served; one with neither changes nothing. **With `RESOLVE_EXCLUSIVE` a taken name is
-/// `Exists`**, a file's or a directory's: the server answers one request at a time, so nothing is
-/// made between the look and the create. **A create's or a grow's failure fails the
-/// resolve**: each gives back what it took, and served anyway, the file at its old size was
-/// installed as the size asked for. **A truncate's is served**, the file as it now is: it may have
-/// freed blocks the kernel's map still names, and only the new map lets them go. Its read-only
-/// refusal, which changed nothing, fails it.
+/// is served; one with neither changes nothing. **With `RESOLVE_EXCLUSIVE` a create that made
+/// nothing is `Exists`**: whatever entry holds the name, a file's, a directory's or any other, and
+/// the mount's root, which has none. **A create's or a grow's failure fails the resolve**: each
+/// gives back what it took, and served anyway, the file at its old size was installed as the size
+/// asked for. **A truncate's is served**, the file as it now is: it may have freed blocks the
+/// kernel's map still names, and only the new map lets them go. Its read-only refusal, which
+/// changed nothing, fails it.
 pub fn apply_size<V: Volume>(vol: &V, request: &[u8], now: i64) -> Result<Resized, FsError> {
     let none = Ok(Resized::default());
     let Ok(m) = decode(request) else { return none };
@@ -166,14 +170,16 @@ pub fn apply_size<V: Volume>(vol: &V, request: &[u8], now: i64) -> Result<Resize
     buf[0] = b'/';
     buf[1..1 + r.suffix.len()].copy_from_slice(r.suffix);
     let path = &buf[..1 + r.suffix.len()];
-    if r.flags & RESOLVE_CREATE != 0 && r.flags & RESOLVE_EXCLUSIVE != 0 && named(vol, path) {
-        return Err(FsError::Exists);
-    }
     if r.flags & RESOLVE_CREATE != 0
         && let Some(slash) = path.iter().rposition(|&b| b == b'/')
     {
-        let parent = if slash == 0 { &b"/"[..] } else { &path[..slash] };
-        vol.create_file(parent, &path[slash + 1..], now)?;
+        let (parent, name) = (if slash == 0 { &b"/"[..] } else { &path[..slash] }, &path[slash + 1..]);
+        // The mount's root has no name to make, and is always there.
+        let made = !(exclusive(r.flags) && name.is_empty()) && vol.create_file(parent, name, now)?;
+        if exclusive(r.flags) && !made {
+            return Err(FsError::Exists);
+        }
+        // TODO(create-grow-undo): a grow that fails leaves the file the create made.
     }
     if r.flags & RESOLVE_TRUNCATE != 0 {
         return match vol.truncate_file(path, new_size as usize, now) {
@@ -186,9 +192,9 @@ pub fn apply_size<V: Volume>(vol: &V, request: &[u8], now: i64) -> Result<Resize
     Ok(Resized { grown_from: (was < new_size as u64).then_some(was), ended: None })
 }
 
-/// Whether `path` names a file or a directory.
-fn named<V: Volume>(vol: &V, path: &[u8]) -> bool {
-    vol.read_file_range(path, 0, 0, &mut []).is_ok() || vol.resolve_dir(path).is_ok()
+/// An exclusive create, which is refused a taken name and never opens a directory there.
+fn exclusive(flags: u32) -> bool {
+    flags & (RESOLVE_CREATE | RESOLVE_EXCLUSIVE) == RESOLVE_CREATE | RESOLVE_EXCLUSIVE
 }
 
 /// [`serve_resolve`] for a resolve whose grow took the file from `grown_from` bytes: **what the

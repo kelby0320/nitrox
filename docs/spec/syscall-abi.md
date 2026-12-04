@@ -351,7 +351,10 @@ A field its `code` does not use must be `0`, and an unknown `code` is refused `I
 
 The first four are handed to the server that owns the path as `RESOLVE_GROW`, `RESOLVE_CREATE`,
 `RESOLVE_TRUNCATE` and `RESOLVE_RENAME` in [`rsproto-namespace-ops.md`](rsproto-namespace-ops.md),
-which says what each does there, and `RESOLVE_OP_CREATE_NEW` as a create with `RESOLVE_EXCLUSIVE`. **A `size` past `u32::MAX` is refused `TooLarge`, and `flags`
+which says what each does there, and `RESOLVE_OP_CREATE_NEW` as a create with `RESOLVE_EXCLUSIVE`.
+**A size change resizes only what a filesystem's server holds**: of a name a direct binding holds,
+or a kernel server serves, a create-new is refused `AlreadyExists`, the name being taken, and a
+create, grow or truncate `Unsupported`, rather than resolving what is there unchanged. **A `size` past `u32::MAX` is refused `TooLarge`, and `flags`
 past `u16::MAX` `InvalidArgument`**, synchronously, before anything resolves: the request carries
 32 and 16 bits, and a value cut to fit would truncate a file meant just over 4 GiB to its low bits.
 A rename's destination must resolve through the same binding as its source, else `Unsupported`,

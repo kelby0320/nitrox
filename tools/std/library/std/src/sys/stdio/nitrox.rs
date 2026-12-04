@@ -4,16 +4,15 @@
 
 use libkern::KError;
 use libkern::abi::IPC_PAYLOAD_SIZE;
-use libos::{Deadline, Msg};
-use librsproto::OP_TTY_READ_LINE;
-use librsproto::session::{WireError as TtyError, exchange};
+use libos::{Carried, Channel, Deadline, Handle, Msg, Only, WaitSet};
+use librsproto::{OP_TTY_INTERRUPT, OP_TTY_READ_LINE};
 use libstream::channel::IpcPort;
 use libstream::wire::WireError;
 
 use crate::io;
 use crate::sync::Mutex;
 use crate::sync::atomic::Ordering;
-use crate::sys::pal::start::{SHOWN, STDERR, STDIN, STDOUT, TERMINAL};
+use crate::sys::pal::start::{FED, SHOWN, STDERR, STDIN, STDOUT, TERMINAL};
 
 pub struct Stdin;
 pub struct Stdout;
@@ -56,32 +55,61 @@ impl io::Read for Stdin {
     }
 }
 
-/// A line typed at `terminal`, its newline put back; nothing at `Ctrl-D` on an empty line, which the
-/// terminal answers `PeerClosed`, as a closed stream is.
-fn read_line(terminal: &libos::Handle<libos::Channel, libos::Only>, line: &mut Vec<u8>) -> io::Result<()> {
+/// A line typed at `terminal`, its newline put back; nothing at `Ctrl-D` on an empty line, which
+/// the terminal answers `PeerClosed`, as a closed stream is. **A read `Ctrl-C` cut short is read
+/// again**: the terminal answers it empty, after an `Interrupt`, and the shell, whose the interrupt
+/// is, asks the stage to stop, which the runtime thread does.
+fn read_line(terminal: &Handle<Channel, Only>, line: &mut Vec<u8>) -> io::Result<()> {
     let mut msg = Box::new(Msg::new());
-    let refused = || io::Error::other("the terminal refused a read");
-    let n = exchange(terminal, &mut msg, 1, OP_TTY_READ_LINE, &[]).map_err(|_: TtyError| refused())?;
-    let reply = librsproto::decode(&msg.payload()[..n]).map_err(|_| refused())?;
-    if !reply.is_error() {
-        line.extend_from_slice(reply.body);
-        line.push(b'\n');
-        return Ok(());
+    let refused = |_| io::Error::other("the terminal refused a read");
+    loop {
+        let interrupted = ask_line(terminal, &mut msg).map_err(refused)?;
+        let reply = librsproto::decode(msg.payload()).map_err(|_| refused(libos::Error::from(KError::IoError)))?;
+        if !reply.is_error() && interrupted && reply.body.is_empty() {
+            continue;
+        }
+        if !reply.is_error() {
+            line.extend_from_slice(reply.body);
+            line.push(b'\n');
+            return Ok(());
+        }
+        return match librsproto::error::parse_error(reply.body) {
+            Some(e) if e.kerror == KError::PeerClosed as i32 => Ok(()),
+            Some(e) => Err(io::Error::from_raw_os_error(e.kerror)),
+            None => Err(io::Error::other("the terminal answered nonsense")),
+        };
     }
-    match librsproto::error::parse_error(reply.body) {
-        Some(e) if e.kerror == KError::PeerClosed as i32 => Ok(()),
-        Some(e) => Err(io::Error::from_raw_os_error(e.kerror)),
-        None => Err(io::Error::other("the terminal answered nonsense")),
+}
+
+/// Send `ReadLine` on `terminal` and wait for its answer in `msg`: whether an `Interrupt` came
+/// first.
+fn ask_line(terminal: &Handle<Channel, Only>, msg: &mut Msg) -> libos::Result<bool> {
+    let bad = || libos::Error::from(KError::InvalidArgument);
+    let len = librsproto::encode(msg.payload_mut(), OP_TTY_READ_LINE, 1, 0, &[], 0).ok_or_else(bad)?;
+    msg.set_len(len).map_err(|_| bad())?;
+    terminal.send(msg, &mut Carried::new())?;
+    let mut interrupted = false;
+    loop {
+        let mut set = WaitSet::<1>::new();
+        set.add(terminal)?;
+        set.wait(Deadline::NEVER)?;
+        match terminal.recv(msg) {
+            Err(e) if e.code() == KError::WouldBlock => continue,
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
+        match librsproto::decode(msg.payload()).map(|m| (m.op, m.request_id)) {
+            Ok((OP_TTY_INTERRUPT, 0)) => interrupted = true,
+            Ok((_, 1)) => return Ok(interrupted),
+            _ => {}
+        }
     }
 }
 
 /// stdin reads the terminal when it is fed nothing; stdout is shown there when the shell says so.
+/// Each is fixed at the start, so the question never waits on a read.
 pub fn is_terminal(stdin: bool) -> bool {
-    if stdin {
-        TERMINAL.get().is_some() && STDIN.lock().unwrap_or_else(|e| e.into_inner()).is_none()
-    } else {
-        SHOWN.load(Ordering::Relaxed)
-    }
+    if stdin { TERMINAL.get().is_some() && !FED.load(Ordering::Relaxed) } else { SHOWN.load(Ordering::Relaxed) }
 }
 
 impl Stdout {

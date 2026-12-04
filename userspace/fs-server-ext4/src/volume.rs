@@ -146,8 +146,8 @@ impl<R: BlockReader + BlockWriter> Volume for Ext4<'_, R> {
         self.noted(ext4::read_file_range(&self.dev, path, offset, len, out))
     }
 
-    fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<(), FsError> {
-        self.noted(ext4::create_file(&self.dev, parent, name, now).map(drop))
+    fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<bool, FsError> {
+        self.noted(ext4::create_file(&self.dev, parent, name, now).map(|(_, made)| made))
     }
 
     fn grow_file(&self, path: &[u8], size: usize, now: i64) -> Result<u64, FsError> {
@@ -567,7 +567,8 @@ mod tests {
     }
 
     /// **An exclusive create makes an absent name and refuses a taken one**, a file's or a
-    /// directory's, leaving the file as it was; a create that is not exclusive takes the file there.
+    /// directory's, leaving the file as it was; a create that is not exclusive takes the file
+    /// there.
     #[test]
     fn an_exclusive_create_refuses_a_taken_name() {
         use crate::test_support::RwImage;

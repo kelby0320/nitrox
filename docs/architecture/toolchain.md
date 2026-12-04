@@ -79,7 +79,7 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `pal` | `pal/nitrox/`: `_start` (`start.rs`, below), and `abort_internal` a crash | `libos::crash(CRASH_ABORTED)`: a panic's end too |
 | `sync`: mutex, condvar, rwlock, once, thread parking | `std`'s futex arms | `pal/nitrox/futex.rs`: `libos::word::{wait, wake}` (A.2) |
 | `thread` | `thread/nitrox.rs`: each thread a `libos::thread::Detachable`, its stack 2 MiB unless asked otherwise, and 64 KiB at least, taken as touched; its run ends with its thread-locals' destructors and `rt::thread_cleanup`, as Hermit's does | `sleep` to the clock's tick; `yield_now` the kernel's; `available_parallelism` from `/proc/cpus` in the program's namespace; names `std`'s alone |
-| `fs` | `fs/nitrox.rs`: a path in the program's namespace, a relative one against `PWD` (`pal/nitrox/names.rs`). A file is read and written through `sys_io_submit`, 64 KiB at most a call by way of a thread's bounce buffer, a memory object kept for the thread's life; a write past its end grows it first. It is grown, cut and made exclusively by resolves of the path it was opened by, which it keeps (`TODO(file-resize-by-handle)`). A memory object, as the kernel's synthetic files are, is read as copied when opened; a directory opens, and is not read | `libos::fs`, `libfs`'s listing and copy, `librsproto`'s directory sessions; times from the parent's listing, on asking |
+| `fs` | `fs/nitrox.rs`: a path in the program's namespace, a relative one against `PWD` (`pal/nitrox/names.rs`). A file is read and written through `sys_io_submit`, 64 KiB at most a call by way of a thread's bounce buffer, a memory object kept for the thread's life; a write past its end grows it first. It is grown, cut and made exclusively by resolves of the path it was opened by, which it keeps; a cut's size is read back (`libfs::cut`), a failed write cut back to the length it had, and its own handle kept, so a file moved or replaced while open fails the write rather than follow its old name (`TODO(file-resize-by-handle)`). A memory object, as the kernel's synthetic files are, is read as copied when opened; a directory opens, and is not read | `libos::fs`, `libfs`'s listing and copy, `librsproto`'s directory sessions; times from the parent's listing, on asking |
 | `paths` | `paths/nitrox.rs`: the working directory is `PWD`, which `set_current_dir` sets to a directory it has found; `:` joins a list, as `PATH` reads | `std::env`'s copy of the environment; `temp_dir` is `TMPDIR`'s or `/tmp`, `home_dir` `HOME`'s, `current_exe` `Unsupported` |
 | `time` | `time/nitrox.rs`: `Instant`, and `SystemTime` | `libos::time::now`, the monotonic clock, and `libos::time::wall`; the epoch on a machine whose wall clock could not be read |
 | `alloc` | `alloc/nitrox.rs` | `libheap::Heap`, the engine every program's heap is |
@@ -87,8 +87,8 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | a spawned thread's run ends with them |
 | `random` | `random/nitrox.rs` | `libos::entropy`, the `/dev/entropy` the namespace binds; with none, `fill_bytes` panics and `HashMap`'s keys are addresses, as `unsupported`'s are |
 | `args`, `env` | `args/nitrox.rs`, `env/nitrox.rs` | the setup message's `argv` and environment, as strings (`libstream::setup::environment_strings`); `set_var` changes this copy |
-| `stdio` | `stdio/nitrox.rs`: raw bytes; stdin a message at a time from the channel the stage is fed, else a line at a time from its terminal (`ReadLine`, its newline put back, `Ctrl-D` its end); stdout and stderr a message a write | the stage's channels, through `libstream`'s `IpcPort`; a panic's message on stderr |
-| `io::is_terminal` | `io/is_terminal/nitrox.rs` | the setup message: stdin when it reads the terminal, stdout when the shell shows it; stderr and a file never |
+| `stdio` | `stdio/nitrox.rs`: raw bytes; stdin a message at a time from the channel the stage is fed, else a line at a time from its terminal (`ReadLine`, its newline put back, `Ctrl-D` its end, and a read `Ctrl-C` cut short read again, the stop being the shell's to ask); stdout and stderr a message a write | the stage's channels, through `libstream`'s `IpcPort`; a panic's message on stderr |
+| `io::is_terminal` | `io/is_terminal/nitrox.rs` | the setup message, kept at the start, so the question never waits on a read: stdin when it reads the terminal, stdout when the shell shows it; stderr and a file never |
 | `exit` | `libos::exit` | `std::process::exit`, and `main`'s return |
 
 Every other module takes `std`'s catch-all, `unsupported`: processes answer `Unsupported` until
@@ -150,9 +150,11 @@ ended during its run to a floor of 1000 each, which a lock that spun in place of
 
 The I/O ports run from `std_io.rs`, each matched line by line and required to end `0`. `std-files`
 makes, writes, reads, seeks, appends to, cuts and grows a file under `/system`, writes 300,000
-bytes, is refused `create_new` on a taken name, renames, copies, lists, states and removes.
-`std-stdin` reads a stream fed in three messages, then a terminal boot-probe plays until `Ctrl-D`,
-and says which of its streams is a terminal. `std-env` prints its arguments and environment and
+bytes and 100,000 more from past its end, is refused `create_new` on a taken name, renames,
+copies, lists, states and removes. `std-stdin` reads a stream fed in four messages, one empty,
+ended by its last message and then by its close; then a terminal boot-probe plays, one read cut
+short by `Ctrl-C`, until `Ctrl-D`, a thread asking meanwhile whether stdin is a terminal; and says
+which of its streams is a terminal. `std-env` prints its arguments and environment and
 moves through the working directory. `std-clock` sleeps 30 ms on an `Instant` and prints the wall
 clock, held within 5 s of boot-probe's. `std-random` runs twice, and must hash one string
 differently each time.

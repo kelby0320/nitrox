@@ -306,7 +306,8 @@ pub(super) fn a_process_ends_itself_crashed_test(root: Root<'_>, notify: Option<
 }
 
 /// **A process's first exit is its end**: a sibling that crashes once the exit has closed a handle
-/// it watches, while the exit closes the rest, does not change how its parent reads the end.
+/// it watches, while the exit frees what the rest held, does not change how its parent reads the
+/// end.
 pub(super) fn the_first_exit_is_the_end_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
     const WHAT: &[u8] = b"a process's first exit is its end, though a sibling crashes as it closes";
     let fail = |why: &[u8]| words::verdict_line(WHAT, Some(why));

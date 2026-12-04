@@ -122,6 +122,24 @@ mod tests {
         assert_eq!(big.code(), KError::TooLarge, "a size the wire cannot carry, refused before it resolves");
     }
 
+    /// **A create-new refuses a name a directory holds as it does a file's**, and a size change of
+    /// what is bound there but no file is `Unsupported`, as the kernel answers.
+    #[test]
+    fn a_create_new_refuses_a_directory_and_nothing_but_a_file_resizes() {
+        sys::reset();
+        let ns = Handle::<Namespace, NsMutable>::create().unwrap();
+        let _f: Handle<File, MapReadWrite> = block_on(create(&ns, "/d/f", 1, rw())).unwrap();
+        let taken = block_on(create_new::<_, MapReadWrite>(&ns, "/d", 0, rw())).err().map(|e| e.code());
+        assert_eq!(taken, Some(KError::AlreadyExists), "a directory");
+        let page = Handle::<crate::Memory, MapReadWrite>::create(4096).unwrap();
+        ns.bind("/m", &page).unwrap();
+        let resized = |verb: Resize| block_on(resize::<_, MapReadWrite>(verb, ns.as_ref(), "/m", 8, rw())).err();
+        assert_eq!(resized(Resize::CreateNew).map(|e| e.code()), Some(KError::AlreadyExists));
+        for verb in [Resize::Create, Resize::Grow, Resize::Truncate] {
+            assert_eq!(resized(verb).map(|e| e.code()), Some(KError::Unsupported), "{verb:?}");
+        }
+    }
+
     #[test]
     fn a_files_flush_is_its_flush_asked_again_while_its_mount_is_busy() {
         sys::reset();

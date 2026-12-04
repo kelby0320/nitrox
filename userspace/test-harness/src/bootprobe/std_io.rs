@@ -1,7 +1,7 @@
 //! `std`'s I/O: a program for each area, run as a stage, its every line matched, and its `0` exit
 //! required, so an area that answered `Unsupported`, which each program checks for, fails it.
 
-use super::std_programs::{Given, Ran, failed, run_given};
+use super::std_programs::{Given, INTERRUPT, Ran, failed, run_given};
 use super::*;
 use alloc::sync::Arc;
 use libkern::abi::EXIT_NORMAL;
@@ -43,8 +43,8 @@ fn judged(what: &[u8], ran: &Ran, want: &[u8]) -> bool {
     }
 }
 
-/// **`std::fs` makes, reads, writes, seeks, cuts, grows, renames, copies, lists, states and removes**
-/// files and directories under the working directory, and leaves nothing behind.
+/// **`std::fs` makes, reads, writes, seeks, cuts, grows, renames, copies, lists, states and
+/// removes** files and directories under the working directory, and leaves nothing behind.
 pub(super) fn std_files_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
     const WHAT: &[u8] = b"std's files: written, read, sought, cut, renamed, listed and removed";
     let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
@@ -57,12 +57,14 @@ pub(super) fn std_files_test(root: Root<'_>, notify: Option<&Handle<Notify, Only
         sought and written over: hello, FILE\n\
         appended, cut to 5 and grown to 4100\n\
         300000 bytes written, read back and stated\n\
+        a write past the end, at 70000, grew the file to 170000\n\
         create_new refused a taken name, and made a fresh one\n\
         renamed, and copied 300000 bytes\n\
         listed big.bin 300000\n\
         listed copy.bin 300000\n\
         listed fresh.txt 0\n\
         listed renamed.txt 4100\n\
+        listed sparse.bin 170000\n\
         listed sub/\n\
         stated a directory, and a file made within the hour\n\
         canonical: /system/std-files/copy.bin\n\
@@ -94,15 +96,18 @@ pub(super) fn std_stdin_test(root: Root<'_>, notify: Option<&Handle<Notify, Only
             return false;
         }
     }
-    let typed: &[&[u8]] = &[b"typed at a terminal", b"and a second line"];
-    let given = Given { terminal: Some(typed), shown: true, ..Given::default() };
-    let Some(ran) = run_to_zero(root, notify, started, &given) else {
+    let typed: &[&[u8]] = &[b"typed at a terminal", INTERRUPT, b"and a second line"];
+    let asked: &[u8] = b"asked while stdin was read: true\n";
+    let given = Given { terminal: Some(typed), shown: true, hold: Some(asked), ..Given::default() };
+    let at_terminal = ("/bin/std-stdin", &["std-stdin", "--ask-while-reading"][..], &Record::default());
+    let Some(ran) = run_to_zero(root, notify, at_terminal, &given) else {
         return words::verdict_line(WHAT, Some(b"not started, at a terminal"));
     };
-    if ran.reads != 3 {
-        return failed(WHAT, b"not a read for each line and one for Ctrl-D", &ran);
+    if ran.reads != 4 {
+        return failed(WHAT, b"not a read for each line, one cut short by Ctrl-C and one for Ctrl-D", &ran);
     }
-    let want: &[u8] = b"read 19 bytes: typed at a terminal\nread 17 bytes: and a second line\n\
+    let want: &[u8] = b"asked while stdin was read: true\n\
+        read 19 bytes: typed at a terminal\nread 17 bytes: and a second line\n\
         stdin is a terminal: true\nstdout is a terminal: true\n";
     judged(WHAT, &ran, want)
 }
@@ -160,8 +165,8 @@ fn seconds(out: &[u8]) -> Option<u64> {
     line.strip_suffix(" s since the epoch")?.parse().ok()
 }
 
-/// **`HashMap`'s keys come from the kernel's generator**: two runs hash one string differently, which
-/// keys taken from addresses, the same in every run, would not.
+/// **`HashMap`'s keys come from the kernel's generator**: two runs hash one string differently,
+/// which keys taken from addresses, the same in every run, would not.
 pub(super) fn std_random_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
     const WHAT: &[u8] = b"std's hash keys are random, from /dev/entropy";
     let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
