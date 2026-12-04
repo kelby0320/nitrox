@@ -1,0 +1,23 @@
+diff --git a/std/src/sys/random/mod.rs b/std/src/sys/random/mod.rs
+index fa3a518..0d9dff6 100644
+--- a/std/src/sys/random/mod.rs
++++ b/std/src/sys/random/mod.rs
+@@ -99,6 +99,10 @@ cfg_select! {
+         mod wasi;
+         pub use wasi::{fill_bytes, hashmap_random_keys};
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use nitrox::{fill_bytes, hashmap_random_keys};
++    }
+     target_os = "zkvm" => {
+         mod zkvm;
+         pub use zkvm::fill_bytes;
+@@ -107,7 +111,6 @@ cfg_select! {
+         all(target_family = "wasm", target_os = "unknown"),
+         target_os = "xous",
+         target_os = "vexos",
+-        target_os = "nitrox",
+     ) => {
+         // FIXME: finally remove std support for wasm32-unknown-unknown
+         // FIXME: add random data generation to xous

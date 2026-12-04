@@ -5,7 +5,7 @@ use libkern::Rights;
 use libkern::abi::HandleInfo;
 use libkern::error::KError;
 use libkern::handle::{KOBJ_FILE_OBJECT, KOBJ_MEMORY_OBJECT};
-use libos::{CanLookup, File, Handle, MapRead, MapReadWrite, Namespace, Ref, block_on, fs};
+use libos::{CanLookup, File, Handle, MapRead, MapReadWrite, Memory, Namespace, Ref, block_on, fs};
 use librsproto::namespace::RENAME_REPLACE;
 
 use crate::tree::remove_entry;
@@ -23,6 +23,8 @@ pub enum FileError {
     TooLarge,
     /// A [`rename_path`] across filesystems; the caller falls back to [`copy`] + unlink.
     CrossDevice,
+    /// A file held open was moved or replaced: a resize of its path left it as it was.
+    Moved,
     /// A syscall failed; the payload is its negative return.
     Io(i32),
 }
@@ -122,10 +124,23 @@ fn open_sized<M: CanLookup>(
     existing: Option<u64>,
 ) -> Result<Handle<File, MapReadWrite>, FileError> {
     if existing.is_some_and(|len| len > size) {
-        let shrunk: Handle<File, MapReadWrite> = block_on(fs::truncate(ns, path, size, rw())).map_err(io)?;
-        return if stated(&shrunk) == Some(size) { Ok(shrunk) } else { Err(FileError::TruncateFailed) };
+        return cut(ns, path, size, rw());
     }
     block_on(fs::create(ns, path, size, rw())).map_err(io)
+}
+
+/// **The file at `path`, shrunk to `size` if it is longer, its size read back**: a server serves a
+/// truncate it could not finish as the file as it now is, so a cut that left the file longer is
+/// [`FileError::TruncateFailed`], not a file whose old tail a write would keep. `rights` needs
+/// `INSPECT`, by which the size is read.
+pub fn cut<'a, M: CanLookup + 'a, F>(
+    ns: impl Into<Ref<'a, Namespace, M>>,
+    path: &str,
+    size: u64,
+    rights: Rights,
+) -> Result<Handle<File, F>, FileError> {
+    let shrunk: Handle<File, F> = block_on(fs::truncate(ns, path, size, rights)).map_err(io)?;
+    if stated(&shrunk).is_some_and(|now| now <= size) { Ok(shrunk) } else { Err(FileError::TruncateFailed) }
 }
 
 /// **Copy `size` bytes a window at a time**, each window's pages let go once it is on the device,
@@ -145,6 +160,58 @@ pub(crate) fn copy_windows(
         at += n;
     }
     block_on(fs::flush(dst)).map_err(io)
+}
+
+/// **Grow or cut `file`, open at `path`, to `size`**, by a resolve of the path, its size read back.
+/// **`file` is kept**, the object resized in place, unless it had no blocks or is left none, as a
+/// FAT file is then another object, and `file` becomes the resolve's. One the resize left as it was
+/// is a file moved or replaced while open, [`FileError::Moved`]: a later write must not follow its
+/// old name to whatever is there now (`TODO(file-resize-by-handle)`).
+pub fn resize<'a, M: CanLookup + 'a>(
+    ns: impl Into<Ref<'a, Namespace, M>>,
+    path: &str,
+    file: &mut Handle<File, MapReadWrite>,
+    size: u64,
+) -> Result<(), FileError> {
+    let ns = ns.into();
+    let now = stated(file).ok_or(FileError::NotFound)?;
+    let resized = match size {
+        _ if size > now => block_on(fs::grow(ns, path, size, rw())).map_err(io)?,
+        _ if size < now => cut(ns, path, size, rw())?,
+        _ => return Ok(()),
+    };
+    match stated(file) {
+        Some(is) if is == size => Ok(()),
+        _ if now == 0 || size == 0 => {
+            *file = resized;
+            Ok(())
+        }
+        _ => Err(FileError::Moved),
+    }
+}
+
+/// **Write `len` bytes of `buf` to `file`, open at `path`, from `at`**, [`resize`]d first if it
+/// ends short of where the write does, and cut back to the length it had if the write then fails:
+/// how many it wrote.
+pub fn write_at<'a, M: CanLookup + 'a>(
+    ns: impl Into<Ref<'a, Namespace, M>>,
+    path: &str,
+    file: &mut Handle<File, MapReadWrite>,
+    buf: &Handle<Memory, MapReadWrite>,
+    at: u64,
+    len: u64,
+) -> Result<usize, FileError> {
+    let ns = ns.into();
+    let (was, end) = (stated(file).ok_or(FileError::NotFound)?, at.checked_add(len).ok_or(FileError::TooLarge)?);
+    if end > was {
+        resize(ns, path, file, end)?;
+    }
+    block_on(file.write(buf, 0, at, len)).map_err(|e| {
+        if end > was {
+            let _ = resize(ns, path, file, was);
+        }
+        io(e)
+    })
 }
 
 /// Read the whole file at `path`.

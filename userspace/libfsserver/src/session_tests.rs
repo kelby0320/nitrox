@@ -24,6 +24,8 @@ pub(crate) struct Spy {
     pub(crate) renames: bool,
     /// What a walk to a directory fails with, whatever the path.
     pub(crate) walk: Option<FsError>,
+    /// What a create answers: whether it made the entry; `None` finds no parent.
+    pub(crate) made: Option<bool>,
 }
 
 pub(crate) struct Never;
@@ -85,8 +87,9 @@ impl Volume for Spy {
         self.log("read_range", std::format!("{} {len}", path.len()).as_bytes());
         if self.file { Ok(len) } else { Err(FsError::NotFound) }
     }
-    fn create_file(&self, _: &[u8], _: &[u8], _: i64) -> Result<(), FsError> {
-        Err(FsError::NotFound)
+    fn create_file(&self, _: &[u8], name: &[u8], _: i64) -> Result<bool, FsError> {
+        self.log("create", name);
+        self.made.ok_or(FsError::NotFound)
     }
     fn grow_file(&self, path: &[u8], size: usize, _: i64) -> Result<u64, FsError> {
         self.log("grow", std::format!("{} {size}", path.len()).as_bytes());

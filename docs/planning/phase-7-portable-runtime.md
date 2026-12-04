@@ -6,7 +6,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
-Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built.**
+Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built; C 2026-12-03; D.1 to D.5
+2026-12-04.**
 
 ---
 
@@ -266,7 +267,7 @@ session's and application's from named members. The maintainer's call:
   `no_threads` ones refuse to compile). So `nitrox` joins the futex arms now, over A.2's calls
   through libos, and the thread-local guard arm Hermit's and Xous's share; C.2 and C.3 keep their
   gates. The allocator is `libheap::Heap`, an I/O error a `KError`'s code, and randomness `std`'s
-  `unsupported` arm until D.5 (`TODO(std-random)`).
+  `unsupported` arm until D.5 (`TODO(std-random)`, which D.5 resolved).
 - **The five crates are copied into the toolchain** by `cargo xtask toolchain`, and the stamp
   covers them. Their `rustc-dep-of-std` feature takes `core` and `alloc` through
   `rustc-std-workspace-*`, which userspace's workspace patches to two stand-ins of its own, so no
@@ -364,6 +365,17 @@ session's and application's from named members. The maintainer's call:
   listed; args and env as sent; `Instant` moving forward and `SystemTime` near the clock's; a child
   spawned, its output read and its exit code waited on, two children at once from two threads. The
   gate matches each line, and an area answering `Unsupported` must fail its program.
+
+**D.1 to D.5 built 2026-12-04** ([`toolchain.md`](../architecture/toolchain.md)); D.6 is a PR of its own
+(the maintainer's call). Where they depart:
+- **`create_new` is exclusive in the protocol** (the maintainer's call): `RESOLVE_OP_CREATE_NEW`,
+  which `libfsserver` refuses on a taken name.
+- **A file is read and written through `sys_io_submit`**, not the file-backed mapping, by way of a
+  64 KiB bounce buffer a thread; it is grown and cut by its path, which it keeps
+  (`TODO(file-resize-by-handle)`).
+- **A file's time comes from its parent's listing**, read when asked.
+- **The gate plays a terminal**, a channel whose `ReadLine`s boot-probe answers, as test images have
+  none to type at.
 
 ## Part E — The shell meets ported programs
 

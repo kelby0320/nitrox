@@ -204,6 +204,40 @@ fn a_shrink_that_did_not_happen_is_refused() {
     }
 }
 
+/// **A cut is read back**: one the server did not make is refused, one it made is the file, and one
+/// past the file's end leaves it as it was.
+#[test]
+fn a_cut_is_read_back() {
+    let ns = fresh();
+    let rights = Rights::MAP_READ | Rights::MAP_WRITE | Rights::INSPECT;
+    let size = |h: Handle<File, MapReadWrite>| h.stat().unwrap().size;
+    put(&ns, "/f", b"a file longer than five bytes");
+    mock::ignore_next_truncate();
+    assert_eq!(cut::<_, MapReadWrite>(&ns, "/f", 5, rights).err(), Some(FileError::TruncateFailed));
+    assert_eq!(cut(&ns, "/f", 5, rights).map(size), Ok(5));
+    assert_eq!(cut(&ns, "/f", 50, rights).map(size), Ok(5), "a cut never grows");
+}
+
+/// **A write past the end grows its file and lands there; one that fails is cut back**, and a file
+/// replaced at its name while open refuses one, as it would grow the other file.
+#[test]
+fn a_write_grows_its_file_is_cut_back_when_it_fails_and_refuses_a_moved_one() {
+    let ns = fresh();
+    let rights = Rights::MAP_READ | Rights::MAP_WRITE | Rights::INSPECT;
+    let buf = Handle::<libos::Memory, MapReadWrite>::create(4096).unwrap();
+    buf.map(4096).unwrap().write_from(0, b"abcdefghij").unwrap();
+    let mut f: Handle<File, MapReadWrite> = block_on(fs::create(&ns, "/f", 0, rights)).unwrap();
+    assert_eq!(write_at(&ns, "/f", &mut f, &buf, 4, 6), Ok(6));
+    assert_eq!(f.stat().unwrap().size, 10, "grown to where the write ends");
+    mock::fail_next_submit(libkern::KError::IoError as i32);
+    assert_eq!(write_at(&ns, "/f", &mut f, &buf, 10, 6), Err(FileError::Io(libkern::KError::IoError as i32)));
+    assert_eq!(f.stat().unwrap().size, 10, "cut back to the length it had");
+    block_on(fs::rename(&ns, "/f", "/g", 0)).unwrap();
+    let _put_there: Handle<File, MapReadWrite> = block_on(fs::create(&ns, "/f", 0, rights)).unwrap();
+    assert_eq!(write_at(&ns, "/f", &mut f, &buf, 10, 6), Err(FileError::Moved));
+    assert_eq!(f.stat().unwrap().size, 10, "the open file is as it was");
+}
+
 #[test]
 fn nothing_is_left_open_or_mapped() {
     let ns = fresh();

@@ -147,6 +147,12 @@ pub(super) fn sys_process_exit(status: i32, kind: u64) -> KError {
         k if k == ExitKind::Crashed as u64 => ExitKind::Crashed,
         _ => return KError::InvalidArgument,
     };
+    let status = ExitStatus { kind: kind as u32, code: status };
+    // **Claimed before anything closes**: a sibling that sees a handle go and exits itself finds
+    // the process ending with this status, which `begin_ending` keeps against every later one.
+    if let Some(process) = crate::sched::current_process() {
+        process.begin_ending(status);
+    }
     // **Close our own handles here, in syscall context**: `exit_process` holds `SCHED` and never
     // returns, so nothing may drop there. This makes `PeerClosed` prompt; the reaper closes the pid
     // again for whatever a sibling installed meanwhile.
@@ -154,7 +160,7 @@ pub(super) fn sys_process_exit(status: i32, kind: u64) -> KError {
         let n = crate::handle::global::close_all_owned_by(pid);
         crate::sched::EXIT_CLOSED.fetch_add(n as u64, core::sync::atomic::Ordering::Relaxed);
     }
-    crate::sched::exit_process(ExitStatus { kind: kind as u32, code: status })
+    crate::sched::exit_process(status)
 }
 
 /// `sys_process_terminate(process)` — **ask** a process to exit (§11h).

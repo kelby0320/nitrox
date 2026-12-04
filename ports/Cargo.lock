@@ -3,6 +3,18 @@
 version = 4
 
 [[package]]
+name = "std-clock"
+version = "0.1.0"
+
+[[package]]
+name = "std-env"
+version = "0.1.0"
+
+[[package]]
+name = "std-files"
+version = "0.1.0"
+
+[[package]]
 name = "std-hello"
 version = "0.1.0"
 
@@ -12,6 +24,14 @@ version = "0.1.0"
 
 [[package]]
 name = "std-panic"
+version = "0.1.0"
+
+[[package]]
+name = "std-random"
+version = "0.1.0"
+
+[[package]]
+name = "std-stdin"
 version = "0.1.0"
 
 [[package]]

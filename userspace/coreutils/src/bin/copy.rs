@@ -172,6 +172,7 @@ fn describe(src: &str, dst: &str, e: FileError) -> String {
         FileError::TooLarge => ": file is too large to copy in one mapping\n",
         // Cannot arise (`copy` never renames); named so a new `FileError` still breaks this match.
         FileError::CrossDevice => ": destination is on a different filesystem\n",
+        FileError::Moved => ": destination was moved while it was copied\n",
         FileError::Io(_) => ": I/O error\n",
     });
     s

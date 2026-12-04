@@ -8,15 +8,17 @@
 //! what the types say.
 
 use libkern::{
-    IoResult, RESOLVE_OP_CREATE, RESOLVE_OP_FLUSH, RESOLVE_OP_GROW, RESOLVE_OP_HELD, RESOLVE_OP_RENAME,
-    RESOLVE_OP_TRUNCATE, ResolveOp,
+    IoResult, RESOLVE_OP_CREATE, RESOLVE_OP_CREATE_NEW, RESOLVE_OP_FLUSH, RESOLVE_OP_GROW, RESOLVE_OP_HELD,
+    RESOLVE_OP_RENAME, RESOLVE_OP_TRUNCATE, ResolveOp,
 };
 
-/// The three file verbs that resolve a path to a file of a size: what each does to the size.
+/// The file verbs that resolve a path to a file of a size: what each does to the size.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Resize {
     /// Make the file, then grow it to the size.
     Create,
+    /// Make the file, refused `AlreadyExists` if the name is taken, then grow it to the size.
+    CreateNew,
     /// Grow an existing file to at least the size.
     Grow,
     /// Shrink an existing file to the size.
@@ -48,6 +50,7 @@ impl Resolve<'_> {
             Resolve::Size(verb, size) => {
                 let verb = match verb {
                     Resize::Create => RESOLVE_OP_CREATE,
+                    Resize::CreateNew => RESOLVE_OP_CREATE_NEW,
                     Resize::Grow => RESOLVE_OP_GROW,
                     Resize::Truncate => RESOLVE_OP_TRUNCATE,
                 };

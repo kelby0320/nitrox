@@ -364,7 +364,7 @@ fn a_control_character_in_an_existing_name_is_still_opened_and_replaced() {
     img.0.borrow_mut()[at + 9] = b'\t';
     crate::test_support::assert_e2fsck_clean(&img.0.borrow(), "tab-name");
     let made = vol.map_file(b"/d/a\tb", &mut [BlockRun::default(); 4]).unwrap().id;
-    assert_eq!(vol.create_file(b"/d", b"a\tb", NOW), Ok(()), "a create finds it");
+    assert_eq!(vol.create_file(b"/d", b"a\tb", NOW), Ok(false), "a create finds it");
     assert_eq!(vol.rename_path(b"/d/f", b"/d/a\tb", true, NOW), Ok(Some(made)), "a rename replaces it");
     assert_eq!(vol.create_file(b"/d", b"c\td", NOW), Err(FsError::Unsupported), "a new one is refused");
 }
@@ -430,7 +430,7 @@ fn an_extent_over_metadata_is_never_mapped_or_freed() {
             }),
             ("truncated", |v| v.truncate_file(b"/d/x", 0, NOW).map(drop)),
             ("grown over, past its size", |v| v.grow_file(b"/d/x", 9000, NOW).map(drop)),
-            ("a directory grown over, past its size", |v| v.create_file(b"/e", &[b'4'; 250], NOW)),
+            ("a directory grown over, past its size", |v| v.create_file(b"/e", &[b'4'; 250], NOW).map(drop)),
         ];
         for (how, way) in ways {
             let img = fresh();

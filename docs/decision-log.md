@@ -39634,3 +39634,85 @@ yielded in place of waiting passed every check and counted 1 wait**, which the f
 backed on touch; an unmap's reservation, controlled by counting every page; the yield's number;
 libos's `Detachable` in both orders, its entry, a failed wait and a refused thread, each of three
 controls failing) and boot-probe.
+
+## 2026-12-04 — Phase 7 Part D.1 to D.5: `std`'s files, stdin, environment, clock and randomness
+
+**The maintainer's calls, for the whole of Part D**: a child's exit is found by the pid its handle's
+stat reports, for D.6; `OpenOptions::create_new` is exclusive in the protocol, not a look then a
+create; the `std::os::nitrox` extension that hands a child a narrower namespace (call 6) is deferred;
+and **Part D is two PRs**, D.1 to D.5 first and D.6, processes and the kernel's change, second.
+
+**An exclusive create is a resolve of its own**, `RESOLVE_OP_CREATE_NEW`, code 7, which the kernel
+forwards with `RESOLVE_EXCLUSIVE` beside `RESOLVE_CREATE`. **The create itself is the look**:
+`Volume::create_file` says whether it made the entry, and `libfsserver`'s `apply_size` refuses a
+create-new that made nothing, `AlreadyExists`, whatever entry holds the name, and the mount's root.
+Such a resolve never opens a directory session, which a name a directory holds would otherwise get.
+Rejected: a lookup then a create, as two programs making one lock file would both succeed; and a
+look of its own in the server, which the PR review found answered a symlink `NotFound` and never ran
+for a directory, as the server opened it first. **A size change resizes only what a filesystem's
+server holds**: on a name a direct binding or a kernel server holds, the kernel refuses a
+create-new `AlreadyExists` and every other size change `Unsupported`, where it had resolved the
+object unchanged; libos's model does the same. A create-new whose grow fails leaves the file it
+made (`TODO(create-grow-undo)`).
+
+**A `std` file is read and written through `sys_io_submit`**, the page cache's `Read` and `Write`
+(pre-Phase-7 E.8), by way of a bounce buffer: a 64 KiB memory object a thread, made at its first file
+I/O and kept for its life, so a program that opens thousands of files, as ripgrep does, maps one
+buffer a thread rather than one a file, each unmapped with a shootdown. **A write past the end grows
+the file first, by a resolve of its path**, as only a resolve resizes a file, and the write that then
+fails cuts it back; the file keeps the path it was opened by (`libfs::write_at` and `resize`). **It
+keeps its own handle**, the object resized in place, and takes the resolve's only where it had no
+blocks or is left none, as a FAT file is then another object. One the resize left as it was is a
+file moved or replaced while open, `FileError::Moved`, rather than a handle to whatever the old name
+names now; the file there has been grown or cut (`TODO(file-resize-by-handle)`). **A cut's size is
+read back** (`libfs::cut`), as a server serves a truncate it could not finish as the file as it is.
+Rejected: mapping the file to copy in and out, which maps and unmaps a window for every read. A
+memory object, the kernel's synthetic files, is copied when opened and read as it is, padding and
+all; a directory opens, as on Unix, and is not read. **Metadata** is a lookup's stat: a file's size,
+a directory a session's channel or a namespace path with bindings under it. **Times come from the
+parent's listing**, read when `modified` is asked, as no call states one name; a directory read
+lists each entry's whole, with the bindings under it.
+
+**stdin reads the raw bytes the stage is fed**, a message at a time, and with none, **its terminal a
+line at a time**, `ReadLine` with the newline put back and `Ctrl-D` the end. A read `Ctrl-C` cuts
+short, answered empty after an `Interrupt`, is read again: the stop is the shell's to ask, and the
+runtime thread's to do. `is_terminal` answers from the setup message, kept at the start so the
+question never waits on a read: stdin when it reads the terminal, stdout when the shell shows it.
+
+**The working directory is `PWD`**, the environment's, which every relative path resolves against
+(`librsproto::path::resolve`) and `set_current_dir` sets, once it finds a directory there: one
+source of truth, as the 2026-07-20 entry has it. `:` joins a list of paths, as `std`'s copy of
+`PATH` reads. **`SystemTime` is the wall clock's**, the epoch on a machine whose clock could not be
+read, as one with none reads. **`HashMap`'s keys and `fill_bytes` read `/dev/entropy`** through the
+namespace; with no generator there, `fill_bytes` panics and the keys come from addresses, as `std`'s
+`unsupported` arm's do. Patch 0003's `TODO(std-random)` was dropped and 0013 cut against it, as
+`check-deferrals` reads every line a patch adds.
+
+**The gate is boot-probe's**: five test ports, each run as a stage, matched line by line and held to
+a `0` exit. `std-files` makes, writes, reads, seeks, appends, cuts and grows a file, writes 300,000
+bytes and 100,000 from past its end, is refused `create_new`, renames, copies, lists, states and
+removes. `std-stdin` reads a stream fed in four messages, one empty, ended by its last message and by
+its close; then a terminal boot-probe plays, one read cut short by `Ctrl-C`, a thread asking while
+it reads whether stdin is a terminal; and says which of its streams is a terminal. `std-env` reads its arguments and environment and moves through the working
+directory. `std-clock` sleeps 30 ms on an `Instant`, and its wall clock is held within 5 s of
+boot-probe's. `std-random` runs twice and must hash one string differently. **Each test failed
+under its own mutation**, all in one boot: a create-new that is not exclusive, stdin never a
+terminal, a terminal line without its newline, a `chdir` into a file, `SystemTime` at the epoch, and
+keys from addresses.
+
+**A process's first exit is now its end, whatever a sibling does as it closes.** The gates found it:
+on one boot in about twenty, `std-random` returned `0` and its parent read it crashed. A `std`
+program's runtime thread ends the process crashed when its wait on the notification queue fails,
+and `sys_process_exit` closed the process's handles, the queue's among them, before it recorded the
+status it ended with. In that window a sibling's exit could record first, as a vCPU the host
+descheduled mid-sweep lets it. The status is now claimed before any handle closes, by the same
+first-wins `begin_ending`; the spec already promised the first's status to a racing second exit.
+boot-probe's `the_first_exit_is_the_end_test` has a sibling crash once the exit has closed a handle
+it watches, the process holding fewer handles than a sweep takes at once, two of them 16 MiB memory
+objects: the exit closes them all together and then frees their frames, and the crash's own sweep
+finds nothing left, so it comes while they are freed. It first held 512 timers, and passed the
+unfixed kernel unless a probe delay widened the window (the PR review's catch); as it is, it failed
+the unfixed kernel in both boots tried, with no probe.
+
+**Held by** host tests (both servers' exclusive create, each failing without the check; the kernel
+reading the code and forwarding its flags; libos's `create_new` over its model) and boot-probe.

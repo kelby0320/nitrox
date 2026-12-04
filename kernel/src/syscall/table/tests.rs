@@ -896,6 +896,7 @@ fn a_resolve_op_is_read_whole_and_refuses_what_its_code_does_not_use() {
     assert!(matches!(Resolve::read(0), Ok(Resolve::Plain)));
     let sized = |code| ResolveOp { size: 9, ..op(code) };
     assert!(matches!(read(sized(RESOLVE_OP_CREATE)), Ok(Resolve::Size(9, SizeChange::Create))));
+    assert!(matches!(read(sized(RESOLVE_OP_CREATE_NEW)), Ok(Resolve::Size(9, SizeChange::CreateNew))));
     assert!(matches!(read(sized(RESOLVE_OP_GROW)), Ok(Resolve::Size(9, SizeChange::Grow))));
     assert!(matches!(read(sized(RESOLVE_OP_TRUNCATE)), Ok(Resolve::Size(9, SizeChange::Truncate))));
     let rename = ResolveOp { flags: 1, dest_ptr: 0x40, dest_len: 3, ..op(RESOLVE_OP_RENAME) };
@@ -913,6 +914,7 @@ fn a_resolve_op_is_read_whole_and_refuses_what_its_code_does_not_use() {
         (RESOLVE_OP_CREATE, sizes),
         (RESOLVE_OP_GROW, sizes),
         (RESOLVE_OP_TRUNCATE, sizes),
+        (RESOLVE_OP_CREATE_NEW, sizes),
         (RESOLVE_OP_RENAME, [true, false, true, true]),
         (RESOLVE_OP_FLUSH, [false; 4]),
         (RESOLVE_OP_HELD, [false; 4]),
@@ -923,7 +925,7 @@ fn a_resolve_op_is_read_whole_and_refuses_what_its_code_does_not_use() {
             assert_eq!(refused.err(), Some(KError::InvalidArgument), "code {code}, {stray:?}");
         }
     }
-    for unknown in [0, 7] {
+    for unknown in [0, 8] {
         assert_eq!(read(op(unknown)).err(), Some(KError::InvalidArgument), "code {unknown}");
     }
 }

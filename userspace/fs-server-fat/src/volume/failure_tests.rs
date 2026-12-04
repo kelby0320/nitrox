@@ -114,7 +114,7 @@ fn a_directory_grown_and_stopped_at_any_write_loses_no_cluster() {
         fat.create_file(b"/D", format!("F{i:03}.TXT").as_bytes(), NOW).unwrap();
     }
     let base = Rc::new(std::fs::read(&img).unwrap());
-    each_write_failing(&base, "a new name", 1, |fat| fat.create_file(b"/D", b"NEW.TXT", NOW));
+    each_write_failing(&base, "a new name", 1, |fat| fat.create_file(b"/D", b"NEW.TXT", NOW).map(drop));
 }
 
 /// **A rename stopped at any write leaves the file under a name**: undone where its undo can be
@@ -283,7 +283,7 @@ fn every_change_stopped_at_any_write_leaves_a_clean_volume() {
     let base = Rc::new(std::fs::read(&img).unwrap());
     let _ = std::fs::remove_file(&img);
     let root = |fat: &Fat<Failing>| fat.resolve_dir(b"/");
-    each_write_failing(&base, "a create", 0, |fat| fat.create_file(b"/", b"a file with a long name", NOW));
+    each_write_failing(&base, "a create", 0, |fat| fat.create_file(b"/", b"a file with a long name", NOW).map(drop));
     each_write_failing(&base, "a mkdir", 1, |fat| fat.mkdir_at(root(fat)?, b"a directory", NOW));
     each_write_failing(&base, "an rmdir", -1, |fat| fat.rmdir_at(root(fat)?, b"EMPTY", NOW, drop));
     each_write_failing(&base, "an unlink", -10, |fat| {
@@ -315,7 +315,7 @@ fn a_mount_that_finds_its_filesystem_corrupt_refuses_every_change_after() {
         assert_eq!(disk.writes.get(), writes, "{what}: nothing more written");
         assert_eq!(fat.was_left_clean(), Ok(false), "{what}: left marked for a check");
         let again = Fat::new(&disk.image);
-        assert_eq!(again.create_file(b"/", b"after.txt", NOW), Ok(()), "{what}: the next mount");
+        assert_eq!(again.create_file(b"/", b"after.txt", NOW), Ok(true), "{what}: the next mount");
     };
 
     let both = (1..32).find_map(|n| {
@@ -352,7 +352,7 @@ fn a_mount_that_finds_its_filesystem_corrupt_refuses_every_change_after() {
     let fat = Fat::new(&disk);
     fat.mark_mounted().unwrap();
     assert_eq!(fat.create_file(b"/", b"x", NOW), Err(FsError::Io), "the change's first write refused");
-    assert_eq!(fat.create_file(b"/", b"y", NOW), Ok(()), "and the next change made");
+    assert_eq!(fat.create_file(b"/", b"y", NOW), Ok(true), "and the next change made");
     assert!(!Volume::refusing_changes(&fat));
 }
 

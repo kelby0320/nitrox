@@ -1165,3 +1165,17 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-03	481	d1fcc282	15	architecture	optional	demonstrated	fixed	35c9e916	the message claimed the reservation, which only the addr_space test shows (its control fails Some(4) vs Some(1)); now says what this assertion holds
 2026-12-03	481	d1fcc282	16	architecture	optional	demonstrated	fixed	35c9e916	reproduced (SpinLock does not mask; SFMASK clears IF on syscall entry); ANONYMOUS_MAX's doc and the decision log say masked as a syscall runs
 2026-12-03	481	d1fcc282	17	rules-and-docs	optional	demonstrated	fixed	35c9e916	the thread_local row says a spawned thread's run ends with the destructors
+2026-12-04	482	94a51566	1	logic+error-paths+architecture	blocking	demonstrated	fixed	f78bde2c	reproduced through State::forwarded (a session, not an error); directory_open passes an exclusive create by and create_file says whether it made the entry; server test fails without either
+2026-12-04	482	94a51566	2	logic+error-paths+architecture	worth-fixing	demonstrated	fixed	f78bde2c	reproduced by a kernel host test (status 0 on a direct binding); resolved_here/refused_here refuse size changes on direct bindings and kernel servers; the mock answers the same
+2026-12-04	482	94a51566	3	logic+error-paths	worth-fixing	demonstrated	fixed	f78bde2c	libfs::cut reads a truncate's size back and std calls it; control: cut without the read-back passes a truncate the mock ignored
+2026-12-04	482	94a51566	4	logic	worth-fixing	demonstrated	fixed	f78bde2c	is_terminal reads FED set at start; control boot: with the STDIN lock a thread asking during a held read hung the terminal run
+2026-12-04	482	94a51566	5	error-paths	worth-fixing	demonstrated	fixed	f78bde2c	read_line notes the Interrupt and reads again; control boot: without it the played terminal's Ctrl-C printed read 0 bytes
+2026-12-04	482	94a51566	6	tests	worth-fixing	unverified	fixed	f78bde2c	confirmed: 512 timers passed the unfixed kernel; reworked to one sweep batch with two 16 MiB objects; failed the unfixed kernel 2/2 boots with no probe
+2026-12-04	482	94a51566	7	logic+architecture	optional	demonstrated	fixed	f78bde2c	named() gone: create_file reports whether it made the entry, any kind; Spy test of an entry of another kind and the mount root fails without the check
+2026-12-04	482	94a51566	8	error-paths	optional	demonstrated	deferred		TODO(create-grow-undo): removing the file needs File::Forget the resolve's pure core cannot send; std creates at size 0
+2026-12-04	482	94a51566	9	error-paths	optional	unverified	fixed	f78bde2c	libfs::write_at cuts back a failed write's grow; control over the mock (fail_next_submit) leaves 16 bytes without it
+2026-12-04	482	94a51566	10	architecture	optional	demonstrated	fixed	f78bde2c	libfs::resize keeps the file's own handle and answers Moved; control: the old always-take-the-resolve's rule wrote into the file put at the name; TODO entry corrected
+2026-12-04	482	94a51566	11	tests	optional	demonstrated	fixed	f78bde2c	std-files writes 100000 bytes from 70000 past the end; control boot: a write_at that grows only at or before the end fails it
+2026-12-04	482	94a51566	12	tests	optional	unverified	fixed	f78bde2c	mock create-new refuses a directory (bindings under the path); libos test fails without it
+2026-12-04	482	94a51566	13	rules-and-docs	optional	demonstrated	fixed	f78bde2c	SAFETY comments on std-env's set_var and remove_var
+2026-12-04	482	94a51566	14	rules-and-docs	optional	demonstrated	fixed	f78bde2c	the plan's B.2 note says D.5 resolved TODO(std-random)

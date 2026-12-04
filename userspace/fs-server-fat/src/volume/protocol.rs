@@ -46,7 +46,7 @@ impl<R: BlockReader + BlockWriter> Volume for Fat<'_, R> {
         Fat::read_file_range(self, path, offset, len, out)
     }
 
-    fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<(), FsError> {
+    fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<bool, FsError> {
         Fat::create_file(self, parent, name, now)
     }
 

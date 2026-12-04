@@ -30,7 +30,7 @@ fn an_unmount_records_clean_only_what_was_found_clean_and_never_failed() {
     }
     type Change = fn(&Ext4<'_, Failing>) -> Result<(), FsError>;
     let changes: [(&str, Change, FsError); 2] = [
-        ("a create the device refused", |v| v.create_file(b"/system", b"made", NOW), FsError::Io),
+        ("a create the device refused", |v| v.create_file(b"/system", b"made", NOW).map(drop), FsError::Io),
         (
             "a truncate over metadata",
             |v| v.truncate_file(b"/system/current-generation", 0, NOW).map(drop),
@@ -121,7 +121,7 @@ fn base() -> (Vec<u8>, Ids) {
 /// Every change a client can make.
 fn changes() -> [(&'static str, Op); 11] {
     [
-        ("create", |v, _| v.create_file(b"/d", b"made", NOW)),
+        ("create", |v, _| v.create_file(b"/d", b"made", NOW).map(drop)),
         ("grow", |v, _| v.grow_file(b"/d/f", 20000, NOW).map(drop)),
         ("truncate", |v, _| v.truncate_file(b"/d/f", 100, NOW).map(drop)),
         ("mkdir", |v, i| v.mkdir_at(i.d, b"made", NOW)),

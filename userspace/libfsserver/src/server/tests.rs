@@ -234,6 +234,53 @@ fn a_resolve_whose_walk_fails_is_answered_with_the_failure() {
     assert!(!decode(take(&kernel).0.payload()).unwrap().is_error(), "the file, served");
 }
 
+/// A resolve of `/f` with `flags`, `size` after its suffix, as the kernel forwards a size change.
+fn sized(id: u64, flags: u32, size: u32) -> Vec<u8> {
+    let mut body = [0u8; 64];
+    let n = resolve_request(&mut body, 0, flags, b"f").unwrap();
+    body[n..n + 4].copy_from_slice(&size.to_le_bytes());
+    let mut req = [0u8; 128];
+    let len = encode(&mut req, OP_NS_RESOLVE, id, 0, &body[..n + 4], 0).unwrap();
+    req[..len].to_vec()
+}
+
+/// **An exclusive create of a name a directory holds is refused**, not answered with the directory
+/// opened; a create that is not exclusive opens it, as a lookup does.
+#[test]
+fn an_exclusive_create_of_a_directory_is_refused_and_opens_nothing() {
+    use librsproto::namespace::{RESOLVE_CREATE, RESOLVE_EXCLUSIVE, RESOLVE_GROW};
+    let vol = Spy { made: Some(false), ..Spy::default() };
+    let (serve_end, kernel) = pair();
+    let dev = own::<Resource, ReadWrite>(mock::device());
+    let mut s = state(serve_end, dev.as_ref(), None);
+    let create = RESOLVE_FILE_LAZY | RESOLVE_GROW | RESOLVE_CREATE;
+    s.forwarded(&vol, &sized(9, create | RESOLVE_EXCLUSIVE, 0));
+    let (msg, brought) = take(&kernel);
+    assert_eq!(error_of(&msg), (9, OP_NS_RESOLVE, KError::AlreadyExists.as_i32()));
+    assert!(brought.is_empty(), "no session was opened");
+    s.forwarded(&vol, &sized(10, create, 0));
+    let (msg, brought) = take(&kernel);
+    assert!(!decode(msg.payload()).unwrap().is_error() && brought.len() == 1, "a create opens the directory");
+}
+
+/// **An exclusive create is refused whatever entry holds the name**, one neither a file nor a
+/// directory as well as either, and the mount's root; one that made its file goes on to grow it.
+#[test]
+fn an_exclusive_create_is_refused_whatever_holds_the_name() {
+    use librsproto::namespace::{RESOLVE_CREATE, RESOLVE_EXCLUSIVE, RESOLVE_GROW};
+    let exclusive = RESOLVE_FILE_LAZY | RESOLVE_GROW | RESOLVE_CREATE | RESOLVE_EXCLUSIVE;
+    let neither = Spy { made: Some(false), walk: Some(FsError::NotFound), ..Spy::default() };
+    assert_eq!(apply_size(&neither, &sized(1, exclusive, 0), 0), Err(FsError::Exists), "an entry of another kind");
+    let mut body = [0u8; 64];
+    let n = resolve_request(&mut body, 0, exclusive, b"").unwrap();
+    let mut root = [0u8; 128];
+    let len = encode(&mut root, OP_NS_RESOLVE, 2, 0, &[&body[..n], &[0u8; 4][..]].concat(), 0).unwrap();
+    let made = Spy { made: Some(true), ..Spy::default() };
+    assert_eq!(apply_size(&made, &root[..len], 0), Err(FsError::Exists), "the mount's root");
+    assert_eq!(apply_size(&made, &sized(3, exclusive, 0), 0), Err(FsError::NotFound), "made, then the spy's grow");
+    assert!(made.calls.borrow().iter().any(|c| c.starts_with("grow")), "a file made goes on to grow");
+}
+
 /// A resolve whose object cannot be made is answered with why, and carries nothing.
 #[test]
 fn an_eager_resolve_whose_object_cannot_be_made_is_answered_out_of_memory() {

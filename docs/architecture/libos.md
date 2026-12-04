@@ -84,7 +84,7 @@ gives one out once.
 | `channel` | `Msg`, and a `Channel` endpoint's `pair`, `send`, `send_held`, `send_by` and `recv` |
 | `wait` | `WaitSet<N>`, borrowing up to `N` handles or operations, and `Signalled`, which of them a wait found |
 | `ns` | a namespace's `create`, `lookup`, `start_lookup`, `copy`, `bind`, `bind_server`, `unbind`, `bindings`, `flush`, `flush_by` (a deadline) and `held` |
-| `fs` | `create`, `grow`, `truncate`, `rename` and `flush`: a file by path |
+| `fs` | `create`, `create_new` (refused `AlreadyExists` on a taken name), `grow`, `truncate`, `rename` and `flush`: a file by path |
 | `process` | `Spawn`, by image or by path; `exit`, and `crash`, an end its parent reads as `Crashed`; `Notice`, what a notification on the queue says to a runtime |
 | `word` | `wait` on a `u32` the process's threads share, while it holds what is expected, and `wake` |
 | `tls` | `Template`, a program's `PT_TLS` read through its ELF header, whose `write_block` writes a block into memory the caller holds, and a `Block` made of it, x86-64's variant II, which `install_for_good` makes the calling thread's |

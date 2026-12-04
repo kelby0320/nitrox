@@ -347,10 +347,14 @@ A field its `code` does not use must be `0`, and an unknown `code` is refused `I
 | `RESOLVE_OP_RENAME` | `4` | Renames `path` to the destination, on one filesystem; answers a status |
 | `RESOLVE_OP_FLUSH` | `5` | Writes back the mount's dirty files; answers how many |
 | `RESOLVE_OP_HELD` | `6` | Counts the mount's files something holds; answers how many |
+| `RESOLVE_OP_CREATE_NEW` | `7` | Makes the file, `AlreadyExists` if the name is taken, grows it to `size`, and resolves it |
 
 The first four are handed to the server that owns the path as `RESOLVE_GROW`, `RESOLVE_CREATE`,
 `RESOLVE_TRUNCATE` and `RESOLVE_RENAME` in [`rsproto-namespace-ops.md`](rsproto-namespace-ops.md),
-which says what each does there. **A `size` past `u32::MAX` is refused `TooLarge`, and `flags`
+which says what each does there, and `RESOLVE_OP_CREATE_NEW` as a create with `RESOLVE_EXCLUSIVE`.
+**A size change resizes only what a filesystem's server holds**: of a name a direct binding holds,
+or a kernel server serves, a create-new is refused `AlreadyExists`, the name being taken, and a
+create, grow or truncate `Unsupported`, rather than resolving what is there unchanged. **A `size` past `u32::MAX` is refused `TooLarge`, and `flags`
 past `u16::MAX` `InvalidArgument`**, synchronously, before anything resolves: the request carries
 32 and 16 bits, and a value cut to fit would truncate a file meant just over 4 GiB to its low bits.
 A rename's destination must resolve through the same binding as its source, else `Unsupported`,
@@ -491,7 +495,7 @@ Exits the **calling process** with `status`, its end read as `kind`: `Normal` (`
 `CRASH_ABORTED` (`0x01FF`, `notification-format.md`). `kind` is read whole, all 64 bits, as
 `sys_exception_resume`'s disposition is. `Killed` (`1`) is a supervisor's to say; it
 and any other kind are `InvalidArgument`, returned with nothing ended, the only way this call
-returns. Otherwise the kernel closes the process's handles, records `status` (a second `sys_process_exit` racing the first exits with the first's), and sets every other thread of the process on its way to end: a blocked one is woken and its `sys_wait` never returns to it, a suspended one is resumed to terminate, and one running on another CPU is stopped by an interrupt. Each ends on its way back to ring 3, so whatever it held is let go. The last thread out delivers `ChildExited { pid, kind(status) }` to the parent's notification channel (if any), and the process is reaped (freeing its address space). Does not return. (Syscall number `16`.)
+returns. Otherwise the kernel records `status` first, so a second `sys_process_exit` racing the first, a sibling's that saw a handle close among them, exits with the first's; then closes the process's handles, and sets every other thread of the process on its way to end: a blocked one is woken and its `sys_wait` never returns to it, a suspended one is resumed to terminate, and one running on another CPU is stopped by an interrupt. Each ends on its way back to ring 3, so whatever it held is let go. The last thread out delivers `ChildExited { pid, kind(status) }` to the parent's notification channel (if any), and the process is reaped (freeing its address space). Does not return. (Syscall number `16`.)
 
 **A thread's CPUs are set when it is made** (`ThreadArgs::cpu_affinity`, `sys_thread_create`), and
 nothing changes them after (`TODO(thread-affinity)`).

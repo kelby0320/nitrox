@@ -584,13 +584,13 @@ impl<'a, R: BlockReader + BlockWriter> Fat<'a, R> {
 
     /// **Create the empty file `name` in the directory at `parent`**; one that exists is left as
     /// it is. An empty file has no cluster.
-    pub fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<(), FsError> {
+    pub fn create_file(&self, parent: &[u8], name: &[u8], now: i64) -> Result<bool, FsError> {
         self.change(|g, cache| {
             let d = dir::resolve_dir(self.r, g, cache, parent)?;
             if self.find(g, cache, d, name)?.is_some() {
-                return Ok(());
+                return Ok(false);
             }
-            self.insert(g, cache, d, name, |s| dir::short_entry(g.kind, s, ATTR_ARCHIVE, 0, 0, now)).map(drop)
+            self.insert(g, cache, d, name, |s| dir::short_entry(g.kind, s, ATTR_ARCHIVE, 0, 0, now)).map(|_| true)
         })
     }
 

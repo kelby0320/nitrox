@@ -516,7 +516,7 @@ fn descriptors_are_32_bytes_apart_without_64bit() {
     assert_e2fsck_clean(&rw.0.borrow(), "desc-size-64");
     assert_eq!(map_file(&rw, b"/f190", &mut runs).map(|m| m.ino), Ok(in_group_1));
     let last = map_file(&rw, b"/f199", &mut runs).unwrap().ino;
-    assert_eq!(create_file(&rw, b"/", b"new", 1_791_244_800), Ok(last + 1), "the next inode, not one in use");
+    assert_eq!(create_file(&rw, b"/", b"new", 1_791_244_800), Ok((last + 1, true)), "the next inode, not one in use");
     assert_e2fsck_clean(&rw.0.borrow(), "desc-size-64-made");
 }
 

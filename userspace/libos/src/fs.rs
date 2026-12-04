@@ -20,6 +20,18 @@ pub async fn create<'a, M: CanLookup + 'a, F>(
     resize(Resize::Create, ns.into(), path, size, rights).await
 }
 
+/// Make the file at `path`, at least `size` bytes, and resolve it with at most `rights`: refused
+/// `AlreadyExists` if the name is taken, by a file or a directory, as no other create can make it
+/// between the look and the making.
+pub async fn create_new<'a, M: CanLookup + 'a, F>(
+    ns: impl Into<Ref<'a, Namespace, M>>,
+    path: &str,
+    size: u64,
+    rights: Rights,
+) -> Result<Handle<File, F>> {
+    resize(Resize::CreateNew, ns.into(), path, size, rights).await
+}
+
 /// Resolve the file at `path`, grown to `size` first if it is shorter.
 pub async fn grow<'a, M: CanLookup + 'a, F>(
     ns: impl Into<Ref<'a, Namespace, M>>,
@@ -100,10 +112,32 @@ mod tests {
         assert_eq!(size(block_on(truncate(&ns, "/f", 400, rw())).unwrap()), 300, "a truncate never grows");
         assert_eq!(size(block_on(truncate(&ns, "/f", 7, rw())).unwrap()), 7);
         assert_eq!(size(block_on(create(&ns, "/f", 0, rw())).unwrap()), 7, "a create is not exclusive");
+        let taken = block_on(create_new::<_, MapReadWrite>(&ns, "/f", 0, rw())).err().unwrap();
+        assert_eq!(taken.code(), KError::AlreadyExists, "a create-new is");
+        assert_eq!(size(block_on(grow(&ns, "/f", 0, rw())).unwrap()), 7, "refused, the file is as it was");
+        assert_eq!(size(block_on(create_new(&ns, "/n", 5, rw())).unwrap()), 5);
         let gone = block_on(grow::<_, MapReadWrite>(&ns, "/g", 1, rw())).err().unwrap();
         assert!(gone.is_not_found());
         let big = block_on(create::<_, MapReadWrite>(&ns, "/h", 1 << 32, rw())).err().unwrap();
         assert_eq!(big.code(), KError::TooLarge, "a size the wire cannot carry, refused before it resolves");
+    }
+
+    /// **A create-new refuses a name a directory holds as it does a file's**, and a size change of
+    /// what is bound there but no file is `Unsupported`, as the kernel answers.
+    #[test]
+    fn a_create_new_refuses_a_directory_and_nothing_but_a_file_resizes() {
+        sys::reset();
+        let ns = Handle::<Namespace, NsMutable>::create().unwrap();
+        let _f: Handle<File, MapReadWrite> = block_on(create(&ns, "/d/f", 1, rw())).unwrap();
+        let taken = block_on(create_new::<_, MapReadWrite>(&ns, "/d", 0, rw())).err().map(|e| e.code());
+        assert_eq!(taken, Some(KError::AlreadyExists), "a directory");
+        let page = Handle::<crate::Memory, MapReadWrite>::create(4096).unwrap();
+        ns.bind("/m", &page).unwrap();
+        let resized = |verb: Resize| block_on(resize::<_, MapReadWrite>(verb, ns.as_ref(), "/m", 8, rw())).err();
+        assert_eq!(resized(Resize::CreateNew).map(|e| e.code()), Some(KError::AlreadyExists));
+        for verb in [Resize::Create, Resize::Grow, Resize::Truncate] {
+            assert_eq!(resized(verb).map(|e| e.code()), Some(KError::Unsupported), "{verb:?}");
+        }
     }
 
     #[test]

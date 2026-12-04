@@ -1,0 +1,15 @@
+diff --git a/std/src/sys/fs/mod.rs b/std/src/sys/fs/mod.rs
+index 0c297c5..fae6d14 100644
+--- a/std/src/sys/fs/mod.rs
++++ b/std/src/sys/fs/mod.rs
+@@ -45,6 +45,10 @@ cfg_select! {
+         mod vexos;
+         use vexos as imp;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        use nitrox as imp;
++    }
+     _ => {
+         mod unsupported;
+         use unsupported as imp;

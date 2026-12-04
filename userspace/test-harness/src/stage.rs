@@ -431,8 +431,12 @@ const EXIT_RUNNING: u64 = 0x4558_0002;
 const EXIT_ALONE: u64 = 0x4558_0003;
 const EXIT_SPAWNING: u64 = 0x4558_0004;
 const EXIT_CRASHED: u64 = 0x4558_0005;
+const EXIT_RACED: u64 = 0x4558_0006;
 /// The code `EXIT_CRASHED`'s child crashes with, its parent's to find.
 const CRASHED_CODE: i32 = 0x4352;
+/// The codes `EXIT_RACED`'s child exits with, and crashes with as the exit closes its handles.
+const RACED_CODE: i32 = 0x4552;
+const RACER_CODE: i32 = 0x4353;
 
 /// The handle an exit child's second thread uses: a channel to wait on, or a counter's address.
 static EXIT_HANDLE: AtomicU64 = AtomicU64::new(0);
@@ -507,6 +511,37 @@ extern "C" fn exit_exiter(_: u64, _: u64, _: u64, _: u64) -> ! {
         core::hint::spin_loop();
     }
     exit(0);
+}
+
+/// `EXIT_RACED`: a thread on CPU 3 crashes once `ch` is closed, and one on CPU 2 exits the process.
+/// It holds fewer handles than a sweep takes at once, two of them 16 MiB memory objects, so the
+/// exit closes every handle together and then frees their 8,192 frames, and the crash's own sweep
+/// finds nothing to close, and comes while the exit frees them.
+fn exit_raced(ch: Option<Handle<Channel, Only>>) -> ! {
+    let Some(ch) = ch else { exit(1) };
+    EXIT_HANDLE.store(ch.raw().0, Ordering::Release);
+    let held: Result<Vec<_>, _> = (0..2).map(|_| Handle::<Memory, MapReadWrite>::create(16 << 20)).collect();
+    if held.is_err() || !start_thread(exit_racer, 1 << 3) || !start_thread(exit_first, 1 << 2) {
+        exit(1);
+    }
+    core::mem::forget((ch, held));
+    thread::exit(0);
+}
+
+extern "C" fn exit_racer(_: u64, _: u64, _: u64, _: u64) -> ! {
+    let ch = exit_channel();
+    EXIT_STARTED.store(true, Ordering::Release);
+    while ch.stat().is_ok() {
+        core::hint::spin_loop();
+    }
+    libos::crash(RACER_CODE);
+}
+
+extern "C" fn exit_first(_: u64, _: u64, _: u64, _: u64) -> ! {
+    while !EXIT_STARTED.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    exit(RACED_CODE);
 }
 
 /// `EXIT_ALONE`: the process's only thread leaves by `sys_thread_exit`, holding the channel.
@@ -586,6 +621,7 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
         EXIT_ALONE => exit_alone(),
         EXIT_SPAWNING => exit_spawning(start.take_handle0()),
         EXIT_CRASHED => libos::crash(CRASHED_CODE),
+        EXIT_RACED => exit_raced(start.take_handle0()),
         TLS_OWN => tls_children::own(start.take_handle0()),
         TLS_LOADER => tls_children::loader(start.take_handle0()),
         TLS_SPINNER => tls_children::spinner(start.take_handle0()),

@@ -160,7 +160,7 @@ fn what_a_change_answers_is_what_it_did() {
     }
     let base = base();
     let changes: [(&str, Op, Done); 7] = [
-        ("create", |v| v.create_file(b"/e", b"made", NOW), |v| file(v, b"/e/made")),
+        ("create", |v| v.create_file(b"/e", b"made", NOW).map(drop), |v| file(v, b"/e/made")),
         ("mkdir", |v| v.mkdir_at(v.resolve_dir(b"/e")?, b"made", NOW), |v| v.resolve_dir(b"/e/made").is_ok()),
         ("unlink", |v| v.unlink_at(v.resolve_dir(b"/e")?, b"dst", NOW).map(drop), |v| !file(v, b"/e/dst")),
         ("rmdir", |v| v.rmdir_at(v.resolve_dir(b"/d")?, b"sub", NOW, |_| ()), |v| v.resolve_dir(b"/d/sub").is_err()),
@@ -260,7 +260,7 @@ fn growth_left_wrong(text: &str, once: bool) -> bool {
 fn a_directory_growth_stopped_at_any_write_leaves_it_able_to_grow() {
     type Op = fn(&Ext4<'_, Failing>) -> Result<(), FsError>;
     let growths: [(&str, Op); 3] = [
-        ("create", |v| v.create_file(b"/g", &long_name(15), NOW)),
+        ("create", |v| v.create_file(b"/g", &long_name(15), NOW).map(drop)),
         ("mkdir", |v| v.mkdir_at(v.resolve_dir(b"/g")?, &long_name(15), NOW)),
         ("rename", |v| {
             let to = [b"/g/" as &[u8], &long_name(15)].concat();
@@ -285,7 +285,7 @@ fn a_directory_growth_stopped_at_any_write_leaves_it_able_to_grow() {
                 let vol = Ext4::new(&then);
                 assert_eq!(
                     vol.create_file(b"/g", &long_name(16), NOW),
-                    Ok(()),
+                    Ok(true),
                     "{what}, write {n} refused {how}: a create"
                 );
                 let g = vol.resolve_dir(b"/g").unwrap();

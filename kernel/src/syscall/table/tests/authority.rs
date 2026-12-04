@@ -259,3 +259,35 @@ fn a_childs_handle_has_only_what_its_parent_held_and_asked_to_give() {
     assert_eq!(rights, Rights::MAP_READ, "neither what it held alone, nor what was asked");
     global::close_all_owned_by(PID);
 }
+
+/// **A size change resolves only on a filesystem**: of a name a direct binding or a kernel server
+/// holds, a create-new is refused `AlreadyExists`, the name being taken, and a create, grow or
+/// truncate `Unsupported`, as nothing there resizes; a plain lookup still resolves it.
+#[test]
+fn a_size_change_of_what_no_filesystem_holds_is_refused() {
+    const PID: u32 = 4504;
+    init_global_heap();
+    global::init_for_tests();
+    let ns = user_namespace(PID, namespace_rights());
+    let page = user_page(PID, Rights::MAP_READ | Rights::TRANSFER | Rights::DUPLICATE);
+    let bind = || sys_ns_bind(ns.bits(), b"/m".as_ptr() as u64, 2, page.bits(), 0, 0);
+    assert_eq!(as_user(PID, SysCaps::BIND_NAMESPACE, bind), Ok(0));
+    let served = lookup_as::<Namespace>(ns.bits(), PID, Rights::LOOKUP).unwrap();
+    let id = crate::object::kernel_server::KernelServerId::ProcSelfStatus;
+    served.bind_kernel_server(b"/k", id, Rights::MAP_READ).unwrap();
+    let resolve = |at: &[u8], code: u32| {
+        let op = ResolveOp { code, flags: 0, size: 4096, dest_ptr: 0, dest_len: 0 };
+        let (op, asked) = (if code == 0 { 0 } else { &raw const op as u64 }, Rights::MAP_READ.bits());
+        let po = as_user(PID, SysCaps::empty(), || sys_ns_lookup(ns.bits(), at.as_ptr() as u64, at.len(), asked, op));
+        read_completion(&lookup_as::<PendingOperation>(po.unwrap() as u64, PID, Rights::WAIT).unwrap(), PID).0
+    };
+    for at in [&b"/m"[..], b"/k"] {
+        let what = core::str::from_utf8(at).unwrap();
+        assert_eq!(resolve(at, RESOLVE_OP_CREATE_NEW), KError::AlreadyExists as i32, "{what}: taken");
+        for code in [RESOLVE_OP_CREATE, RESOLVE_OP_GROW, RESOLVE_OP_TRUNCATE] {
+            assert_eq!(resolve(at, code), KError::Unsupported as i32, "{what}: code {code}");
+        }
+        assert_eq!(resolve(at, 0), 0, "{what}: a plain lookup");
+    }
+    global::close_all_owned_by(PID);
+}
