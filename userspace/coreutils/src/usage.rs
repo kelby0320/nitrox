@@ -393,10 +393,33 @@ pub const PAGE: Usage = Usage {
     flags: &[],
 };
 
+/// `lines`.
+pub const LINES: Usage = Usage {
+    name: "lines",
+    about: "usage: lines\n\
+            \n\
+            Read bytes on stdin and write their lines, each without the newline, or\n\
+            carriage return and newline, that ends it, and anything not UTF-8 replaced:\n\
+            Table<{line: String}>, a row a line as it comes.\n\
+            The shell places it after a program that writes bytes, where a table is read.",
+    flags: &[],
+};
+
+/// `text`.
+pub const TEXT: Usage = Usage {
+    name: "text",
+    about: "usage: text\n\
+            \n\
+            Read a stream on stdin and write it out as text: a text or one-column stream\n\
+            a line a row as it comes, any other table as the shell shows it, uncoloured.\n\
+            The shell places it before a program that reads bytes.",
+    flags: &[],
+};
+
 /// Every coreutil's usage, as `/bin` has them.
 pub const PROGRAMS: &[Usage] = &[
     LIST, COPY, MKDIR, REMOVE, RENAME, MOVE, TOUCH, DATE, SLEEP, WHOAMI, DESKTOP, CLIP, WITH, DISK, ACCOUNT, SERVICE,
-    SHUTDOWN, LOG, MAN, TERMINAL, PAGE,
+    SHUTDOWN, LOG, MAN, TERMINAL, PAGE, LINES, TEXT,
 ];
 
 #[cfg(test)]

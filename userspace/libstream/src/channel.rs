@@ -70,6 +70,17 @@ impl<P: MsgPort> ChannelSink<P> {
         Ok(())
     }
 
+    /// Send what is buffered now, as a message not the last, so a reader has it before the sink
+    /// fills: what a stage that streams sends once it has a row.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.finished || self.buf.is_empty() {
+            return Ok(());
+        }
+        self.port.send(&self.buf, false)?;
+        self.buf.clear();
+        Ok(())
+    }
+
     /// Send the buffered tail as the terminating `last` message, closing the stream.
     /// Emits exactly one `last` message (an empty one if the stream ended on a chunk
     /// boundary); a second call is a no-op.
@@ -132,7 +143,7 @@ impl<P: MsgPort> ChannelReceiver<P> {
 }
 
 #[cfg(feature = "io")]
-pub use self::io_port::{IpcPort, IpcPortRef};
+pub use self::io_port::{Feed, IpcPort, IpcPortRef};
 
 #[cfg(feature = "io")]
 pub(crate) use self::io_port::{recv_msg, send_msg};
@@ -146,7 +157,7 @@ mod io_port {
     use alloc::boxed::Box;
     use alloc::vec::Vec;
     use libkern::KError;
-    use libos::{Carried, Channel, Deadline, Handle, Msg, Only, Ref, WaitSet, block_on};
+    use libos::{Carried, Channel, Deadline, Handle, Msg, Only, Op, Ref, Signalled, WaitSet, block_on};
 
     /// Transport flag in the IPC header's `flags`: the final message of a stream. The
     /// kernel passes `flags` through untouched.
@@ -191,6 +202,92 @@ mod io_port {
             }
             out.extend_from_slice(self.buf.payload());
             Ok(Some(self.buf.flags() & MSG_FLAG_LAST != 0))
+        }
+    }
+
+    /// **A whole stream sent without blocking its sender**, framed as a
+    /// [`ChannelSink`](super::ChannelSink) frames it, each message held by the kernel until the
+    /// reader has it. A sender that also reads what its reader writes must send so, or each may
+    /// wait on the other for ever.
+    pub struct Feed {
+        port: Option<IpcPort>,
+        bytes: Vec<u8>,
+        at: usize,
+        max_chunk: usize,
+        last_sent: bool,
+        held: Option<Op>,
+    }
+
+    impl Feed {
+        /// `bytes`, to go on `port` in messages of at most `max_chunk` bytes, by
+        /// [`send`](Self::send).
+        pub fn new(port: IpcPort, bytes: Vec<u8>, max_chunk: usize) -> Self {
+            Feed { port: Some(port), bytes, at: 0, max_chunk: max_chunk.max(1), last_sent: false, held: None }
+        }
+
+        /// **Send what goes now**: until one is held, or the reader has the last and the endpoint
+        /// closes. `PeerClosed` once the reader has gone, the rest dropped.
+        pub fn send(&mut self) -> Result<()> {
+            loop {
+                if let Some(op) = &mut self.held {
+                    let found = {
+                        let mut set = WaitSet::<1>::new();
+                        set.add_op(op).and_then(|_| set.wait(Deadline::POLL))
+                    };
+                    match found.ok().and_then(|found| op.completion_in(&found)) {
+                        None => return Ok(()),
+                        Some(Ok(_)) => self.held = None,
+                        Some(Err(e)) => return Err(self.give_up(e)),
+                    }
+                }
+                let Some(port) = &mut self.port else { return Ok(()) };
+                if self.last_sent {
+                    self.port = None;
+                    return Ok(());
+                }
+                let rest = self.bytes.len() - self.at;
+                let (n, last) = if rest >= self.max_chunk { (self.max_chunk, false) } else { (rest, true) };
+                match port.send_held(&self.bytes[self.at..self.at + n], last) {
+                    Ok(op) => (self.held, self.at, self.last_sent) = (Some(op), self.at + n, last),
+                    Err(e) => return Err(self.give_up(e)),
+                }
+            }
+        }
+
+        /// [`send`](Self::send), after a wait on [`held`](Self::held) found `found`.
+        pub fn taken<const N: usize>(&mut self, found: &Signalled<N>) -> Result<()> {
+            if let Some(op) = &mut self.held {
+                match op.completion_in(found) {
+                    None => {}
+                    Some(Ok(_)) => self.held = None,
+                    Some(Err(e)) => return Err(self.give_up(e)),
+                }
+            }
+            self.send()
+        }
+
+        /// The message the kernel holds until the reader takes it, for a wait to watch.
+        pub fn held(&self) -> Option<&Op> {
+            self.held.as_ref()
+        }
+
+        /// Whether the reader has had it all, or has gone: the endpoint is closed.
+        pub fn done(&self) -> bool {
+            self.port.is_none()
+        }
+
+        fn give_up(&mut self, e: libos::Error) -> WireError {
+            (self.held, self.port) = (None, None);
+            map_err(e)
+        }
+    }
+
+    impl IpcPort {
+        /// Send `payload`, held while the ring is full: the operation completes when it is taken.
+        fn send_held(&mut self, payload: &[u8], last: bool) -> core::result::Result<Op, libos::Error> {
+            self.buf.set(payload)?;
+            self.buf.set_flags(if last { MSG_FLAG_LAST } else { 0 });
+            self.end.send_held(&self.buf, &mut Carried::new())
         }
     }
 
@@ -259,6 +356,15 @@ mod io_port {
         /// A port on `end`, borrowed.
         pub fn new(end: impl Into<Ref<'a, Channel, Only>>) -> Self {
             IpcPortRef { end: end.into(), buf: Box::new(Msg::new()) }
+        }
+
+        /// As [`IpcPort::recv_by`]: `None` if no message came by `deadline`.
+        pub fn recv_by(&mut self, out: &mut Vec<u8>, deadline: Deadline) -> Result<Option<bool>> {
+            if recv_msg(self.end, &mut self.buf, deadline)?.is_none() {
+                return Ok(None);
+            }
+            out.extend_from_slice(self.buf.payload());
+            Ok(Some(self.buf.flags() & MSG_FLAG_LAST != 0))
         }
     }
 
@@ -349,6 +455,19 @@ mod tests {
         assert_eq!(port.msgs.len(), 3);
         assert_eq!(port.msgs[2].0.len(), 4);
         assert!(port.msgs[2].1); // last
+    }
+
+    #[test]
+    fn a_flush_sends_what_is_buffered_and_nothing_when_nothing_is() {
+        let mut sink = ChannelSink::new(Loopback::default(), 8);
+        sink.flush().unwrap();
+        assert!(sink.port.msgs.is_empty(), "an empty flush sends nothing");
+        sink.put(b"row").unwrap();
+        sink.flush().unwrap();
+        assert_eq!(sink.port.msgs, vec![(b"row".to_vec(), false)]);
+        sink.finish().unwrap();
+        sink.flush().unwrap();
+        assert_eq!(sink.port.msgs, vec![(b"row".to_vec(), false), (Vec::new(), true)], "none after the last");
     }
 
     #[test]

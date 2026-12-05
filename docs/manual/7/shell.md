@@ -63,6 +63,13 @@ page  523880
 What a line leaves is shown when it ends. A table is shown in columns under its header, and any
 other value as itself.
 
+**A program built with Rust's `std`, ported from elsewhere, reads and writes plain bytes**, and its
+file says so. The shell puts `text` before it where a table would reach it, and `lines` after it
+where a table is read, so the two kinds pipe into each other as typed. What it writes at the end of
+a line is shown as it writes it, and taken as a value, it is its lines. Its errors are shown as
+they come. Run in a view by `with`, such a program is not yet known for one, and its output is
+misread. `lines(1)` and `text(1)` say more.
+
 ## Tables
 
 A table's rows are records with the same fields, its columns. Four operators do most of the work:
@@ -355,4 +362,4 @@ them is the machine's policy, `views.toml(5)`.
 
 ## See also
 
-`shell-operators(7)`, `shell-language(7)`, `man(1)`, `page(1)`
+`shell-operators(7)`, `shell-language(7)`, `man(1)`, `page(1)`, `lines(1)`, `text(1)`

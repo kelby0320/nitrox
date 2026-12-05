@@ -44,3 +44,28 @@ pub(super) fn next_fire(m: &Mock, objs: &[usize], deadline: u64) -> Option<u64> 
     });
     fires.min().filter(|&at| at <= deadline)
 }
+
+/// What a wait that lets time pass completes: every I/O that will, and every bounded send held
+/// past its deadline, `TimedOut` with its handles closed.
+pub(super) fn pass_time(m: &mut Mock) {
+    m.clock += 1_000_000;
+    let mut timed_out = Vec::new();
+    for o in m.objects.iter_mut() {
+        match o {
+            Object::Po(po) if !po.never => po.ready = true,
+            Object::Channel { held, .. } => {
+                while let Some(i) = held.iter().position(|(_, _, bounded)| *bounded) {
+                    let (_, po, _) = held.remove(i).expect("found");
+                    timed_out.push(po);
+                }
+            }
+            _ => {}
+        }
+    }
+    for po in timed_out {
+        if let Object::Po(p) = &mut m.objects[po] {
+            p.ready = true;
+            p.status = KError::TimedOut as i32;
+        }
+    }
+}

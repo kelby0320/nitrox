@@ -9,7 +9,7 @@ use libos::Notify;
 use libstream::wire::{Record, Schema, TypeModifiers, TypeTag, Value};
 
 /// An environment of strings, and a `PATH` that is a list, as the shell gives every stage.
-fn env_of(vars: &[(&str, &str)], path: &[&str]) -> Record {
+pub(super) fn env_of(vars: &[(&str, &str)], path: &[&str]) -> Record {
     let mut schema = Schema::new();
     let mut values = Vec::new();
     for (name, value) in vars {

@@ -10,6 +10,9 @@ struct Fake {
     children: Vec<u64>,
     terminated: Vec<u64>,
     shown: Vec<usize>,
+    /// Each stage's `stderr`, by the sink it duplicates: `(stage, sink)`.
+    stderrs: Vec<(usize, u64)>,
+    duplicated: Vec<(u64, u64)>,
     awaited: bool,
     calls: usize,
     fail_at: Option<usize>,
@@ -34,23 +37,27 @@ impl Sys for &mut Fake {
     fn pipe(&mut self, _depth: u32) -> Option<(u64, u64)> {
         (!self.fails()).then(|| (self.handle(), self.handle()))
     }
-    fn spawn(&mut self, _stage: usize, setup: u64) -> Option<u64> {
+    fn spawn(&mut self, _stage: usize, setup: u64) -> Option<(u64, u32)> {
         if self.fails() {
             return None;
         }
         self.moved.push(setup);
         let child = self.handle();
         self.children.push(child);
-        Some(child)
+        Some((child, pid_of(child)))
     }
-    fn duplicate(&mut self, _sink: u64) -> Option<u64> {
-        (!self.fails()).then(|| self.handle())
+    fn duplicate(&mut self, sink: u64) -> Option<u64> {
+        let dup = (!self.fails()).then(|| self.handle())?;
+        self.duplicated.push((dup, sink));
+        Some(dup)
     }
     fn terminal(&mut self) -> Option<u64> {
         (!self.fails()).then(|| self.handle())
     }
     fn send_setup(&mut self, stage: usize, _setup: u64, streams: Streams, terminal: Option<u64>, shown: bool) -> bool {
         self.moved.extend(streams.ordered().into_iter().chain(terminal));
+        let sink = streams.stderr.and_then(|e| self.duplicated.iter().find(|d| d.0 == e)).map(|d| d.1);
+        self.stderrs.extend(sink.map(|sink| (stage, sink)));
         if shown {
             self.shown.push(stage);
         }
@@ -63,10 +70,14 @@ impl Sys for &mut Fake {
     fn terminate(&mut self, child: u64) {
         self.terminated.push(child);
     }
-    fn await_exits(&mut self, children: &[u64], exits: &mut Vec<(i32, bool)>) {
+    fn await_exits(&mut self, pids: &[u32], exits: &mut Vec<Exit>) {
         self.awaited = true;
-        exits.resize(children.len(), (0, false));
+        exits.extend(pids.iter().map(|&pid| (pid, 0, false)));
     }
+}
+
+fn pid_of(child: u64) -> u32 {
+    1000 + child as u32
 }
 
 /// Every handle `f` made was given back once, closed or moved, and each stage was stopped and its
@@ -83,7 +94,10 @@ fn given_back(f: &Fake, reaped: bool, tag: &str) {
     assert_eq!(f.awaited, !reaped && !f.children.is_empty(), "{tag}: exits waited for");
 }
 
-const NAMES: [&str; 3] = ["a", "b", "c"];
+const TYPED: Kinds = Kinds { stdin: Kind::Typed, stdout: Kind::Typed, stderr: Kind::Typed };
+const BYTES: Kinds = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes };
+const NAMES: [Stage<'static>; 3] =
+    [Stage { name: "a", kinds: TYPED }, Stage { name: "b", kinds: BYTES }, Stage { name: "c", kinds: TYPED }];
 
 /// **Each call of a start failing in turn leaves nothing behind**: every handle made is closed or
 /// moved once, and every stage spawned is stopped and waited for. The old start leaked every pipe
@@ -92,7 +106,7 @@ const NAMES: [&str; 3] = ["a", "b", "c"];
 fn a_start_failing_at_any_call_gives_everything_back() {
     let mut all = Fake::failing(None);
     Pipeline::new(&mut all).start(&NAMES, true, false).unwrap();
-    assert_eq!(all.calls, 2 + 6 * NAMES.len(), "two pipes, then six calls a stage");
+    assert_eq!(all.calls, 3 + 6 * NAMES.len(), "three pipes, one a bytes stage's stderr, then six calls a stage");
     for at in 0..all.calls {
         let mut f = Fake::failing(Some(at));
         let started = Pipeline::new(&mut f).start(&NAMES, true, false).is_ok();
@@ -115,11 +129,11 @@ fn a_started_pipeline_gives_everything_back_left_or_reaped() {
     let mut p = Pipeline::new(&mut f);
     let ends = p.start(&NAMES, false, false).unwrap();
     assert_eq!(ends.feed, None);
-    for h in [ends.capture.unwrap(), ends.diagnostics] {
+    for h in [ends.capture.unwrap(), ends.diagnostics, ends.plain.unwrap()] {
         p.close(h);
     }
-    let (children, exits) = p.parts();
-    exits.resize(children.len(), (0, false));
+    let pids: Vec<Exit> = p.children().into_iter().map(|c| (pid_of(c), 0, false)).collect();
+    p.exits().extend(pids);
     p.reaped();
     drop(p);
     given_back(&f, true, "reaped");
@@ -136,7 +150,7 @@ fn a_start_keeps_only_its_ends_and_stages() {
     let fake = &p.sys;
     let open = |h: &&u64| !fake.closed.contains(h) && !fake.moved.contains(h);
     let mut held: Vec<u64> = fake.made.iter().filter(open).copied().collect();
-    let mut want = vec![ends.feed.unwrap(), ends.capture.unwrap(), ends.diagnostics];
+    let mut want = vec![ends.feed.unwrap(), ends.capture.unwrap(), ends.diagnostics, ends.plain.unwrap()];
     want.extend(&fake.children);
     held.sort();
     want.sort();
@@ -151,4 +165,33 @@ fn only_the_last_stage_of_a_shown_pipeline_is_told_it_is_shown() {
         Pipeline::new(&mut f).start(&NAMES, false, shown).unwrap();
         assert_eq!(f.shown, want, "shown {shown}");
     }
+}
+
+/// **A stage that writes bytes to its `stderr` shares a channel of their own**, not the diagnostic
+/// sink, whose messages open with a level byte; a chain with none makes no such channel.
+#[test]
+fn a_bytes_stage_gets_the_plain_stderr_and_a_typed_one_the_diagnostics() {
+    let mut f = Fake::failing(None);
+    let ends = Pipeline::new(&mut f).start(&NAMES, false, false).unwrap();
+    let (diagnostics_sink, plain_sink) = (ends.diagnostics + 1, ends.plain.unwrap() + 1);
+    assert_eq!(f.stderrs, vec![(0, diagnostics_sink), (1, plain_sink), (2, diagnostics_sink)]);
+    let mut f = Fake::failing(None);
+    let typed = [Stage { name: "a", kinds: TYPED }];
+    assert_eq!(Pipeline::new(&mut f).start(&typed, false, false).unwrap().plain, None);
+}
+
+/// **Each stage's exit is its own, by its pid**, whatever order the exits come in.
+#[test]
+fn an_exit_is_paired_with_its_stage_by_pid() {
+    let mut f = Fake::failing(None);
+    let mut p = Pipeline::new(&mut f);
+    p.start(&NAMES, false, false).unwrap();
+    let children = p.children();
+    p.exits().push((pid_of(children[2]), 3, false));
+    assert_eq!((p.exit_of(0), p.exit_of(2), p.all_exited()), (None, Some((3, false)), false));
+    p.exits().push((99_999, 7, true));
+    p.exits().push((pid_of(children[0]), 1, true));
+    p.exits().push((pid_of(children[1]), 0, false));
+    assert_eq!((p.exit_of(0), p.exit_of(1), p.all_exited()), (Some((1, true)), Some((0, false)), true));
+    p.reaped();
 }

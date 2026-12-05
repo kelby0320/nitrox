@@ -85,6 +85,11 @@ impl<W: ByteSink> TableWriter<W> {
     pub fn into_sink(self) -> W {
         self.sink
     }
+
+    /// The underlying sink, lent: to flush a row a reader should have before the sink fills.
+    pub fn sink_mut(&mut self) -> &mut W {
+        &mut self.sink
+    }
 }
 
 /// One item yielded by [`TableReader::next`].

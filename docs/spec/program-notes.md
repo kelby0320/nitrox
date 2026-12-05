@@ -3,8 +3,9 @@
 The ELF notes a Nitrox program carries, which say what kind of program it is before it runs.
 
 **Status:** Pre-stabilization. One note so far, `stdio`, which every program `std` links carries
-since Phase 7 Part B.3 (2026-12-03). The shell is to read it at launch (Phase 7 Part E); nothing
-reads it yet but `cargo xtask ports`, which requires it of every port.
+since Phase 7 Part B.3 (2026-12-03), and the shell's two adapters since Part E (2026-12-04), each
+saying which one stream is bytes. `nxsh` reads it at launch (`nxsh::notes`); `cargo xtask ports`
+requires it of every port.
 
 ## Where they are
 
@@ -29,5 +30,14 @@ The owner is `Nitrox` (`namesz` 7).
 | Type | Name | Description | Who writes it |
 |---|---|---|---|
 | `1` | `stdio` | `bytes`: the program's stdin, stdout and stderr carry raw bytes, not the typed stream (`typed-stream-format.md`) a native program speaks | `std`'s platform layer, in every program it links (`tools/std/library/std/src/sys/pal/nitrox/start.rs`) |
+| `1` | `stdio` | `bytes-in`: its stdin carries bytes, its stdout and stderr the typed stream | `lines`, which wraps bytes as a table of lines |
+| `1` | `stdio` | `bytes-out`: its stdout carries bytes, its stdin and stderr the typed stream | `text`, which renders a stream as text |
 
-A program without a `stdio` note speaks the typed stream, as every native program does.
+**A stream no `stdio` note names speaks the typed stream**, as every native program's does. A
+description not listed here says nothing, and a program carrying two `stdio` notes has the bytes
+each names.
+
+**Where a reader finds the note**: the program headers the ELF header names, which can lie past the
+first 256 bytes the shell reads to decide what runs (`HEAD_LEN`), and each `PT_NOTE` among them, at
+the offset it names. `nxsh` reads at most 64 program headers and 4,096 bytes of a note segment, and
+refuses a program with more: a program whose headers name a note it cannot read does not run.

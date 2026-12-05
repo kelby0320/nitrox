@@ -38,6 +38,9 @@ pub(crate) const COREUTILS: &[&str] = &[
     // A pager: its input a page at a time, where the shell would show it on a terminal; `man`
     // pages through the same library.
     "page",
+    // The shell's adapters between bytes and the typed stream, which it places where a program
+    // that writes one meets a program that reads the other.
+    "lines", "text",
 ];
 
 /// The system services, packaged into the store like any other program.
@@ -100,6 +103,7 @@ pub(crate) const TEST_PORTS: &[&str] = &[
     "std-random",
     "std-child",
     "std-process",
+    "std-filter",
 ];
 
 /// Everything in the `test` package: [`TEST_PROGRAMS`], [`TEST_CRATE_PROGRAMS`], then [`TEST_PORTS`].

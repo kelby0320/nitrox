@@ -175,6 +175,43 @@ channel's:
 - **Fatal stage failure** — the parent (which spawned every stage) observes
   `ChildExited` on its notification channel; stage lifecycle is not in-band.
 
+## Two kinds of stream
+
+**A stream carries either the typed stream (`typed-stream-format.md`) or raw bytes.** Every native
+program speaks the first; a program Rust's `std` builds speaks the second, and says so with the
+`stdio` note its ELF carries (`program-notes.md`). The shell reads each stage's note at launch,
+from the image it spawns (an interpreter's, for a script), and acts on what each stream carries.
+A program `with` runs in a view is so taken as `with` is, typed, whatever its own note says
+(`with-program-kinds` in `deferred-decisions.md`).
+
+| Where | Typed to typed | Bytes to bytes | Bytes to typed | Typed to bytes |
+|---|---|---|---|---|
+| Between two stages | a pipe | a pipe | `lines` placed between | `text` placed between |
+
+**The adapters are programs in `/bin`**, each with a note of its own: `lines` (`bytes-in`) reads
+bytes and writes `Table<{line: String}>`, text-fallback, a row a line as each comes, without the
+newline or the carriage return and newline that end it, as `open` cuts a file's lines; `text`
+(`bytes-out`) reads the stream and writes it as text, a one-column stream a line a row as each
+comes and any other table as `display` shows it, uncoloured, once it ends. Typed by hand, each is
+taken by its note as any program is, so `prog | lines` places nothing more. An adapter whose note
+does not say what its place needs is an error, not a guess.
+
+**At the shell's own ends of a pipeline**, it converts in itself, with the same code
+(`libstream::adapt`):
+- **Fed**, a stage that reads bytes is given the value written as text, as `text` would write it.
+  Any stage is fed a message at a time as it reads, while the shell reads what the pipeline writes:
+  a stage that writes as it reads, its output unread, would stop reading, and a shell blocked on
+  feeding it would never read that output.
+- **Taken as a value**, what a stage that writes bytes said is its lines, `lines`' table, empty
+  when it said nothing; its output ends when it closes it.
+- **Last and shown** (§ Payload's `shown`), a stage that writes bytes has them written to the
+  terminal as they come, each newline a line's end there; the statement then has no value.
+
+**A stage that writes bytes to its `stderr` gets a channel of its own**, shared with the other such
+stages of the pipeline, not the diagnostic sink below, whose messages open with a level byte. The
+shell reads it as lines, each sender's bytes kept to its newline by the pid the kernel stamps on
+each message, and shows each as an error.
+
 ## A diagnostic, and its level
 
 **A diagnostic is one message on `stderr`, its payload the text** — a whole line, or several,

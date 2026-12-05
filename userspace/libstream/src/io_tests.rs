@@ -1,11 +1,11 @@
 //! The transport and the setup message, through libos's model of the kernel.
 
-use crate::channel::{ChannelReceiver, ChannelSink, IpcPort, IpcPortRef, MsgPort};
+use crate::channel::{ChannelReceiver, ChannelSink, Feed, IpcPort, IpcPortRef, MsgPort};
 use crate::setup::{STREAM_STDIN, StageStreams, answer_help, open_pipe, receive_setup, say_help, send_stage_setup};
 use crate::wire::{Record, WireError};
 use alloc::vec::Vec;
 use libkern::KError;
-use libos::{Carried, Channel, Deadline, Handle, Msg, Only, mock};
+use libos::{Carried, Channel, Deadline, Handle, Msg, Only, WaitSet, mock};
 
 fn pair() -> (Handle<Channel, Only>, Handle<Channel, Only>) {
     Handle::pair(4).unwrap()
@@ -28,6 +28,20 @@ fn a_port_gives_back_its_endpoint_open() {
     b.recv(&mut msg).unwrap();
     assert_eq!(msg.payload(), b"still");
     assert_eq!(mock::stray_closes(), 0);
+}
+
+/// **A lent port reads what has come and says when nothing has**, its marker read as an owning
+/// port's, and `PeerClosed` once its writer has gone and nothing is left.
+#[test]
+fn a_lent_port_reads_by_a_deadline() {
+    mock::reset();
+    let (a, b) = pair();
+    let mut port = IpcPortRef::new(b.as_ref());
+    let mut out = Vec::new();
+    assert_eq!(port.recv_by(&mut out, Deadline::POLL), Ok(None));
+    IpcPort::owning(a).send(b"last", true).unwrap();
+    assert_eq!((port.recv_by(&mut out, Deadline::POLL), &out[..]), (Ok(Some(true)), &b"last"[..]));
+    assert_eq!(port.recv_by(&mut out, Deadline::POLL), Err(WireError::PeerClosed));
 }
 
 #[test]
@@ -330,4 +344,85 @@ fn help_is_answered_only_when_asked_and_then_ends_the_program() {
     let why = ended.expect_err("it ends the program");
     assert_eq!(why.downcast_ref::<alloc::string::String>().map(|s| s.as_str()), Some("exit(0)"));
     assert_eq!(rows_from(out_far), HELP);
+}
+
+/// The messages a [`ChannelSink`] frames `bytes` into, at `max` bytes a message.
+struct Framed(Vec<(Vec<u8>, bool)>);
+
+impl MsgPort for Framed {
+    fn send(&mut self, payload: &[u8], last: bool) -> crate::wire::Result<()> {
+        self.0.push((payload.to_vec(), last));
+        Ok(())
+    }
+    fn recv(&mut self, _: &mut Vec<u8>) -> crate::wire::Result<bool> {
+        unreachable!("only sent on")
+    }
+}
+
+/// **A feed frames as a sink does, holds what the ring has no room for, and sends on as the reader
+/// takes it**: at every length about a message's, the reader gets a sink's messages, then the end.
+#[test]
+fn a_feed_frames_as_a_sink_does_and_sends_on_as_it_is_read() {
+    use crate::ByteSink;
+    for len in [0, 3, 4, 8, 9, 23] {
+        mock::reset();
+        let bytes: Vec<u8> = (0..len as u8).collect();
+        let mut sink = ChannelSink::new(Framed(Vec::new()), 4);
+        sink.put(&bytes).unwrap();
+        sink.finish().unwrap();
+        let want = sink.into_port().0;
+        let (ours, theirs) = Handle::<Channel, Only>::pair(2).unwrap();
+        let mut feed = Feed::new(IpcPort::owning(ours), bytes, 4);
+        feed.send().unwrap();
+        assert_eq!(feed.held().is_some(), want.len() > 2, "{len}: held once the ring is full");
+        let (mut reader, mut got) = (IpcPortRef::new(theirs.as_ref()), Vec::new());
+        loop {
+            let mut payload = Vec::new();
+            match reader.recv_by(&mut payload, Deadline::POLL) {
+                Ok(Some(last)) => got.push((payload, last)),
+                Ok(None) => panic!("{len}: nothing to read, the feed not done"),
+                Err(e) => {
+                    assert_eq!(e, WireError::PeerClosed, "{len}");
+                    break;
+                }
+            }
+            let found = feed.held().map(|op| {
+                let mut set = WaitSet::<1>::new();
+                set.add_op(op).unwrap();
+                set.wait(Deadline::POLL).unwrap()
+            });
+            match found {
+                Some(found) => feed.taken(&found).unwrap(),
+                None => feed.send().unwrap(),
+            }
+        }
+        assert_eq!(got, want, "{len} bytes");
+        assert!(feed.done() && feed.held().is_none(), "{len}: the endpoint closed once all was read");
+    }
+    assert_eq!(mock::stray_closes(), 0);
+}
+
+/// **A feed whose reader has gone gives up**, holding nothing, its endpoint closed.
+#[test]
+fn a_feed_whose_reader_has_gone_gives_up() {
+    mock::reset();
+    let (ours, theirs) = pair();
+    drop(theirs);
+    let mut feed = Feed::new(IpcPort::owning(ours), b"unread".to_vec(), 4);
+    assert_eq!(feed.send(), Err(WireError::PeerClosed));
+    assert!(feed.done() && feed.held().is_none());
+    assert_eq!(feed.send(), Ok(()), "given up, it sends nothing more");
+}
+
+/// **A feed whose reader goes while a message is held gives up**: the kernel fails the held send.
+#[test]
+fn a_feed_whose_reader_goes_while_one_is_held_gives_up() {
+    mock::reset();
+    let (ours, theirs) = Handle::<Channel, Only>::pair(1).unwrap();
+    let mut feed = Feed::new(IpcPort::owning(ours), b"one two three".to_vec(), 4);
+    feed.send().unwrap();
+    assert!(feed.held().is_some(), "one in the ring, one held");
+    drop(theirs);
+    assert_eq!(feed.send(), Err(WireError::PeerClosed));
+    assert!(feed.done() && feed.held().is_none());
 }

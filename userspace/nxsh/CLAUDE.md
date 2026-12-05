@@ -21,9 +21,13 @@ session namespace with empty syscaps. It replaced the throwaway `usersh`, which 
   the shell hands every stage, and an assignment to `$env`, judged whole), `exec` (what a file
   named as a program runs as), `search` (Ctrl-R), `editor` (what each byte typed at the prompt
   writes and runs), `pipeline` (every handle and stage a pipeline makes, given back on any
-  return, its syscalls behind `pipeline::Sys`), and the tables: `operators` (every operator: how
-  its arguments read, and its entry), `builtins` (the same for `cd`, `exit` and `help`) and `help`
-  (the keywords' entries, and the `help` builtin). **An operator or a builtin is added to its
+  return, its syscalls behind `pipeline::Sys`: each stage's stderr the diagnostic sink, or for a
+  program that writes bytes the channel such programs share, and each exit paired with its stage
+  by pid), `notes` (what a program's `stdio` note says its streams carry, read where its program
+  headers say), `adapt` (which adapter goes where two stages' kinds differ, and that shared stderr
+  read as lines), and the tables: `operators` (every operator: how its arguments read, and its
+  entry), `builtins` (the same for `cd`, `exit` and `help`) and `help` (the keywords' entries,
+  and the `help` builtin). **An operator or a builtin is added to its
   table**, which the parser asks; a test holds the evaluator's arms to the tables, runs every
   example, and holds `shell-operators(7)` to the operators. `guide_tests` types `shell(7)`'s
   examples at one prompt in order, so one may use what an earlier one bound: an edit to the page is
@@ -34,7 +38,9 @@ session namespace with empty syscaps. It replaced the throwaway `usersh`, which 
   reader, the filesystem — all through `libos`, so the binary makes no raw syscall and holds
   no `static mut`; `src/stage.rs`, a stage's image read and decided by `exec`; `src/stages.rs`,
   the `pipeline::Sys` that starts and stops stages, which owns the handles the pipeline names
-  by value; `src/tty.rs`, the terminal's requests; and `src/notices.rs`, the notification queue
+  by value; `src/watch.rs`, what the capture and the reap watch beside the output, the feed of the
+  head stage among it; `src/plain.rs`, a program's bytes shown and its stderr said;
+  `src/tty.rs`, the terminal's requests; and `src/notices.rs`, the notification queue
   and the interrupt and stop flags.
   **`eval.rs` and `parse.rs` are at their size entries**: new code goes in a module of its own.
 

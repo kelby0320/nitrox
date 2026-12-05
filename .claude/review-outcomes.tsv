@@ -1194,3 +1194,19 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-04	483	e126ee1e	13	logic	optional	demonstrated	fixed	f86c40fe	unseen vars pass on unless removed or cleared, an emptied list is empty; host test fails with either half reverted
 2026-12-04	483	e126ee1e	14	error-paths	optional	unverified	fixed	f86c40fe	a failed duplicate is kept and refuses the inherit; std-process bare run: before, Ok(exit status: 0) with no stderr
 2026-12-04	483	e126ee1e	15	logic+tests+rules-and-docs+architecture	optional	demonstrated	fixed	f86c40fe	spawn::CHILD_RIGHTS, installed by the kernel stat test, which fails NoAccess without INSPECT; spawn.rs and libos stat docs
+2026-12-05	484	ac48b647	1	logic+error-paths+architecture	blocking	demonstrated	fixed	a067dfc4	a channel with no writer is closed and left out of the waits; boot spin sampled from /proc/sched/stats: 28/28 busy before, 2/27 after, 29/29 with the close reverted
+2026-12-05	484	ac48b647	2	logic	blocking	unverified	fixed	a067dfc4	head fed a message at a time in the waits (libstream Feed); `open big | std-stdin` hung before and with Feed's poll made blocking; Ctrl-C mid-feed stops the stage
+2026-12-05	484	ac48b647	3	logic+error-paths	worth-fixing	demonstrated	fixed	a067dfc4	waits read the interrupt flag; played terminal sends Interrupt before a write's reply: `waited 4000` shown before and with the flag check reverted
+2026-12-05	484	ac48b647	4	logic+error-paths+architecture	worth-fixing	demonstrated	fixed	a067dfc4	over 64 headers or a 4,096-byte note refused; host tests at each bound, boot runs crafted ELFs (before: run as typed, hung the session)
+2026-12-05	484	ac48b647	5	tests	worth-fixing	demonstrated	fixed	a067dfc4	test of a stream failing past its header; deleting the schema clear fails it
+2026-12-05	484	ac48b647	6	tests	worth-fixing	demonstrated	fixed	a067dfc4	error and unknown records through the decoder; both mutations fail it
+2026-12-05	484	ac48b647	7	tests	worth-fixing	demonstrated	fixed	a067dfc4	boot case: text fed non-stream bytes and a stream cut short; never setting bad fails it
+2026-12-05	484	ac48b647	8	rules-and-docs	worth-fixing	demonstrated	fixed	a067dfc4	nxsh/CLAUDE.md names notes, adapt, watch, plain and pipeline's stderr and pid pairing
+2026-12-05	484	ac48b647	9	architecture	worth-fixing	demonstrated	deferred	-	TODO(with-program-kinds), caveats in pipeline-stdio.md and shell(7); maintainer: within Phase 7, written as plan F.5
+2026-12-05	484	ac48b647	10	error-paths+architecture	optional	unverified	fixed	a067dfc4	with 2: the feed runs inside the waits that drain both stderrs; blocking-feed control showed the stderr line only after the stage ended
+2026-12-05	484	ac48b647	11	error-paths	optional	unverified	fixed	a067dfc4	coreutils::adapter::text_failure names a failed write first; host test fails with the old order
+2026-12-05	484	ac48b647	12	tests	optional	demonstrated	fixed	a067dfc4	compaction test; `if false` fails it
+2026-12-05	484	ac48b647	13	tests	optional	demonstrated	declined	-	notes refusal now boot-tested (crafted ELFs); the rest unreachable from a boot: a lying /bin adapter, text_of of the shell's own value, child.pid() refused; MAX_CAPTURE is the typed path's branch
+2026-12-05	484	ac48b647	14	tests	optional	unverified	fixed	a067dfc4	note reading moved to nxsh::notes::kinds_of behind a read; host tests a note across a page and span's arithmetic, each mutation caught
+2026-12-05	484	ac48b647	15	rules-and-docs	optional	demonstrated	fixed	a067dfc4	host.rs doc: adapters make list | prog three stages
+2026-12-05	484	ac48b647	16	rules-and-docs	optional	unverified	fixed	a067dfc4	lines strips CR before LF as open does; host test kept a\r before; lines(1), usage and pipeline-stdio say so

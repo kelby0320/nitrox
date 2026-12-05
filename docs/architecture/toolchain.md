@@ -122,7 +122,10 @@ The target's link script makes `_start` the entry, and `std` defines it (`pal/ni
 4. **`main`**, rustc's around the program's `fn main`, whose return is the exit.
 
 Every program `std` links carries the `stdio: bytes` note ([`program-notes.md`](../spec/program-notes.md)),
-read once from `_start` so it is linked.
+read once from `_start` so it is linked. **The shell reads it at launch** (`nxsh::notes`) and places
+an adapter, `lines` or `text`, where such a program meets a native one, feeding it text and taking
+its output as lines at its own ends of a pipeline ([`pipeline-stdio.md`](../spec/pipeline-stdio.md)
+§ Two kinds of stream).
 
 ## Ports
 
