@@ -143,10 +143,18 @@ impl Tty {
     /// Take every pending message from the terminal without blocking, recording a `Ctrl-C` for the
     /// evaluator's checkpoint too; whether one came.
     pub(crate) fn poll_interrupt(&self) -> bool {
+        self.poll().0
+    }
+
+    /// [`poll_interrupt`](Self::poll_interrupt), and whether the terminal has gone.
+    pub(crate) fn poll(&self) -> (bool, bool) {
         let mut hit = false;
         let mut msg = Msg::new();
-        // WouldBlock (nothing queued) is the common case.
-        while self.chan.recv(&mut msg).is_ok() {
+        loop {
+            // WouldBlock (nothing queued) is the common case.
+            if let Err(e) = self.chan.recv(&mut msg) {
+                return (hit, e.code() == libkern::KError::PeerClosed);
+            }
             if let Ok(m) = librsproto::decode(msg.payload())
                 && m.op == librsproto::OP_TTY_INTERRUPT
             {
@@ -154,6 +162,5 @@ impl Tty {
                 hit = true;
             }
         }
-        hit
     }
 }

@@ -27,17 +27,17 @@ use libkern::Rights;
 use libkern::abi::{IPC_PAYLOAD_SIZE, NS_ENTRY_PATH_MAX};
 use libos::boot::Start;
 use libos::log::{self, Line};
-use libos::{Channel, Deadline, File, Handle, MapRead, Msg, Namespace, NsReadOnly, Only, Ref, WaitSet, block_on};
-use libstream::channel::{ChannelSink, IpcPort, MsgPort};
+use libos::{Channel, Deadline, File, Handle, MapRead, Msg, Namespace, NsReadOnly, Only, WaitSet, block_on};
+use libstream::channel::{Feed, IpcPort, MsgPort};
 use libstream::setup::{StageStreams, receive_setup, setup_is_pending};
-use libstream::wire::ByteSink;
 use notices::Notices;
-use nxsh::adapt::{PlainLines, place};
+use nxsh::adapt::place;
 use nxsh::host::{Host, PipelineRun, StageSpec, StageStatus};
 use nxsh::notes::Kind;
-use nxsh::pipeline::{Pipeline, Stage, Sys};
+use nxsh::pipeline::{Pipeline, Stage};
 use nxsh::{Interp, RunMode};
 use tty::Tty;
+use watch::{Running, Watch, terminate_all};
 
 #[global_allocator]
 static ALLOC: libheap::Heap = libheap::Heap;
@@ -70,45 +70,12 @@ const HELP: &str = "usage: nxsh [SCRIPT [ARG...] | -c SOURCE [ARG...]]\n\
 /// Cap on a captured stage output, so a spawned program cannot run the shell out of memory.
 const MAX_CAPTURE: usize = 1 << 20;
 
-/// Write every diagnostic waiting on `err` to the terminal, and do not block.
-///
-/// Each is one whole message: `stderr` is shared between stages, and a partial line would
-/// interleave.
-fn drain_diagnostics(err: Option<Ref<'_, Channel, Only>>, tty: Option<&Tty>) {
-    let Some(err) = err else { return };
-    let mut msg = Msg::new();
-    loop {
-        // Every spawned program holds a `SEND` duplicate of this endpoint, so a stage can send
-        // handles: they close as `_sent` drops, or the shell's spawns would fail in the end.
-        let Ok(_sent) = err.recv(&mut msg) else {
-            break; // WouldBlock (nothing waiting) or the last stage has closed its end
-        };
-        let (level, text) = libstream::diag::parse(msg.payload());
-        let Ok(text) = core::str::from_utf8(text) else {
-            continue; // a diagnostic is text; anything else is not ours to render
-        };
-        // Strip the newline: `write_crlf` ends every line.
-        let text = text.strip_suffix('\n').unwrap_or(text);
-        if let Some(tty) = tty {
-            // Drawn like the shell's own errors, a warning in its own colour, a notice plain
-            // (see `repl::diagnostic`).
-            let painted = match nxsh::style::for_level(level) {
-                Some(sgr) => nxsh::style::paint(true, sgr, text),
-                None => alloc::string::String::from(text),
-            };
-            tty.write_crlf(&painted);
-        } else {
-            log::write(text.as_bytes());
-            log::write(b"\n");
-        }
-    }
-}
-
 mod notices;
 mod plain;
 mod stage;
 mod stages;
 mod tty;
+mod watch;
 
 struct NitroxHost {
     namespace: Handle<Namespace, NsReadOnly>,
@@ -205,92 +172,53 @@ impl Host for NitroxHost {
         let tty = tty.as_deref();
         // A program that writes bytes, last and shown, is shown on the terminal as it writes.
         let shown_tty = tty.filter(|_| shown && bytes_out);
-        let mut plain_lines = PlainLines::default();
         let mut p = Pipeline::new(stages::Stages::new(self, images, &argvs, env));
         let ends = p.start(&plan, fed.is_some(), shown)?;
-
-        // An interrupt that arrived during setup: handing a stage its terminal is a tty exchange,
-        // and `Tty::await_reply` records a `Ctrl-C` there rather than leaving it queued, so the
-        // waits below would never see it and `sleep 60` would run its minute (`test-interactive`
-        // step 19). The flag stays set for the evaluator's checkpoint.
-        if notices.interrupted() {
-            terminate_all(&mut p);
-        }
-
-        // Feed the head stage only once everything downstream is running.
-        //
-        // The one window where the shell is not draining: `put` blocks on a depth-4 pipe, so a head
-        // stage that stops reading `stdin` stops the shell, and a stage blocked on its 37th unread
-        // diagnostic is such a stage. Closing it needs an interleaved send in `ChannelSink`.
-        if let (Some(tx), Some(bytes)) = (ends.feed, fed.as_deref()) {
-            drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
-            if let Some(feed) = p.sys.take_channel(tx) {
-                let mut sender = ChannelSink::new(IpcPort::owning(feed), IPC_PAYLOAD_SIZE);
-                let _ = sender.put(bytes);
-                let _ = sender.finish();
-                // Closed, so the stage sees the stream end.
-                drop(sender);
-            }
+        // Fed in the waits below as the head reads, once everything downstream runs: a head that
+        // writes as it reads stops reading while its output is unread.
+        let feed = ends.feed.zip(fed).and_then(|(tx, bytes)| {
+            let port = IpcPort::owning(p.sys.take_channel(tx)?);
             p.close(tx);
-            drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
-        }
+            Some(Feed::new(port, bytes, IPC_PAYLOAD_SIZE))
+        });
+        // Its first read passes on a `Ctrl-C` a setup exchange recorded (`test-interactive` 19).
+        let mut watch = Watch::new(tty, &notices, &ends, feed);
 
         // Read the tail *before* reaping: a stage that has filled its channel is waiting
         // for this reader, so reaping first would deadlock any producer larger than one
         // pipe's worth.
         let mut output: Option<Vec<u8>> = None;
-        // Whether a terminate was passed on; the exits read here are kept for `reap`.
-        let mut stop_sent = false;
         if let Some((rx, tail)) = ends.capture.and_then(|rx| Some((rx, p.sys.take_channel(rx)?))) {
             // The terminal is watched here, not only in `reap` (§11h): the tail's output does not
             // close until the last stage exits, so `sleep 60 | …` blocks here. Diagnostics are
-            // drained here too, with or without a terminal, or a long job's progress would arrive
+            // shown here too, with or without a terminal, or a long job's progress would arrive
             // as a wall of text at the end.
             //
-            // One loop that waits, drains and reads, taking the tail's messages one at a time
-            // rather than through `ChannelReceiver::receive`, which loops on `rx` alone: a stage
-            // blocked on its 37th unread diagnostic would never send its `last` message.
+            // One loop that waits, reads and takes the tail's messages one at a time rather than
+            // through `ChannelReceiver::receive`, which loops on `rx` alone: a stage blocked on its
+            // 37th unread diagnostic would never send its `last` message.
             let mut port = IpcPort::owning(tail);
             let mut bytes: Vec<u8> = Vec::new();
             let mut complete = false;
             let mut overflowed = false;
             loop {
-                // The notification channel too: a terminate request must reach the stages during
-                // this wait, and a stage's exit read here is kept for `reap`.
-                drain_notifications(&mut p, &notices, &mut stop_sent);
-                // Poll before blocking: a waiter arriving after a message was enqueued never sees
-                // that edge, and the tty queues the interrupt in the same console read as the line
-                // that started the pipeline.
-                drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
-                plain::drain(ends.plain.and_then(|h| p.sys.channel(h)), &mut plain_lines, tty);
-                if let Some(tty) = tty
-                    && tty.poll_interrupt()
-                {
-                    terminate_all(&mut p);
-                    continue;
-                }
+                // Before blocking: a waiter arriving after a message was enqueued never sees that
+                // edge, and the tty queues the interrupt in the same console read as the line that
+                // started the pipeline.
+                watch.read(&mut p);
                 let waited = {
-                    let mut set = WaitSet::<5>::new();
+                    let mut set = WaitSet::<6>::new();
                     let _ = set.add(port.channel());
-                    for ch in
-                        [Some(ends.diagnostics), ends.plain].into_iter().flatten().filter_map(|h| p.sys.channel(h))
-                    {
-                        let _ = set.add(ch);
-                    }
-                    if let Some(notify) = notices.notify() {
-                        let _ = set.add(notify);
-                    }
-                    if let Some(tty) = tty {
-                        let _ = set.add(tty.channel());
-                    }
+                    watch.add(&p, &mut set);
                     set.wait(Deadline::NEVER)
                 };
-                let output_ready = match waited {
-                    Ok(found) if !found.is_empty() => found.contains(0),
+                let found = match waited {
+                    Ok(found) if !found.is_empty() => found,
                     _ => break, // the wait failed; there is nothing more to read
                 };
+                watch.waited(&found);
                 // Only `rx` means output; reading on any other wake would block.
-                if output_ready {
+                if found.contains(0) {
                     let before = bytes.len();
                     match port.recv(&mut bytes) {
                         Ok(last) => complete = last,
@@ -313,7 +241,7 @@ impl Host for NitroxHost {
                     }
                 }
             }
-            drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
+            watch.read(&mut p);
             if overflowed {
                 return Err(String::from("a stage produced more output than nxsh will hold"));
             }
@@ -328,18 +256,9 @@ impl Host for NitroxHost {
             p.close(rx);
         }
 
-        let errs = (ends.diagnostics, ends.plain, &mut plain_lines);
-        let reaped = reap(&mut p, &notices, tty, errs, &plan, strict, stop_sent);
+        let reaped = reap(&mut p, &mut watch, &plan, strict);
         p.reaped();
-        // One last drain, after every stage is gone: a program's final word can be sent just before
-        // `exit`, after the wait that noticed the exit returned.
-        drain_diagnostics(p.sys.channel(ends.diagnostics), tty);
-        plain::drain(ends.plain.and_then(|h| p.sys.channel(h)), &mut plain_lines, tty);
-        plain::finish(&mut plain_lines, tty);
-        p.close(ends.diagnostics);
-        if let Some(h) = ends.plain {
-            p.close(h);
-        }
+        watch.finish(&mut p);
 
         Ok(PipelineRun { stages: reaped, output })
     }
@@ -452,51 +371,24 @@ impl Host for NitroxHost {
 
 /// Collect each stage's `ChildExited`, by its pid, and report each stage the shell started, an
 /// adapter among them, in the order of the chain.
-fn reap(
-    p: &mut Pipeline<stages::Stages<'_>>,
-    notices: &Notices,
-    tty: Option<&Tty>,
-    (err, plain, plain_lines): (u64, Option<u64>, &mut PlainLines),
-    stages: &[Stage<'_>],
-    strict: bool,
-    // Whether the capture wait passed a terminate request on.
-    stop_sent: bool,
-) -> Vec<StageStatus> {
-    let mut asked = stop_sent;
-    while !p.all_exited() {
+fn reap(p: &mut Running<'_>, watch: &mut Watch<'_>, stages: &[Stage<'_>], strict: bool) -> Vec<StageStatus> {
+    loop {
         // Wait on the terminal as well as the children: this is the only place `Ctrl-C` is noticed
-        // while a stage is slow (§11h). Diagnostics are drained here too: a pipeline with nothing
-        // on its tail spends the whole job in this loop.
-        drain_diagnostics(p.sys.channel(err), tty);
-        plain::drain(plain.and_then(|h| p.sys.channel(h)), plain_lines, tty);
+        // while a stage is slow (§11h). What stages say is shown here too: a pipeline with nothing
+        // on its tail spends the whole job in this loop. A stage asked to stop that ignores it is
+        // still waited for.
+        watch.read(p);
+        if p.all_exited() {
+            break;
+        }
         let waited = {
-            let mut set = WaitSet::<4>::new();
-            if let Some(notify) = notices.notify() {
-                let _ = set.add(notify);
-            }
-            for ch in [Some(err), plain].into_iter().flatten().filter_map(|h| p.sys.channel(h)) {
-                let _ = set.add(ch);
-            }
-            if let Some(tty) = tty {
-                let _ = set.add(tty.channel());
-            }
+            let mut set = WaitSet::<5>::new();
+            watch.add(p, &mut set);
             set.wait(Deadline::NEVER)
         };
-        drain_diagnostics(p.sys.channel(err), tty);
-        plain::drain(plain.and_then(|h| p.sys.channel(h)), plain_lines, tty);
-        if !matches!(waited, Ok(found) if !found.is_empty()) {
-            continue;
+        if let Ok(found) = waited {
+            watch.waited(&found);
         }
-        // Poll before blocking, for the same reason as the capture wait above. Every stage is asked
-        // to stop, once; a stage that ignores the request is still waited for.
-        if let Some(tty) = tty
-            && !asked
-            && tty.poll_interrupt()
-        {
-            asked = true;
-            terminate_all(p);
-        }
-        drain_notifications(p, notices, &mut asked);
     }
 
     let mut out = Vec::with_capacity(stages.len());
@@ -516,22 +408,6 @@ fn reap(
         out.push(StageStatus { command, exit_status: code, crashed, cancelled: false });
     }
     out
-}
-
-/// Ask every stage to stop: a request, which a stage may take its time over.
-fn terminate_all(p: &mut Pipeline<stages::Stages<'_>>) {
-    for c in p.children() {
-        p.sys.terminate(c);
-    }
-}
-
-/// Read what the notification queue holds while a pipeline runs: exits are kept for `reap`, and a
-/// terminate request asks every stage to stop once (`asked`).
-fn drain_notifications(p: &mut Pipeline<stages::Stages<'_>>, notices: &Notices, asked: &mut bool) {
-    if notices.drain(p.exits()) && !*asked {
-        *asked = true;
-        terminate_all(p);
-    }
 }
 
 /// Resolve `path` to a handle of the kind the caller expects, with **file** rights — mapping and

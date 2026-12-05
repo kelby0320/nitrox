@@ -51,6 +51,7 @@ mod registry;
 mod replies;
 mod services;
 mod setup;
+mod shell_waits;
 mod std_io;
 mod std_programs;
 mod storage;
@@ -181,7 +182,9 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & std_io::std_children_bare_stream_test(root, notify.as_ref())
         & std_io::std_children_fault_test(root, notify.as_ref())
         & bytes::the_adapters_convert_test(root, notify.as_ref())
+        & bytes::text_fails_on_what_is_not_a_whole_stream_test(root, notify.as_ref())
         & bytes::the_shell_places_the_adapters_test(root, notify.as_ref())
+        & shell_waits::the_shell_waits_feeds_and_stops_test(root, notify.as_ref())
         & started_handles_are_kept_test(root)
         & each_thread_keeps_its_tls_base_test(root)
         & a_thread_that_loads_the_tls_segment_changes_no_other_test(root)

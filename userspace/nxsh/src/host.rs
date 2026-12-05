@@ -3,9 +3,9 @@
 //!
 //! [`Host::run`] takes a run of consecutive external stages, not one: the stages are concurrent
 //! processes streaming through bounded IPC channels, which are the kernel's business and not
-//! serialised through the shell. Only the final output is captured. A standard pipeline has at most
-//! one external stage (§10a made every filter a generic operator); the N-stage machinery is for a
-//! user's own programs and is exercised against the mock.
+//! serialised through the shell. Only the final output is captured. The host may start more stages
+//! than it was given: an adapter goes wherever a program that writes bytes meets one that reads the
+//! typed stream, so `list | prog` runs three, and each is reported (`crate::adapt`).
 
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};

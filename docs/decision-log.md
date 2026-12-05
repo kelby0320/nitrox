@@ -39847,3 +39847,29 @@ reads with keys and keeps every write as the screen: `prog | count`, a file's te
 counting three, `prog | text` (`lines` placed), `prog | lines | count` (none placed), and a chain
 whose second stage ends before its first crashes, each exit its own. `prog` is `std-filter`, a test
 port. Each claim was controlled by a boot without it.
+
+**The review's fixes** (the PR's own review, 2026-12-04):
+- **The shell waits on a channel only while it has a writer**: a stage that writes bytes to its
+  stderr holds no copy of the diagnostic sink, so with no typed stage that sink had none from the
+  start, and a wait on it returned at once: the shell spun through every port's run, busy at 28 of
+  28 looks a boot took. A drain that finds the writers gone closes the channel, and the terminal's
+  is left out once it has gone. The capture and the reap share one `Watch` of what they wait on.
+- **The head stage is fed a message at a time as it reads** (`libstream::channel::Feed`), each held
+  by the kernel while its pipe is full, in the same waits that read the tail. Fed whole first, a
+  head that writes as it reads stopped reading once its output was full, and the shell, blocked on
+  the feed, never read it: `open big.txt | std-stdin` hung for good. libos's model now fails a held
+  send `PeerClosed` when its reader closes, as the kernel does, which the feed's test needs.
+- **A `Ctrl-C` an exchange with the terminal stepped over stops the pipeline**: showing what a
+  stage wrote is such an exchange, which recorded the interrupt and left nothing queued for the
+  wait's poll, so the stage ran its course. The waits read the flag too.
+- **A program whose note the shell does not read is refused**, as `program-notes.md` says: more
+  than 64 program headers or a note over 4,096 bytes was skipped, and the program run as typed.
+  Reading a program's notes moved into `nxsh::notes` behind a read of the file, so the page
+  arithmetic and a note across a page are host-tested.
+- **`lines` takes off a carriage return before a newline**, as `open` does a file's lines; `text`
+  says a failed write as that, not as a stream cut short (`coreutils::adapter::text_failure`).
+- **Tests the review found missing**: the decoder past a header, an error record and an unknown
+  one, and letting go of what it read; `text` fed what is not a stream and a stream cut short, in a
+  boot.
+- **Deferred to Part F.5, within this phase** (the maintainer's call): a program `with` runs in a
+  view is taken as typed (`TODO(with-program-kinds)`).

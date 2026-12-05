@@ -39,5 +39,5 @@ each names.
 
 **Where a reader finds the note**: the program headers the ELF header names, which can lie past the
 first 256 bytes the shell reads to decide what runs (`HEAD_LEN`), and each `PT_NOTE` among them, at
-the offset it names. `nxsh` reads at most 64 program headers and 4,096 bytes of a note segment; a
-program whose headers name a note it cannot read does not run.
+the offset it names. `nxsh` reads at most 64 program headers and 4,096 bytes of a note segment, and
+refuses a program with more: a program whose headers name a note it cannot read does not run.

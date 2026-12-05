@@ -12,9 +12,6 @@ use nxsh::host::StageSpec;
 use nxsh::notes::{self, Kinds};
 use nxsh::paths::program_path;
 
-/// The granule a file maps at.
-const PAGE: u64 = 4096;
-
 /// A stage resolved: the image it spawns, the argv it is sent and what its streams carry.
 pub(crate) type Resolved = (Handle<File, MapRead>, Vec<String>, Kinds);
 
@@ -40,10 +37,12 @@ impl Images {
 impl NitroxHost {
     /// The image a stage spawns, the argv it is sent and what its streams carry: the stage's own
     /// program if it is ELF, else the interpreter or `nxsh` that [`what_runs`] picks, run on the
-    /// file. The kinds are the image's, from its notes.
+    /// file. The kinds are the image's, from its notes: a program `with` runs in a view is taken
+    /// as `with` is, typed, whatever its own note says (`TODO(with-program-kinds)`).
     ///
-    /// Every stage is read, a `/bin` name included, since the file is what says; the cost is one
-    /// map of at most [`HEAD_LEN`] bytes per stage, against a spawn that maps the whole image.
+    /// Every stage is read, a `/bin` name included, since the file is what says; the cost is a map
+    /// of at most [`HEAD_LEN`] bytes, one of its program headers and one a note per stage, against
+    /// a spawn that maps the whole image.
     pub(crate) fn resolve_stage(&mut self, spec: &StageSpec, env: &Record) -> Result<Resolved, String> {
         let h = self.resolve_program(&spec.program)?;
         // A bare name found at all is `/bin/{name}` while `PROGRAM_DIRS` has one entry; a second
@@ -68,16 +67,10 @@ impl NitroxHost {
     }
 }
 
-/// What the program `h`, whose first bytes are `head`, says its streams carry: typed but where its
-/// `stdio` note says bytes. Headers that name a note it cannot read are an error, not typed.
+/// What the program `h`, whose first bytes are `head`, says its streams carry
+/// ([`notes::kinds_of`]).
 fn kinds_of(h: &Handle<File, MapRead>, head: &[u8]) -> Result<Kinds, &'static str> {
-    let Some((at, len)) = notes::header_table(head) else { return Ok(Kinds::default()) };
-    let table = read_at(h, at, len).ok_or("its program headers could not be read")?;
-    let mut kinds = Kinds::default();
-    for (at, len) in notes::note_segments(&table) {
-        kinds = notes::kinds(&read_at(h, at, len).ok_or("its notes could not be read")?, kinds);
-    }
-    Ok(kinds)
+    notes::kinds_of(head, |at, len| read_at(h, at, len))
 }
 
 /// `len` bytes of the file `h` from `offset`, through a mapping of the pages that hold them, as
@@ -87,9 +80,8 @@ fn read_at(h: &Handle<File, MapRead>, offset: u64, len: usize) -> Option<Vec<u8>
     if len == 0 {
         return Some(Vec::new());
     }
-    let page = offset - offset % PAGE;
-    let skip = usize::try_from(offset - page).ok()?;
-    let map = h.map_range(usize::try_from(page).ok()?, skip.checked_add(len)?).ok()?;
+    let (page, skip, mapped) = notes::span(offset, len)?;
+    let map = h.map_range(page, mapped).ok()?;
     let mut out = vec![0; len];
     map.read_into(skip, &mut out).ok()?;
     Some(out)

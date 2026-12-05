@@ -396,6 +396,8 @@ session's and application's from named members. The maintainer's call:
   stages in `$last.status`.
 - **The gate types at nxsh's prompt** at a terminal boot-probe plays, and adds `list | prog`,
   `prog | text`, `prog | lines` and a chain whose exits come out of order.
+- **A program `with` runs in a view is taken as typed**, as `with` carries no note: deferred to F.5
+  (`TODO(with-program-kinds)`), within this phase (the maintainer's call, on the review).
 
 - **E.1 The note**, found by the shell from the program headers its head holds: a second read at the
   `PT_NOTE` they name. The head is `HEAD_LEN`, 256 bytes, and a `std` program's ELF and program
@@ -434,6 +436,9 @@ session's and application's from named members. The maintainer's call:
     answers), and `-L` on each followed directory (`same-file`'s `unknown` handle always errors).
   - A non-UTF-8 argument or path does not round-trip: `std::os::unix::ffi` is absent.
   - Memory maps fall back to reads (`memmap2`'s stub), and hyperlinks have no hostname.
+- **F.5 A port in a view**: `with` says the kinds of the program it runs, read where the view
+  resolves it, or the shell asks it, so `with VIEW rg pat | count` places `lines`; closes
+  `TODO(with-program-kinds)`.
 - **If ripgrep needs a source change**, it stops being the proof, and tokei takes its place.
 
 ## Part G — Dynamic linking (may be deferred)

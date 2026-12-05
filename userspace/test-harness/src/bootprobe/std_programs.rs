@@ -57,6 +57,17 @@ pub(super) struct Given<'a> {
     pub(super) bare_stderr: bool,
     /// What the terminal answers its raw reads with, a read each, then `Ctrl-D`.
     pub(super) keys: Option<&'a [&'a [u8]]>,
+    /// Each sends an `Interrupt` before the reply to the write that puts it on the screen.
+    pub(super) interrupt_at: &'a [&'a [u8]],
+    /// How busy the machine is while the screen holds the one and not the other.
+    pub(super) sampled: Option<&'a Sampled<'a>>,
+}
+
+/// How often another CPU than the sampler's was busy, of how many looks, between two screens.
+pub(super) struct Sampled<'a> {
+    pub(super) from: &'a [u8],
+    pub(super) to: &'a [u8],
+    pub(super) busy: Cell<(u32, u32)>,
 }
 
 /// The terminal boot-probe plays: the lines it answers, the siblings it gave, the last answer.
@@ -68,6 +79,7 @@ struct Played<'a> {
     last: Option<Vec<u8>>,
     typed: usize,
     screen: Vec<u8>,
+    interrupted: usize,
 }
 
 fn run(
@@ -115,8 +127,16 @@ pub(super) fn run_given(
     let err_end = if given.bare_stderr { err_end.without_duplicate().ok()? } else { err_end };
     let streams = StageStreams { stdin, stdout: Some(out_end), stderr: Some(err_end), shown: given.shown };
     send_stage_setup(&setup, streams, tty_end, argv, env, Deadline::NEVER).ok()?;
-    let mut played =
-        Played { given, reads: 0, siblings: Vec::new(), granted: 0, last: None, typed: 0, screen: Vec::new() };
+    let mut played = Played {
+        given,
+        reads: 0,
+        siblings: Vec::new(),
+        granted: 0,
+        last: None,
+        typed: 0,
+        screen: Vec::new(),
+        interrupted: 0,
+    };
     let (mut written, mut open, mut asked) = ([Vec::new(), Vec::new()], [true, true], stop_after.is_none());
     let (deadline, mut msg) = (clock_ns() + 10_000 * MS, Msg::new());
     while open.iter().any(|&o| o) && clock_ns() < deadline {
@@ -134,6 +154,13 @@ pub(super) fn run_given(
                     }
                 }
             }
+        }
+        if let Some(sampled) = given.sampled
+            && played.shows(sampled.from)
+            && !played.shows(sampled.to)
+        {
+            let (busy, looks) = sampled.busy.get();
+            sampled.busy.set((busy + u32::from(others_busy(root).unwrap_or(true)), looks + 1));
         }
         if !asked && stop_after.is_some_and(|said| written[0].ends_with(said)) {
             asked = child.terminate().is_ok();
@@ -165,6 +192,10 @@ pub(super) fn run_given(
 }
 
 impl Played<'_> {
+    fn shows(&self, what: &[u8]) -> bool {
+        self.screen.windows(what.len()).any(|w| w == what)
+    }
+
     /// Answer each request queued on `tty` and on each sibling it gave, as a terminal would.
     fn answer(&mut self, tty: &Handle<Channel, Only>) {
         self.answer_on(tty);
@@ -200,6 +231,14 @@ impl Played<'_> {
             });
             if asked.op == OP_TTY_WRITE {
                 self.screen.extend_from_slice(asked.body);
+                let due = self.given.interrupt_at.get(self.interrupted).filter(|at| self.shows(at));
+                if due.is_some() {
+                    self.interrupted += 1;
+                    let n = librsproto::encode(&mut out, OP_TTY_INTERRUPT, 0, RS_FLAG_REPLY, &[], 0).unwrap_or(0);
+                    if reply.set(&out[..n]).is_ok() {
+                        let _ = tty.send(&reply, &mut Carried::new());
+                    }
+                }
             }
             let done = matches!(asked.op, OP_TTY_WRITE | OP_TTY_SET_MODE).then_some(&[][..]);
             let line = line.or(keys).or(done);
@@ -246,6 +285,23 @@ impl Played<'_> {
             }
         }
     }
+}
+
+/// Whether a CPU other than the caller's is running something or has something ready, as
+/// `/proc/sched/stats` says: the caller's own CPU is running it. `None` if it could not be read.
+fn others_busy(root: Root<'_>) -> Option<bool> {
+    let stats = lookup::<File, MapRead, _>(root, "/proc/sched/stats", Rights::MAP_READ).ok()?;
+    let mut text = [0u8; 4096];
+    stats.map(4096).ok()?.read_into(0, &mut text).ok()?;
+    let field = |line: &[u8], name: &[u8]| {
+        let at = line.windows(name.len()).position(|w| w == name)? + name.len();
+        Some(line[at..].iter().take_while(|b| b.is_ascii_digit()).fold(0u64, |n, b| n * 10 + u64::from(b - b'0')))
+    };
+    let cpus = text.split(|&b| b == b'\n').filter(|l| l.starts_with(b"cpu="));
+    let (running, ready) = cpus.fold((0, 0), |(running, ready), l| {
+        (running + u64::from(field(l, b" idle=") == Some(0)), ready + field(l, b" ready=").unwrap_or(0))
+    });
+    Some(running > 1 || ready > 0)
 }
 
 /// A failure, with what the program wrote and how it ended.

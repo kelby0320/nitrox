@@ -5,6 +5,7 @@
 use crate::tty::Tty;
 use alloc::string::String;
 use alloc::vec::Vec;
+use libkern::KError;
 use libos::log;
 use libos::{Channel, Msg, Only, Ref};
 use nxsh::adapt::PlainLines;
@@ -22,12 +23,16 @@ pub(crate) fn show(tty: &Tty, bytes: &[u8]) {
 }
 
 /// Every message waiting on `err`, the stderr the programs that write bytes share, said a line at a
-/// time as each sender completes one. Does not block.
-pub(crate) fn drain(err: Option<Ref<'_, Channel, Only>>, lines: &mut PlainLines, tty: Option<&Tty>) {
-    let Some(err) = err else { return };
+/// time as each sender completes one. Does not block: whether every writer has gone.
+pub(crate) fn drain(err: Option<Ref<'_, Channel, Only>>, lines: &mut PlainLines, tty: Option<&Tty>) -> bool {
+    let Some(err) = err else { return false };
     let mut msg = Msg::new();
-    // A handle a message brought closes as `_sent` drops.
-    while let Ok(_sent) = err.recv(&mut msg) {
+    loop {
+        // A handle a message brought closes as `_sent` drops.
+        let _sent = match err.recv(&mut msg) {
+            Ok(sent) => sent,
+            Err(e) => return e.code() == KError::PeerClosed,
+        };
         lines.push(msg.sender_pid(), msg.payload(), &mut |line| say(tty, &line));
     }
 }

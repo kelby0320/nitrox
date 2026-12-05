@@ -130,10 +130,10 @@ impl<S: Sys> Pipeline<S> {
             let (rx, tx) = self.pipe(4, "an input pipe")?;
             (upstream, feed) = (Some(rx), Some(tx));
         }
-        // One `stderr` for the whole pipeline (§1's shared diagnostic sink). The slack is 36 messages, and that is a bound: a stage sends with `SENDMODE_BLOCK`, so
-        // once the ring and the kernel's pending-sender queue (`IpcChannel::MAX_PENDING_SENDS`, 4)
-        // are full it blocks, at its 37th unread diagnostic. The shell must be draining by then; it
-        // drains at every wait, and the one window left is named at the feed.
+        // One `stderr` for the whole pipeline (§1's shared diagnostic sink). The slack is 36
+        // messages, and that is a bound: a stage sends with `SENDMODE_BLOCK`, so once the ring and
+        // the kernel's pending-sender queue (`IpcChannel::MAX_PENDING_SENDS`, 4) are full it
+        // blocks, at its 37th unread diagnostic. The shell drains both channels at every wait.
         let (diagnostics, sink) = self.pipe(32, "a diagnostic channel")?;
         let plain = match stages.iter().any(|s| s.kinds.stderr == Kind::Bytes) {
             true => Some(self.pipe(32, "a channel for programs' stderr")?),

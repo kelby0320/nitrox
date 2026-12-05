@@ -20,7 +20,8 @@ pub const LINE_MAX: usize = 1 << 20;
 /// refused `TooLarge`, so a length that lies cannot hold unbounded memory.
 pub const PENDING_MAX: usize = 1 << 22;
 
-/// Bytes cut into lines as they come: each line without its newline, invalid UTF-8 replaced.
+/// Bytes cut into lines as they come: each line without its newline, or the carriage return and
+/// newline that end it, as the shell's `open` cuts a file; invalid UTF-8 replaced.
 #[derive(Default)]
 pub struct Lines {
     partial: Vec<u8>,
@@ -30,7 +31,10 @@ impl Lines {
     /// Take `bytes`, handing `line` each line they complete.
     pub fn push(&mut self, mut bytes: &[u8], line: &mut impl FnMut(String)) {
         while let Some(at) = bytes.iter().position(|&b| b == b'\n') {
-            self.extend(&bytes[..at], line);
+            if at == 0 && self.partial.last() == Some(&b'\r') {
+                self.partial.pop();
+            }
+            self.extend(bytes[..at].strip_suffix(b"\r").unwrap_or(&bytes[..at]), line);
             line(self.take());
             bytes = &bytes[at + 1..];
         }

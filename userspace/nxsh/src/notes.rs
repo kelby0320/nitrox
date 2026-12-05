@@ -26,11 +26,14 @@ pub struct Kinds {
     pub stderr: Kind,
 }
 
-/// The most program headers read: a table larger is not a program the loader takes.
+/// The most program headers read, far more than a program has; the loader takes more.
 pub const MAX_HEADERS: usize = 64;
 
 /// The most bytes of one `PT_NOTE` read: Nitrox's notes are a few dozen.
 pub const MAX_NOTES: usize = 4096;
+
+/// The granule a file maps at.
+pub const PAGE: u64 = 4096;
 
 const PT_NOTE: u32 = 4;
 const HEADER_LEN: usize = 56;
@@ -39,27 +42,58 @@ fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
     bytes.get(at..at + N)?.try_into().ok()
 }
 
-/// The program-header table of the little-endian ELF64 file whose first bytes are `head`: its
-/// offset and length. `None` for anything else, or a table of more than [`MAX_HEADERS`].
-pub fn header_table(head: &[u8]) -> Option<(u64, usize)> {
-    if head.get(..6)? != b"\x7fELF\x02\x01" {
-        return None;
+/// **What the program whose first bytes are `head` says its streams carry**, its file read through
+/// `read(offset, len)`: typed but where its `stdio` note says bytes. What is not an ELF64 program
+/// the loader refuses; headers naming what cannot be read are an error, not a guess.
+pub fn kinds_of(head: &[u8], mut read: impl FnMut(u64, usize) -> Option<Vec<u8>>) -> Result<Kinds, &'static str> {
+    let Some((at, len)) = header_table(head)? else { return Ok(Kinds::default()) };
+    let table = read(at, len).ok_or("its program headers could not be read")?;
+    let mut found = Kinds::default();
+    for (at, len) in note_segments(&table)? {
+        found = kinds(&read(at, len).ok_or("its notes could not be read")?, found);
     }
-    let offset = u64::from_le_bytes(word(head, 32)?);
-    let (size, count) = (u16::from_le_bytes(word(head, 54)?), u16::from_le_bytes(word(head, 56)?));
-    (usize::from(size) == HEADER_LEN && usize::from(count) <= MAX_HEADERS)
-        .then_some((offset, usize::from(count) * HEADER_LEN))
+    Ok(found)
 }
 
-/// Each `PT_NOTE` that `table`, the program headers, names: its offset and size. One empty, as the
-/// link script leaves a program with no notes, or larger than [`MAX_NOTES`], is left out.
-pub fn note_segments(table: &[u8]) -> Vec<(u64, usize)> {
-    let note = |h: &[u8]| -> Option<(u64, usize)> {
-        (u32::from_le_bytes(word(h, 0)?) == PT_NOTE).then_some(())?;
-        let size = usize::try_from(u64::from_le_bytes(word(h, 32)?)).ok().filter(|&s| s > 0 && s <= MAX_NOTES)?;
-        Some((u64::from_le_bytes(word(h, 8)?), size))
+/// The pages a read of `len` bytes at `offset` maps: the first's offset, the bytes' offset in it,
+/// and the length.
+pub fn span(offset: u64, len: usize) -> Option<(usize, usize, usize)> {
+    let page = offset - offset % PAGE;
+    let skip = usize::try_from(offset - page).ok()?;
+    Some((usize::try_from(page).ok()?, skip, skip.checked_add(len)?))
+}
+
+/// The program-header table of the little-endian ELF64 file whose first bytes are `head`: its
+/// offset and length. `None` for anything else; a table of more than [`MAX_HEADERS`] is an error.
+pub fn header_table(head: &[u8]) -> Result<Option<(u64, usize)>, &'static str> {
+    let table = || {
+        if head.get(..6)? != b"\x7fELF\x02\x01" {
+            return None;
+        }
+        let offset = u64::from_le_bytes(word(head, 32)?);
+        let (size, count) = (u16::from_le_bytes(word(head, 54)?), u16::from_le_bytes(word(head, 56)?));
+        (usize::from(size) == HEADER_LEN).then_some((offset, usize::from(count)))
     };
-    table.as_chunks::<HEADER_LEN>().0.iter().filter_map(|h| note(h)).collect()
+    match table() {
+        Some((_, count)) if count > MAX_HEADERS => Err("it has more program headers than nxsh reads"),
+        found => Ok(found.map(|(offset, count)| (offset, count * HEADER_LEN))),
+    }
+}
+
+/// Each `PT_NOTE` that `table`, the program headers, names: its offset and size. An empty one, as a
+/// program with no notes has, is none; one larger than [`MAX_NOTES`] is an error.
+pub fn note_segments(table: &[u8]) -> Result<Vec<(u64, usize)>, &'static str> {
+    let note = |h: &[u8]| -> Option<(u64, u64)> {
+        (u32::from_le_bytes(word(h, 0)?) == PT_NOTE).then_some(())?;
+        Some((u64::from_le_bytes(word(h, 8)?), u64::from_le_bytes(word(h, 32)?)))
+    };
+    let notes = table.as_chunks::<HEADER_LEN>().0.iter().filter_map(|h| note(h)).filter(|&(_, size)| size > 0);
+    notes
+        .map(|(at, size)| match usize::try_from(size) {
+            Ok(size) if size <= MAX_NOTES => Ok((at, size)),
+            _ => Err("it has a note larger than nxsh reads"),
+        })
+        .collect()
 }
 
 /// What `notes`, the bytes of a `PT_NOTE`, say each stream carries, starting from `kinds`: typed

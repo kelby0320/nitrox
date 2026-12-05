@@ -26,6 +26,13 @@ fn main() {
             println!("cwd {}", env::current_dir().expect("a cwd").display());
             println!("PATH={}", env::var("PATH").unwrap_or_default());
         }
+        // Said on stderr, then a sleep with stdin unread.
+        Some("wait") => {
+            let ms: u64 = args[2].parse().expect("a time");
+            eprintln!("std-child: waits {ms} ms");
+            thread::sleep(time::Duration::from_millis(ms));
+            println!("std-child: waited {ms} ms");
+        }
         Some("cwd") => println!("cwd {}", env::current_dir().expect("a cwd").display()),
         Some("line") => match io::stdin().lines().next() {
             Some(line) => println!("line: {}", line.expect("its line")),

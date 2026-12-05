@@ -398,8 +398,9 @@ pub const LINES: Usage = Usage {
     name: "lines",
     about: "usage: lines\n\
             \n\
-            Read bytes on stdin and write their lines, each without its newline and\n\
-            anything not UTF-8 replaced: Table<{line: String}>, a row a line as it comes.\n\
+            Read bytes on stdin and write their lines, each without the newline, or\n\
+            carriage return and newline, that ends it, and anything not UTF-8 replaced:\n\
+            Table<{line: String}>, a row a line as it comes.\n\
             The shell places it after a program that writes bytes, where a table is read.",
     flags: &[],
 };

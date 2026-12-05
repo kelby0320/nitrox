@@ -9,15 +9,27 @@ use libos::Notify;
 use libstream::wire::{Record, Schema, StreamFlags, TypeModifiers, TypeTag, Value};
 use libstream::{Item, TableReader, TableWriter};
 
-fn zero(kind: u32, code: i32) -> bool {
+pub(super) fn zero(kind: u32, code: i32) -> bool {
     (kind, code) == (EXIT_NORMAL, 0)
 }
 
 /// `program` fed `messages` on its stdin, which then closes.
 fn fed(root: Root<'_>, notify: &Handle<Notify, Only>, program: &str, messages: &[&[u8]]) -> Option<Ran> {
+    fed_to_end(root, notify, program, messages, 0)
+}
+
+/// [`fed`], ending with `code`.
+fn fed_to_end(
+    root: Root<'_>,
+    notify: &Handle<Notify, Only>,
+    program: &str,
+    messages: &[&[u8]],
+    code: i32,
+) -> Option<Ran> {
     let given = Given { stdin: Some(messages), stdin_closes: true, ..Given::default() };
     let path = alloc::format!("/bin/{program}");
-    run_given(root, notify, (&path, &[program], &Record::default()), &given, None, zero)
+    let ends = move |kind, end| (kind, end) == (EXIT_NORMAL, code);
+    run_given(root, notify, (&path, &[program], &Record::default()), &given, None, ends)
 }
 
 /// **The adapters convert as they read**: `lines` cuts bytes into a table of lines wherever its
@@ -63,6 +75,42 @@ pub(super) fn the_adapters_convert_test(root: Root<'_>, notify: Option<&Handle<N
     }
 }
 
+/// **`text` fails on what is not a stream, and on a stream cut short**, which it shows as far as it
+/// came: each said on its stderr, and its exit 1.
+pub(super) fn text_fails_on_what_is_not_a_whole_stream_test(
+    root: Root<'_>,
+    notify: Option<&Handle<Notify, Only>>,
+) -> bool {
+    const WHAT: &[u8] = b"text fails on what is not a stream, and on one cut short";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let Some(ran) = fed_to_end(root, notify, "text", &[b"name  n\n"], 1) else {
+        return words::verdict_line(WHAT, Some(b"text did not start"));
+    };
+    if find(&ran.err, b"text: stdin is not a stream").is_none() || !ran.out.is_empty() || !ran.ours {
+        return failed(WHAT, b"bytes: not refused as no stream, ending 1", &ran);
+    }
+    let schema =
+        Schema::new().field("name", TypeTag::String, TypeModifiers::NONE).field("n", TypeTag::Int, TypeModifiers::NONE);
+    let mut table = Vec::new();
+    let mut tw = TableWriter::new(&mut table);
+    let wrote = tw
+        .write_schema(StreamFlags::NONE, &schema)
+        .and_then(|()| tw.write_row(&[Value::Str("a".into()), Value::Int(1)]));
+    if wrote.is_err() {
+        return words::verdict_line(WHAT, Some(b"the table did not encode"));
+    }
+    let Some(ran) = fed_to_end(root, notify, "text", &[&table], 1) else {
+        return words::verdict_line(WHAT, Some(b"text did not start"));
+    };
+    match () {
+        _ if ran.out != b"name  n\na     1\n" => failed(WHAT, b"cut short: not shown as far as it came", &ran),
+        _ if find(&ran.err, b"text: the stream ended before its end").is_none() || !ran.ours => {
+            failed(WHAT, b"cut short: not said, ending 1", &ran)
+        }
+        _ => words::verdict_line(WHAT, None),
+    }
+}
+
 /// What nxsh's prompt is typed, a command a line, and what each must show between its own line and
 /// the next: every one of its parts, in any order, as a program's stderr may come before its output
 /// or after.
@@ -89,7 +137,7 @@ const TYPED: &[(&str, &[&str])] = &[
 ];
 
 /// `screen` without its escape sequences and carriage returns.
-fn plain(screen: &[u8]) -> Vec<u8> {
+pub(super) fn plain(screen: &[u8]) -> Vec<u8> {
     let (mut out, mut i) = (Vec::with_capacity(screen.len()), 0);
     while i < screen.len() {
         match screen[i] {
@@ -107,7 +155,7 @@ fn plain(screen: &[u8]) -> Vec<u8> {
     out
 }
 
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+pub(super) fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 

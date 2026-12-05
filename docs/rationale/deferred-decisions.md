@@ -2433,6 +2433,14 @@ its reader while the parent may still write. The shell will place adapters betwe
 stages (Phase 7 Part E.2 and E.3); `std::process` is to place the same, reading the child's note.
 Found in the review of Part D.6. Trigger: Part E's adapters.
 
+**A program run through `with` is read as typed — `TODO(with-program-kinds)`.** The shell reads a
+stage's kinds from the image it spawns, and for `with VIEW PROGRAM` that is `with`, which carries
+no note: the program it runs in the view is taken as typed whatever its own note says. So `with
+VIEW rg pat | count` places no `lines`, and a ported program's bytes reach a typed stdout, and its
+stderr the diagnostic sink, where its messages lack the level byte. `with` is to say the kinds of
+the program it runs, read where the view resolves it, or the shell to ask it. Found in the review
+of Phase 7 Part E. Trigger: Phase 7 Part F.5, as the maintainer asked it done within the phase.
+
 **A create's failed grow leaves the file it made — `TODO(create-grow-undo)`.** A resolve carrying
 `RESOLVE_CREATE` makes the file, then grows it; a grow that fails gives back its blocks and fails
 the resolve, but the name stays, an empty file. A create-new asked again is then refused

@@ -61,3 +61,34 @@ pub fn each_message(stage: &Stage, mut each: impl FnMut(&[u8]) -> bool) -> Resul
         }
     }
 }
+
+/// **What `text` says as it fails**, if it does, from how its read and writes went and what came:
+/// each cause named before what it leads to, so a failed write is said as that, even cut short.
+pub fn text_failure(read: Result<()>, bad: bool, short: bool, written: Result<()>) -> Option<&'static [u8]> {
+    match (read, written) {
+        (_, Err(WireError::PeerClosed)) => None,
+        (Err(_), _) => Some(b"text: stdin could not be read\n"),
+        _ if bad => Some(b"text: stdin is not a stream (TSM1)\n"),
+        (_, Err(_)) => Some(b"text: stdout could not be written\n"),
+        _ if short => Some(b"text: the stream ended before its end\n"),
+        (Ok(()), Ok(())) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_names_the_cause_of_its_failure() {
+        let (ok, gone, full) = (Ok(()), Err(WireError::PeerClosed), Err(WireError::SinkFull));
+        let said = |read, bad, short, written| text_failure(read, bad, short, written).map(|w| w.to_vec());
+        let say = |text: &str| Some(alloc::format!("text: {text}\n").into_bytes());
+        assert_eq!(said(ok, false, false, ok), None);
+        assert_eq!(said(ok, true, false, gone), None, "its reader gone, nothing is wanted");
+        assert_eq!(said(full, false, false, ok), say("stdin could not be read"));
+        assert_eq!(said(ok, true, false, full), say("stdin is not a stream (TSM1)"));
+        assert_eq!(said(ok, false, true, ok), say("the stream ended before its end"));
+        assert_eq!(said(ok, false, true, full), say("stdout could not be written"), "a write failed, not the stream");
+    }
+}

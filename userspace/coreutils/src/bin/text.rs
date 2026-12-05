@@ -9,14 +9,13 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use coreutils::adapter::{StdioNote, each_message};
+use coreutils::adapter::{StdioNote, each_message, text_failure};
 use coreutils::stage::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, Port, Stage};
 use coreutils::usage::TEXT;
 use libkern::abi::IPC_PAYLOAD_SIZE;
 use libos::boot::Start;
 use libos::{exit, log};
 use libstream::ByteSink;
-use libstream::WireError;
 use libstream::adapt::{Decoder, Event, Text};
 use libstream::channel::ChannelSink;
 use libstream::wire::Result;
@@ -69,14 +68,9 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
         text.take(Event::End(0), &mut rest);
     }
     let ended = said.and_then(|()| put(&mut out, &rest)).and_then(|()| out.finish());
-    match (read, ended) {
-        // The reader has gone: nothing more is wanted.
-        (_, Err(WireError::PeerClosed)) => exit(EXIT_OK),
-        (Err(_), _) => stage.die(b"text: stdin could not be read\n", EXIT_FAILURE),
-        _ if bad => stage.die(b"text: stdin is not a stream (TSM1)\n", EXIT_FAILURE),
-        _ if short => stage.die(b"text: the stream ended before its end\n", EXIT_FAILURE),
-        (_, Err(_)) => stage.die(b"text: stdout could not be written\n", EXIT_FAILURE),
-        (Ok(()), Ok(())) => exit(EXIT_OK),
+    match text_failure(read, bad, short, ended) {
+        Some(why) => stage.die(why, EXIT_FAILURE),
+        None => exit(EXIT_OK),
     }
 }
 

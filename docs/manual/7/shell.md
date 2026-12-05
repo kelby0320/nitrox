@@ -67,7 +67,8 @@ other value as itself.
 file says so. The shell puts `text` before it where a table would reach it, and `lines` after it
 where a table is read, so the two kinds pipe into each other as typed. What it writes at the end of
 a line is shown as it writes it, and taken as a value, it is its lines. Its errors are shown as
-they come. `lines(1)` and `text(1)` say more.
+they come. Run in a view by `with`, such a program is not yet known for one, and its output is
+misread. `lines(1)` and `text(1)` say more.
 
 ## Tables
 

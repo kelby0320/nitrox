@@ -36,7 +36,8 @@ fn s(text: &str) -> Value {
 fn bytes_are_cut_into_lines_wherever_their_pushes_part() {
     assert_eq!(cut(&[b"ab", b"c\nd", b"\n", b"e"]), (vec!["abc".into(), "d".into()], Some("e".into())));
     assert_eq!(cut(&[b"\n\n"]), (vec!["".into(), "".into()], None), "empty lines are lines");
-    assert_eq!(cut(&[b"a\r\n"]).0, vec!["a\r".to_string()], "only the newline is taken");
+    assert_eq!(cut(&[b"a\r\nb\rc\n"]).0, vec!["a".to_string(), "b\rc".into()], "a CR ends a line before a LF");
+    assert_eq!(cut(&[b"a\r", b"\nb\r"]), (vec!["a".to_string()], Some("b\r".into())), "wherever the push parts");
     assert_eq!(cut(&[b"a\xffb\n"]).0, vec!["a\u{fffd}b".to_string()], "invalid UTF-8 replaced");
     assert_eq!(cut(&[]), (vec![], None));
 }
@@ -170,4 +171,58 @@ fn a_programs_bytes_become_a_text_stream_a_row_a_line() {
         vec![Item::Row(vec![s("one")]), Item::Row(vec![s("two\u{fffd}")]), Item::Row(vec![s("three")]), Item::End(0)]
     );
     assert_eq!(text_of(&wrapped).unwrap(), "one\ntwo\u{fffd}\nthree\n".as_bytes(), "and back, with its newline");
+}
+
+#[test]
+fn an_error_record_is_an_event_and_an_unknown_record_fails_the_stream() {
+    let schema = one("n", TypeTag::Int);
+    let mut bytes = Vec::new();
+    let mut tw = TableWriter::new(&mut bytes);
+    let error = WireErrorRecord { code: 5, message: "no".into(), field_name: String::new() };
+    tw.write_schema(StreamFlags::NONE, &schema).unwrap();
+    tw.write_error(&error).unwrap();
+    tw.write_row(&[Value::Int(1)]).unwrap();
+    tw.finish_with_status(0).unwrap();
+    let mut d = Decoder::default();
+    d.push(&bytes);
+    let events: Vec<Event> = core::iter::from_fn(|| d.next()).map(Result::unwrap).collect();
+    let want = [Event::Header(StreamFlags::NONE, schema.clone()), Event::Error(error), Event::Row(vec![Value::Int(1)])];
+    assert_eq!(events, [&want[..], &[Event::End(0)]].concat());
+    assert!(d.ended());
+    let head = stream(StreamFlags::NONE, &schema, &[], 0);
+    let unknown = [&head[..head.len() - 5], &[0x7f, 0, 0, 0, 0]].concat();
+    let mut d = Decoder::default();
+    d.push(&unknown);
+    assert!(matches!(d.next(), Some(Ok(Event::Header(..)))));
+    assert_eq!((d.next(), d.next()), (Some(Err(WireError::BadRecordTag(0x7f))), None));
+}
+
+#[test]
+fn a_stream_that_fails_past_its_header_has_not_ended() {
+    let schema = one("n", TypeTag::Int);
+    let head = stream(StreamFlags::NONE, &schema, &[], 0);
+    let broken = [&head[..head.len() - 5], &[0x7f, 0, 0, 0, 0]].concat();
+    let mut d = Decoder::default();
+    d.push(&broken);
+    while d.next().is_some() {}
+    assert!(!d.ended() && !d.untouched(), "failed, not ended");
+    assert_eq!(text_of(&broken), Err(WireError::BadRecordTag(0x7f)));
+}
+
+#[test]
+fn what_has_been_read_is_let_go_as_more_comes() {
+    let schema = one("n", TypeTag::Int);
+    let rows: Vec<Vec<Value>> = (0..100).map(|n| vec![Value::Int(n)]).collect();
+    let bytes = stream(StreamFlags::NONE, &schema, &rows, 0);
+    let (first, rest) = bytes.split_at(bytes.len() * 3 / 4);
+    let mut d = Decoder::default();
+    d.push(first);
+    let mut events: Vec<Event> = core::iter::from_fn(|| d.next()).map(Result::unwrap).collect();
+    let read = d.read;
+    assert!(read * 2 >= first.len(), "more than half read");
+    d.push(rest);
+    assert_eq!((d.read, d.buf.len()), (0, first.len() - read + rest.len()), "only what is unread kept");
+    events.extend(core::iter::from_fn(|| d.next()).map(Result::unwrap));
+    assert_eq!(events.len(), 102);
+    assert_eq!(events[101], Event::End(0));
 }

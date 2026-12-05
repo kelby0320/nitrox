@@ -450,7 +450,7 @@ pub(super) fn wait_exact(handles: &[u64], results: &mut [IoResult], deadline: u6
             if let Some(r) = m.fail_wait.take() {
                 return r;
             }
-            pass_time(m);
+            time::pass_time(m);
         }
         let mut n = 0usize;
         if deadline != 0 && !objs.iter().any(|&o| m.signalled(o).is_some()) {
@@ -493,40 +493,30 @@ fn deliver_later(m: &mut Mock) {
     }
 }
 
-/// What a wait that lets time pass completes: every I/O that will, and every bounded send held
-/// past its deadline, `TimedOut` with its handles closed.
-fn pass_time(m: &mut Mock) {
-    m.clock += 1_000_000;
-    let mut timed_out = Vec::new();
-    for o in m.objects.iter_mut() {
-        match o {
-            Object::Po(po) if !po.never => po.ready = true,
-            Object::Channel { held, .. } => {
-                while let Some(i) = held.iter().position(|(_, _, bounded)| *bounded) {
-                    let (_, po, _) = held.remove(i).expect("found");
-                    timed_out.push(po);
-                }
-            }
-            _ => {}
-        }
-    }
-    for po in timed_out {
-        if let Object::Po(p) = &mut m.objects[po] {
-            p.ready = true;
-            p.status = KError::TimedOut as i32;
-        }
-    }
-}
-
 pub fn handle_close(h: u64) {
     with(|m| {
         m.closes += 1;
         match m.table.remove(&h) {
             Some((obj, _)) if matches!(&m.objects[obj], Object::Po(po) if !po.ready) => m.closed_in_flight += 1,
-            Some(_) => {}
+            Some((obj, _)) => refuse_held(m, obj),
             None => m.stray_closes += 1,
         }
     });
+}
+
+/// The sends held for a channel end that nothing holds any more, each completed `PeerClosed`, as
+/// the kernel completes them when their reader closes.
+fn refuse_held(m: &mut Mock, obj: usize) {
+    if m.held(obj) {
+        return;
+    }
+    let Object::Channel { held, .. } = &mut m.objects[obj] else { return };
+    let refused: Vec<usize> = held.drain(..).map(|(_, po, _)| po).collect();
+    for po in refused {
+        if let Object::Po(p) = &mut m.objects[po] {
+            (p.ready, p.status) = (true, KError::PeerClosed as i32);
+        }
+    }
 }
 
 pub fn handle_restrict(h: u64, mask: u64) -> i64 {

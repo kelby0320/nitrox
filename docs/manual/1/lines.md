@@ -9,8 +9,8 @@ lines
 ## Description
 
 `lines` reads bytes on its stdin and writes their lines, one row a line, as each line comes: the
-newline taken off, and anything not UTF-8 replaced by `�`. A line longer than a megabyte is cut
-into lines that long.
+newline taken off, or a carriage return and newline, as `open` takes them off a file's lines, and
+anything not UTF-8 replaced by `�`. A line longer than a megabyte is cut into lines that long.
 
 A program built with Rust's `std`, ported from elsewhere, writes bytes; every program in `/bin` but
 `text` reads and writes tables. **The shell places `lines` for you** after a program that writes bytes, where a
