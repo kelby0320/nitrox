@@ -166,7 +166,9 @@ after E.8 (pre-Phase-7), which moved a file image's read out of the syscall and 
 spawns at 1.40 ms each inside the call, down from 1.74 ms, and **84 % of it this copy**, 169 ms
 for 22 MiB. The plan named it the copy to remove if it showed, and it shows. A loader that reads
 segments through the frames, or a temporary kernel mapping of them, would end it; an image is
-already a memory object the kernel reaches. Trigger: spawn time mattering, or a loader rewrite.
+already a memory object the kernel reaches. Trigger: spawn time mattering, a loader rewrite, or an
+image near its 4 MiB less a page: `rg` is 3.4 MB (2026-12-07), and a browser engine linked whole
+would likely pass it, as it would the 16 MiB a program's segments may claim in all.
 
 **Changing a thread's CPUs after it is made — `TODO(thread-affinity)`.** A thread's affinity is
 set by `sys_thread_create` (`ThreadArgs::cpu_affinity`), and placement and stealing honour it.
@@ -2354,6 +2356,18 @@ What it needs, roughly in order:
 The store and profile layers already anticipate this — `content-addressed-store.md` reserves
 `lib/<library>` and `profiles-and-namespace-projection.md` designs `/lib`, both explicitly
 "once dynamic linking exists".
+
+**Deferred again at Phase 7's end** (2026-12-07, the maintainer's call; Phase 7 Part G was its
+plan). Measured then, the toolkit is not the 2–5 MB the paragraphs above feared: `libui`,
+`libdraw`, `libterm` and the font crates come to 81–242 KB of code in each graphical program
+(`desktop-shell` 242, `nxedit` 178, `nxterm` 163, `nxfiles` 149, the greeter 81), about 0.8 MB in
+all, so sharing it saves some 0.6 MB of a 256 MB machine with every one running; copies of one
+program already share their text through the page cache. A library's update alone buys little where
+a generation is rebuilt whole, as point 4 recommends, and nothing planned loads code at run time.
+**Trigger**: a library of several MB that several programs link (a browser engine more than one
+application embeds), memory pressure measured on the target, a need to load code at run time, or
+software ported with shared libraries, which needs the POSIX C shim first. The size of one image is
+a separate limit, met first: `TODO(spawn-image-kvec)`.
 
 **Scheduled with the GUI toolkit milestone**, alongside the process-memory-model bundle.
 Sequencing note: do not build the loader speculatively, but **decide the toolkit's ABI seam

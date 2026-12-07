@@ -7,7 +7,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
 Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built; C 2026-12-03; D.1 to D.5
-and D.6 2026-12-04, so Part D is built; E 2026-12-04; F 2026-12-07.**
+and D.6 2026-12-04, so Part D is built; E 2026-12-04; F 2026-12-07; G deferred 2026-12-07.**
 
 ---
 
@@ -457,6 +457,10 @@ session's and application's from named members. The maintainer's call:
 - **If ripgrep needs a source change**, it stops being the proof, and tokei takes its place.
 
 ## Part G — Dynamic linking (may be deferred)
+
+**Deferred 2026-12-07** (the maintainer's call): measured, it would share 0.6 MB of toolkit code on
+a 256 MB machine, for a kernel change, a userspace `ld.so` and a `/lib`. Its entry in
+`deferred-decisions.md` holds the measurements and the triggers; the sub-parts below stay its shape.
 
 - **G.1 The kernel** accepts `ET_DYN` and `PT_INTERP`: it maps the interpreter at a random base
   and enters it.

@@ -39949,3 +39949,29 @@ note.
 - **`with`'s choice of level is a library function** (`coreutils::adapter::relayed_warning`), and
   `libstream::notes::of_file` is tested through libos's model, a note across a page and no mapping
   left: each fails under its mutation, where every host test passed before.
+
+## 2026-12-07 — Phase 7 Part G: dynamic linking deferred
+
+**Deferred** (the maintainer's call), as the plan allowed; the Definition of done asks it built or
+deferred with its entry. Measured on `main` at #485's merge, it would buy little:
+- **Shared memory across programs: under 1 MB.** The deferral feared 2–5 MB of toolkit in each of
+  five applications. Counted by symbol, `libui`, `libdraw`, `libterm` and the font crates come to
+  81–242 KB of code in each graphical program (`desktop-shell` 242, `nxedit` 178, `nxterm` 163,
+  `nxfiles` 149, the greeter 81): sharing them saves about 0.6 MB of 256 MB with every one running.
+  Copies of one program already share their text, mapped from the page cache.
+- **A smaller image: the same.** The release root stages about 15 MB with `rg`, under the live
+  image's 64 MiB.
+- **A library updated alone: almost nothing.** Rust has no stable ABI, so the entry recommends a
+  generation rebuilt whole, which the store makes routine; a library's change then rebuilds its
+  dependents anyway.
+- **Code loaded at run time: nothing planned needs it.** Phase 9's browser is pure Rust, statically
+  linkable; software that ships shared libraries needs the POSIX C shim first.
+
+Against that: a kernel that loads `ET_DYN` and `PT_INTERP`, a userspace `ld.so` with its
+relocations, symbols and dynamic TLS, a `/lib` projection, and an interpreter on every spawn.
+**The limit met first is one image's size, not sharing**: a spawn copies an image into one buffer
+of 4 MiB less a page (`TODO(spawn-image-kvec)`), of which `rg` takes 3.4 MB, and a program's
+segments may claim 16 MiB in all. A browser engine linked whole would likely pass both; mapping an
+image from the page cache, not dynamic linking, lifts them. The entry's triggers: a library of
+several MB that several programs link, memory pressure measured on the target, code loaded at run
+time, or software ported with shared libraries.
