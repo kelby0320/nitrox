@@ -70,21 +70,7 @@ impl NitroxHost {
 /// What the program `h`, whose first bytes are `head`, says its streams carry
 /// ([`notes::kinds_of`]).
 fn kinds_of(h: &Handle<File, MapRead>, head: &[u8]) -> Result<Kinds, &'static str> {
-    notes::kinds_of(head, |at, len| read_at(h, at, len))
-}
-
-/// `len` bytes of the file `h` from `offset`, through a mapping of the pages that hold them, as
-/// [`read_head`] reads (`TODO(mapped-read-faults)`).
-fn read_at(h: &Handle<File, MapRead>, offset: u64, len: usize) -> Option<Vec<u8>> {
-    // A mapping of nothing is refused, and reads nothing.
-    if len == 0 {
-        return Some(Vec::new());
-    }
-    let (page, skip, mapped) = notes::span(offset, len)?;
-    let map = h.map_range(page, mapped).ok()?;
-    let mut out = vec![0; len];
-    map.read_into(skip, &mut out).ok()?;
-    Some(out)
+    notes::kinds_of(head, |at, len| notes::read_at(h, at, len))
 }
 
 /// The first [`HEAD_LEN`] bytes of the file `h`, or `None` if `h` is not a readable file.

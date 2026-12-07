@@ -23,12 +23,12 @@ session namespace with empty syscaps. It replaced the throwaway `usersh`, which 
   writes and runs), `pipeline` (every handle and stage a pipeline makes, given back on any
   return, its syscalls behind `pipeline::Sys`: each stage's stderr the diagnostic sink, or for a
   program that writes bytes the channel such programs share, and each exit paired with its stage
-  by pid), `notes` (what a program's `stdio` note says its streams carry, read where its program
-  headers say), `adapt` (which adapter goes where two stages' kinds differ, and that shared stderr
-  read as lines), and the tables: `operators` (every operator: how its arguments read, and its
-  entry), `builtins` (the same for `cd`, `exit` and `help`) and `help` (the keywords' entries,
-  and the `help` builtin). **An operator or a builtin is added to its
-  table**, which the parser asks; a test holds the evaluator's arms to the tables, runs every
+  by pid), `notes` (`libstream`'s, re-exported: what a program's `stdio` note says its streams
+  carry, read where its program headers say), `adapt` (which adapter goes where two stages' kinds
+  differ, and that shared stderr read as lines), and the tables: `operators` (every operator: how
+  its arguments read, and its entry), `builtins` (the same for `cd`, `exit` and `help`) and
+  `help` (the keywords' entries, and the `help` builtin). **An operator or a builtin is added to
+  its table**, which the parser asks; a test holds the evaluator's arms to the tables, runs every
   example, and holds `shell-operators(7)` to the operators. `guide_tests` types `shell(7)`'s
   examples at one prompt in order, so one may use what an earlier one bound: an edit to the page is
   held by it. **No syscalls.** Host-tested

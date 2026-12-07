@@ -1,9 +1,11 @@
 //! What a program's streams carry: the `stdio` note a program may carry
 //! (`docs/spec/program-notes.md`), read at the `PT_NOTE` its program headers name. The headers can
-//! lie past the head [`what_runs`](crate::exec::what_runs) reads, and the note past them, so the
-//! host reads each where these say it is.
+//! lie past the head the shell reads to decide what runs, and the note past them, so each is read
+//! where these say it is.
 
 use alloc::vec::Vec;
+#[cfg(feature = "io")]
+use libos::{File, Handle, MapRead};
 
 /// What one stream carries.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -117,6 +119,21 @@ pub fn kinds(mut notes: &[u8], mut kinds: Kinds) -> Kinds {
         notes = notes.get(desc_at + desc_len.next_multiple_of(4)..).unwrap_or_default();
     }
     kinds
+}
+
+/// `len` bytes of the file `h` from `offset`, through a mapping of the pages that hold them, so a
+/// fill that fails is a fault rather than an error here (`TODO(mapped-read-faults)`).
+#[cfg(feature = "io")]
+pub fn read_at(h: &Handle<File, MapRead>, offset: u64, len: usize) -> Option<Vec<u8>> {
+    // A mapping of nothing is refused, and reads nothing.
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    let (page, skip, mapped) = span(offset, len)?;
+    let map = h.map_range(page, mapped).ok()?;
+    let mut out = alloc::vec![0; len];
+    map.read_into(skip, &mut out).ok()?;
+    Some(out)
 }
 
 #[cfg(test)]

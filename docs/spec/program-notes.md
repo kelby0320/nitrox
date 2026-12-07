@@ -4,7 +4,7 @@ The ELF notes a Nitrox program carries, which say what kind of program it is bef
 
 **Status:** Pre-stabilization. One note so far, `stdio`, which every program `std` links carries
 since Phase 7 Part B.3 (2026-12-03), and the shell's two adapters since Part E (2026-12-04), each
-saying which one stream is bytes. `nxsh` reads it at launch (`nxsh::notes`); `cargo xtask ports`
+saying which one stream is bytes. `nxsh` reads it at launch (`libstream::notes`); `cargo xtask ports`
 requires it of every port.
 
 ## Where they are

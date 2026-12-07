@@ -22,7 +22,7 @@ pub mod help;
 pub mod history;
 pub mod host;
 pub mod lex;
-pub mod notes;
+pub use libstream::notes;
 pub mod operators;
 pub mod ops;
 pub mod parse;
