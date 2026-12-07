@@ -1,8 +1,5 @@
-//! **ripgrep, from its published package**: crates.io's at [`VERSION`], `--locked` to the lockfile
-//! it publishes, built by our toolchain for our target with one change of ours, [`PATCH`]: `ignore`'s
-//! parallel walk makes no entry on a system neither Unix nor Windows, and so walks no directory. The
-//! profile is the one its manifest names `release-lto`, as `release` keeps line tables: 28 MB, where
-//! a spawn takes 4 MiB.
+//! **ripgrep, from its published package**, `--locked` to its lockfile, with one change, [`PATCH`],
+//! under its manifest's `release-lto`: `release` keeps line tables, 28 MB, past a spawn's 4 MiB.
 
 use std::env;
 use std::fs;
@@ -22,9 +19,8 @@ const LOCK: &str = "ports/ripgrep/Cargo.lock";
 /// registry's.
 const PATCH: &str = "ports/ripgrep/ignore.diff";
 
-/// **The crates `rg` links for our target**, ripgrep among them: the package's `cargo tree -e
-/// normal` for `x86_64-unknown-nitrox`, which each build holds this to. Its lockfile names more,
-/// for other systems. Each has its licences in `assets/licenses`.
+/// **The crates `rg` links for our target**, as each build's `cargo tree -e normal` must say: its
+/// lockfile names more, for other systems. Each has its licences in `assets/licenses`.
 pub(crate) const CRATES: [(&str, &str); 37] = [
     ("aho-corasick", "1.1.5"),
     ("anyhow", "1.0.104"),
@@ -117,9 +113,8 @@ pub(crate) fn build(toolchain: &Path, target: &Path) -> R<()> {
 /// Copy the package from cargo's registry into `src`, `ignore` beside it with [`PATCH`] applied,
 /// and its lockfile [`unpinned`] to name that copy.
 fn make_sources(toolchain: &Path, target: &Path, src: &Path) -> R<()> {
-    // A dry run fetches the package and what it builds from for `target`, checked against the
-    // registry's index, and builds nothing. `cargo fetch` would take every package the lockfile
-    // pins, optional and for other systems.
+    // A dry run fetches what `target`'s build needs and builds nothing; `cargo fetch` would take
+    // every package the lockfile pins, optional and for other systems.
     let mut fetch = cargo(toolchain, src);
     fetch.args(["install", "ripgrep", "--version", &format!("={VERSION}"), "--locked", "--dry-run"]);
     fetch.args(["-Z", "unstable-options", "-Z", "build-std=std,panic_abort", "-Z", "json-target-spec"]);

@@ -77,10 +77,9 @@ pub(crate) fn interactive_ripgrep(s: &mut Session) -> R<usize> {
     }
     steps += 1;
 
-    // **`Ctrl-C` stops a long search.** With its lazy DFA starved, `.{5000}[^ -~]` runs the
-    // regex's NFA over each line, a thread per file: four 2 MB files of 9,900-character lines,
-    // about 100 s each on a host core. So it ends within the expect's 45 s only if stopped. The
-    // interrupt follows its threads' count, which it says before it searches.
+    // **`Ctrl-C` stops a long search**: its DFA starved, the regex's NFA takes about 100 s a file
+    // on a host core, so it ends within the expect's 45 s only if stopped. It says its threads'
+    // count before it searches.
     quietly(s, "mkdir ./rg-long", "/home>")?;
     quietly(s, &format!("let a = format(\"{TEN}\", \"{PHRASE}\")"), "/home>")?;
     quietly(s, &format!("let b = format(\"{TEN}\", a)"), "/home>")?;
