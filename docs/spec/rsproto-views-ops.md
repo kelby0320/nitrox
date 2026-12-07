@@ -86,7 +86,7 @@ Run a program in a view. Request body:
 
 | Field | Encoding |
 |---|---|
-| handles | 1 byte: bit 0 stdin, bit 1 stdout, bit 2 stderr, bit 3 terminal |
+| handles | 1 byte: bit 0 stdin, bit 1 stdout, bit 2 stderr, bit 3 terminal; bit 4, shown, carries no handle: the program's stdout is shown on a terminal as it comes, as the caller's was, and its setup message says so (`pipeline-stdio.md`) |
 | view | u16 length + bytes |
 | program | u16 length + bytes — a bare name |
 | argc | u16 |

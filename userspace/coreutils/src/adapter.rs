@@ -5,6 +5,8 @@
 use crate::stage::{EXIT_OK, Stage};
 use alloc::vec::Vec;
 use libos::{Deadline, WaitSet};
+use libstream::diag::Level;
+use libstream::notes::{Kind, Kinds};
 use libstream::wire::{Result, WireError};
 
 /// A `stdio` note whose description `N`, a multiple of 4, holds padded; laid out as ELF lays one.
@@ -75,9 +77,27 @@ pub fn text_failure(read: Result<()>, bad: bool, short: bool, written: Result<()
     }
 }
 
+/// **The level `with` says a warning at** on the stderr it shares with the program it runs, which
+/// says `kinds`: none where that stderr is bytes, which the shell reads as text.
+pub fn relayed_warning(kinds: Option<Kinds>) -> Level {
+    match kinds {
+        Some(k) if k.stderr == Kind::Bytes => Level::Error,
+        _ => Level::Warning,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relayed_warning_has_no_level_where_the_programs_stderr_is_bytes() {
+        let typed = Kinds::default();
+        assert_eq!(relayed_warning(Some(Kinds { stderr: Kind::Bytes, ..typed })), Level::Error);
+        assert_eq!(relayed_warning(Some(Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, ..typed })), Level::Warning);
+        assert_eq!(relayed_warning(Some(typed)), Level::Warning);
+        assert_eq!(relayed_warning(None), Level::Warning, "no program read: as typed");
+    }
 
     #[test]
     fn text_names_the_cause_of_its_failure() {

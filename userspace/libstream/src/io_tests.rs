@@ -426,3 +426,49 @@ fn a_feed_whose_reader_goes_while_one_is_held_gives_up() {
     assert_eq!(feed.send(), Err(WireError::PeerClosed));
     assert!(feed.done() && feed.held().is_none());
 }
+
+/// An ELF64 file whose one `PT_NOTE`, `std`'s `stdio: bytes`, is at `at`.
+fn noted_program(at: usize) -> Vec<u8> {
+    let mut note = Vec::new();
+    for word in [7u32, 5, 1] {
+        note.extend(word.to_le_bytes());
+    }
+    note.extend(b"Nitrox\0\0bytes\0\0\0");
+    let mut file = alloc::vec![0u8; at + note.len()];
+    file[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    file[32..40].copy_from_slice(&64u64.to_le_bytes());
+    file[54..56].copy_from_slice(&56u16.to_le_bytes());
+    file[56..58].copy_from_slice(&1u16.to_le_bytes());
+    file[64..68].copy_from_slice(&4u32.to_le_bytes());
+    file[72..80].copy_from_slice(&(at as u64).to_le_bytes());
+    file[96..104].copy_from_slice(&(note.len() as u64).to_le_bytes());
+    file[at..].copy_from_slice(&note);
+    file
+}
+
+/// **A program's file says its kinds through mappings** of the pages that hold each part, a note
+/// across a page too, and leaves none behind.
+#[test]
+fn a_programs_file_says_what_its_streams_carry() {
+    use crate::notes::{Kind, Kinds, of_file};
+    use libkern::Rights;
+    use libos::{File, MapRead, MapReadWrite, Namespace, NsMutable, block_on, fs};
+    mock::reset();
+    let ns = Handle::<Namespace, NsMutable>::create().unwrap();
+    let put = |path: &str, bytes: &[u8]| {
+        let rights = Rights::MAP_READ | Rights::MAP_WRITE | Rights::INSPECT;
+        let f: Handle<File, MapReadWrite> = block_on(fs::create(&ns, path, bytes.len() as u64, rights)).unwrap();
+        f.map(bytes.len()).unwrap().write_from(0, bytes).unwrap();
+    };
+    put("/p", &noted_program(4090));
+    put("/q", b"#!/bin/nxsh\n");
+    let maps = mock::mappings();
+    let kinds = |path: &str| {
+        let f: Handle<File, MapRead> = block_on(ns.lookup(path, Rights::MAP_READ | Rights::INSPECT)).unwrap();
+        of_file(&f)
+    };
+    let bytes = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes, as_program: false };
+    assert_eq!(kinds("/p"), Ok(bytes));
+    assert_eq!(kinds("/q"), Ok(Kinds::default()), "not a program: typed");
+    assert_eq!(mock::mappings(), maps, "a read leaves no mapping");
+}

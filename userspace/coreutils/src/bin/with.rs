@@ -28,7 +28,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use coreutils::adapter::StdioNote;
+use coreutils::adapter::{StdioNote, relayed_warning};
 use coreutils::stage::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, Stage};
 use coreutils::usage::WITH;
 use libkern::abi::{IPC_PAYLOAD_SIZE, KIND_TERMINATE_REQUESTED};
@@ -41,7 +41,7 @@ use libprompt::ipc::{call_on, lookup_in, ready, receive, transmit};
 use librsproto::views::*;
 use libstream::channel::ChannelSink;
 use libstream::diag::Level;
-use libstream::notes::{self, Kind};
+use libstream::notes;
 use libstream::table::TableWriter;
 use libstream::wire::{Value, write_value};
 use libstream::{Schema, StreamFlags, TypeModifiers, TypeTag};
@@ -253,12 +253,12 @@ fn install(stage: &Stage, file: &str) -> ! {
     exit(if o == Outcome::Started { EXIT_OK } else { EXIT_FAILURE })
 }
 
-/// Whether `/bin/{program}`, where the broker finds it, writes bytes on its stderr.
-fn writes_bytes(stage: &Stage, program: &str) -> bool {
-    let path = alloc::format!("/bin/{program}");
-    let file: Option<Handle<File, MapRead>> =
-        block_on(stage.namespace.lookup(&path, Rights::MAP_READ | Rights::INSPECT)).ok();
-    file.and_then(|f| notes::of_file(&f).ok()).is_some_and(|kinds| kinds.stderr == Kind::Bytes)
+/// What `program`, where the broker finds it, says its streams carry, if it can be read.
+fn program_kinds(stage: &Stage, program: &str) -> Option<notes::Kinds> {
+    let path = alloc::format!("{PROGRAMS}{program}");
+    let file: Handle<File, MapRead> =
+        block_on(stage.namespace.lookup(&path, Rights::MAP_READ | Rights::INSPECT)).ok()?;
+    notes::of_file(&file).ok()
 }
 
 fn run(stage: &mut Stage, view: &str, program: &str, args: &[&str]) -> ! {
@@ -278,8 +278,7 @@ fn run(stage: &mut Stage, view: &str, program: &str, args: &[&str]) -> ! {
         // **Said, not degraded quietly**, as `nxsh` says it of a stage: a program with no `stderr`
         // writes to the kernel log, which on a machine with no serial port reaches nobody.
         let why = alloc::format!("`{program}` gets no diagnostic channel; its messages go to the kernel log");
-        // Its stderr is the program's, which the shell reads as text where the program's is bytes.
-        say_at(stage, if writes_bytes(stage, program) { Level::Error } else { Level::Warning }, &why);
+        say_at(stage, relayed_warning(program_kinds(stage, program)), &why);
     }
     // **A token from this terminal**, so a password typed here can be remembered for it. The broker
     // redeems it with the terminal server itself; the terminal handle below is not asked which
@@ -292,6 +291,7 @@ fn run(stage: &mut Stage, view: &str, program: &str, args: &[&str]) -> ! {
         stderr,
         terminal: stage.terminal.as_ref().and_then(dup),
         token,
+        shown: stage.streams.shown,
     };
     let (mut o, mut why) = match libviews::request(&ch, view, program, args, &env, handed, Deadline::NEVER) {
         Ok(answer) => answer,

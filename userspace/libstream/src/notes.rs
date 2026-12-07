@@ -125,12 +125,12 @@ pub fn kinds(mut notes: &[u8], mut kinds: Kinds) -> Kinds {
     kinds
 }
 
-/// **The program a stage whose note says `as-program` runs**: its second operand, a bare name in
-/// `/bin`, where its first two arguments are operands, as `with VIEW PROGRAM` has them.
+/// **The program a stage whose note says `as-program` runs**: its second argument, a bare name in
+/// `/bin`, where its first is no option, as `with VIEW PROGRAM` reads them: only a word beginning
+/// `--` is one.
 pub fn program_operand(argv: &[String]) -> Option<&str> {
-    let operand = |i: usize| argv.get(i).filter(|a| !a.is_empty() && !a.starts_with('-'));
-    operand(1)?;
-    operand(2).filter(|name| !name.contains('/')).map(String::as_str)
+    argv.get(1).filter(|first| !first.is_empty() && !first.starts_with("--"))?;
+    argv.get(2).filter(|name| !name.is_empty() && !name.contains('/')).map(String::as_str)
 }
 
 /// **What the stage `argv` runs carries**, its own program saying `kinds`: those, unless they say

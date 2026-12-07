@@ -110,6 +110,11 @@ pub(crate) fn interactive_ripgrep(s: &mut Session) -> R<usize> {
     super::with_admin_asked(s, "rg -N \"^# lines \" /system/manual/lines.1.md")?;
     s.expect(title)?;
     s.expect("/home>")?;
+    // **And it is told its output is shown**, as it would be without `with`: `rg` numbers lines then.
+    let line = lines_page.lines().position(|l| l.contains("Synopsis")).ok_or("lines(1) has no synopsis")? + 1;
+    super::with_admin_asked(s, "rg Synopsis /system/manual/lines.1.md")?;
+    s.expect(&format!("{line}:## Synopsis"))?;
+    s.expect("/home>")?;
     steps += 1;
     Ok(steps)
 }

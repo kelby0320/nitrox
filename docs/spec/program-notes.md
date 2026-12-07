@@ -33,7 +33,7 @@ The owner is `Nitrox` (`namesz` 7).
 | `1` | `stdio` | `bytes`: the program's stdin, stdout and stderr carry raw bytes, not the typed stream (`typed-stream-format.md`) a native program speaks | `std`'s platform layer, in every program it links (`tools/std/library/std/src/sys/pal/nitrox/start.rs`) |
 | `1` | `stdio` | `bytes-in`: its stdin carries bytes, its stdout and stderr the typed stream | `lines`, which wraps bytes as a table of lines |
 | `1` | `stdio` | `bytes-out`: its stdout carries bytes, its stdin and stderr the typed stream | `text`, which renders a stream as text |
-| `1` | `stdio` | `as-program`: its streams are those of the program its second argument names, `/bin/NAME`, where its first two arguments are operands, a bare name the second; typed where they are not, or there is no such program | `with`, which hands its streams to the program it runs in a view |
+| `1` | `stdio` | `as-program`: its streams are those of the program its second argument names, `/bin/NAME`, a bare name, where its first is no option: as `with` reads its arguments, only a word beginning `--` is one. Typed where there is no second argument, the first is an option, or there is no such program | `with`, which hands its streams to the program it runs in a view |
 
 **A stream no `stdio` note names speaks the typed stream**, as every native program's does. A
 description not listed here says nothing, and a program carrying two `stdio` notes has the bytes

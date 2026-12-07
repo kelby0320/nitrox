@@ -39921,15 +39921,31 @@ every program in `/bin` but the other adapter speaks tables, name `rg` and use i
 
 **F.5: a program `with` runs is adapted as itself** (closes `TODO(with-program-kinds)`). **A note
 says so** (the maintainer's call): `with`'s `stdio` note says `as-program`, its streams those of the
-program its second argument names where its first two are operands, and the shell reads that
-program's note from `/bin`, which is where the view broker finds it (`spawn_program`, in its root,
-the system profile every session's `/bin` projects). The rule is the note's, in `program-notes.md`,
-not the shell's: nxsh learns no coreutil's grammar, and a later program that runs another can carry
-it. Rejected: the shell naming `with`, as it names `lines` and `text`; and asking the broker, which
-would stay right if a view resolved programs apart from its session, for a protocol message and a
-round trip each stage. The reader moved to `libstream::notes`, as `with` reads the same note: the
-one warning it says while it relays, its stderr undupable, goes out without a level byte where its
-program's stderr is bytes, as the shell reads that one as text. A program whose own note says
-`as-program` is taken as typed, not followed. Held by host tests of each rule, each failing under
-its mutation, and by `test-interactive`'s `let m = with admin rg -c Synopsis /system/manual | count`
-and a shown `with admin rg -N`, which fail with `with` built without its note.
+program its second argument names where its first, as `with` reads it, is no option, and the shell
+reads that program's note from `/bin`, which is where the view broker finds it (`spawn_program`, in
+its root, the system profile every session's `/bin` projects). The rule is the note's, in
+`program-notes.md`, not the shell's: nxsh learns no coreutil's grammar, and a later program that
+runs another can carry it. Rejected: the shell naming `with`, as it names `lines` and `text`; and
+asking the broker, which would stay right if a view resolved programs apart from its session, for a
+protocol message and a round trip each stage. The reader moved to `libstream::notes`, as `with`
+reads the same note: the one warning it says while it relays, its stderr undupable, goes out without
+a level byte where its program's stderr is bytes, as the shell reads that one as text. A program
+whose own note says `as-program` is taken as typed, not followed. Held by host tests of each rule,
+each failing under its mutation, and by `test-interactive`'s `let m = with admin rg -c Synopsis
+/system/manual | count` and a shown `with admin rg -N`, which fail with `with` built without its
+note.
+
+**The review's fixes** (the PR's own review, 2026-12-07):
+- **The program an `as-program` stage runs is found as `with` finds it**: only a word beginning `--`
+  is an option. The shell took a first word beginning `-` for one, so `with -x rg pat | count`, in
+  a view named `-x`, which the policy allows, placed no `lines`. A host test holds `with`'s rule,
+  each of its checks failing under its mutation.
+- **A program run in a view is told whether its output is shown**: `Request`'s handles byte gains
+  bit 4, `shown`, with no handle, which `with` sets from its own setup and the broker puts in the
+  program's. Without it `with admin rg pat FILE` printed unnumbered lines where `rg pat FILE` at the
+  same prompt numbered them; `test-interactive` now requires the number, which fails without it.
+- **A view's program has one path**, `librsproto::views::PROGRAMS`: the broker spawns from it, and
+  the shell and `with` read the note there. The shell looked it up through its own `PROGRAM_DIRS`.
+- **`with`'s choice of level is a library function** (`coreutils::adapter::relayed_warning`), and
+  `libstream::notes::of_file` is tested through libos's model, a note across a page and no mapping
+  left: each fails under its mutation, where every host test passed before.

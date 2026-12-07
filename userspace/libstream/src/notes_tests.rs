@@ -182,14 +182,19 @@ fn argv(words: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_program_is_the_second_of_two_operands() {
+fn the_program_is_the_second_argument_where_the_first_is_no_option() {
     assert_eq!(program_operand(&argv(&["with", "admin", "rg", "-c", "x"])), Some("rg"));
     assert_eq!(program_operand(&argv(&["/bin/with", "admin", "rg"])), Some("rg"));
-    let none: [&[&str]; 6] = [
+    // As `with` reads its arguments: only a word beginning `--` is an option.
+    assert_eq!(program_operand(&argv(&["with", "-x", "rg"])), Some("rg"), "a view named `-x`");
+    assert_eq!(program_operand(&argv(&["with", "admin", "-tool"])), Some("-tool"));
+    assert_eq!(program_operand(&argv(&["with", "admin", "--help"])), Some("--help"));
+    let none: [&[&str]; 7] = [
         &["with", "--list"],
         &["with", "admin"],
+        &["with", "admin", ""],
         &["with", "--show", "f"],
-        &["with", "admin", "--help"],
+        &["with", "--check", "f"],
         &["with", "admin", "/bin/rg"],
         &["with", "", "rg"],
     ];

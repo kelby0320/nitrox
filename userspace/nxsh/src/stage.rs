@@ -6,6 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use libkern::handle::{KOBJ_FILE_OBJECT, KOBJ_MEMORY_OBJECT};
 use libos::{File, Handle, MapRead, Ref};
+use librsproto::views::PROGRAMS;
 use libstream::wire::Record;
 use nxsh::exec::{HEAD_LEN, Runs, is_path_head, launch, what_runs};
 use nxsh::host::StageSpec;
@@ -69,9 +70,10 @@ impl NitroxHost {
         Ok((image, l.argv, kinds))
     }
 
-    /// What `/bin/{name}` says its streams carry, if it is a program there.
+    /// What `/bin/{name}`, where the view broker finds it, says its streams carry, if it is a
+    /// program there.
     fn program_kinds(&mut self, name: &str) -> Option<Result<Kinds, &'static str>> {
-        let h = self.resolve_program(name).ok()?;
+        let h: Handle<File, MapRead> = super::lookup(&self.namespace, &alloc::format!("{PROGRAMS}{name}"))?;
         let head = read_head(&h).filter(|head| matches!(what_runs(head), Ok(Runs::Program)))?;
         Some(kinds_of(&h, &head))
     }

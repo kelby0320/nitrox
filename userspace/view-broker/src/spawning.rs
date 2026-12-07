@@ -48,7 +48,7 @@ pub fn spawn_program<'a, M: CanLookup + 'a>(
     arg0: u64,
     syscaps: SysCaps,
 ) -> Result<Started, StartError> {
-    let mut path = String::from("/bin/");
+    let mut path = String::from(librsproto::views::PROGRAMS);
     path.push_str(program);
     let mut spawn = block_on(Spawn::path(root, &path)).map_err(|_| StartError::NoSuchProgram)?;
     let (Ok((setup_ours, setup_child)), Ok((life_ours, life_child))) = (Handle::pair(1), Handle::pair(1)) else {
