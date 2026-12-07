@@ -12,19 +12,19 @@ lines
 newline taken off, or a carriage return and newline, as `open` takes them off a file's lines, and
 anything not UTF-8 replaced by `�`. A line longer than a megabyte is cut into lines that long.
 
-A program built with Rust's `std`, ported from elsewhere, writes bytes; every program in `/bin` but
-`text` reads and writes tables. **The shell places `lines` for you** after a program that writes bytes, where a
-table is read, so a pipeline mixing the two kinds works as typed:
+A program built with Rust's `std`, ported from elsewhere, writes bytes, as `rg` does; every other
+program in `/bin` but `text` reads and writes tables. **The shell places `lines` for you** after a
+program that writes bytes, where a table is read, so a pipeline mixing the two kinds works as typed:
 
 ```
-PROGRAM | count           # PROGRAM writes bytes: the shell places lines before count
+rg -l Synopsis /system/manual | count    # rg writes bytes: the shell places lines before count
 ```
 
 `lines` is in `/bin` like any program, and its stdin says it reads bytes, so typing it yourself
 adds nothing more:
 
 ```
-PROGRAM | lines | sort line
+rg -l Synopsis /system/manual | lines | sort line
 ```
 
 ## Options
@@ -46,4 +46,4 @@ an option it does not know, an operand, or no stdout.
 
 ## See also
 
-`text(1)`, `shell(7)`
+`rg(1)`, `text(1)`, `shell(7)`

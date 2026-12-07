@@ -1,9 +1,12 @@
 //! What a program's streams carry: the `stdio` note a program may carry
 //! (`docs/spec/program-notes.md`), read at the `PT_NOTE` its program headers name. The headers can
-//! lie past the head [`what_runs`](crate::exec::what_runs) reads, and the note past them, so the
-//! host reads each where these say it is.
+//! lie past the head the shell reads to decide what runs, and the note past them, so each is read
+//! where these say it is.
 
+use alloc::string::String;
 use alloc::vec::Vec;
+#[cfg(feature = "io")]
+use libos::{File, Handle, MapRead};
 
 /// What one stream carries.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -24,6 +27,8 @@ pub struct Kinds {
     pub stdout: Kind,
     /// What it writes as its diagnostics.
     pub stderr: Kind,
+    /// Its streams are those of the program it runs, which [`program_operand`] names.
+    pub as_program: bool,
 }
 
 /// The most program headers read, far more than a program has; the loader takes more.
@@ -108,15 +113,65 @@ pub fn kinds(mut notes: &[u8], mut kinds: Kinds) -> Kinds {
         };
         if (name, kind) == (b"Nitrox\0".as_slice(), 1) {
             match desc {
-                b"bytes" => kinds = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes },
+                b"bytes" => kinds = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes, ..kinds },
                 b"bytes-in" => kinds.stdin = Kind::Bytes,
                 b"bytes-out" => kinds.stdout = Kind::Bytes,
+                b"as-program" => kinds.as_program = true,
                 _ => {}
             }
         }
         notes = notes.get(desc_at + desc_len.next_multiple_of(4)..).unwrap_or_default();
     }
     kinds
+}
+
+/// **The program a stage whose note says `as-program` runs**: its second argument, a bare name in
+/// `/bin`, where its first is no option, as `with VIEW PROGRAM` reads them: only a word beginning
+/// `--` is one.
+pub fn program_operand(argv: &[String]) -> Option<&str> {
+    argv.get(1).filter(|first| !first.is_empty() && !first.starts_with("--"))?;
+    argv.get(2).filter(|name| !name.is_empty() && !name.contains('/')).map(String::as_str)
+}
+
+/// **What the stage `argv` runs carries**, its own program saying `kinds`: those, unless they say
+/// they are another program's, when they are what `program`, reading it, says: typed where there
+/// is none to read. A program that says the same of yet another is taken as typed, not followed.
+pub fn of_stage(
+    kinds: Kinds,
+    argv: &[String],
+    program: impl FnOnce(&str) -> Option<Result<Kinds, &'static str>>,
+) -> Result<Kinds, &'static str> {
+    if !kinds.as_program {
+        return Ok(kinds);
+    }
+    match program_operand(argv).and_then(program).transpose()? {
+        Some(theirs) if !theirs.as_program => Ok(theirs),
+        _ => Ok(Kinds::default()),
+    }
+}
+
+/// What the program `h` says its streams carry ([`kinds_of`]), its head and notes read through
+/// mappings.
+#[cfg(feature = "io")]
+pub fn of_file(h: &Handle<File, MapRead>) -> Result<Kinds, &'static str> {
+    let size = h.stat().map_err(|_| "it could not be read")?.size;
+    let head = read_at(h, 0, size.min(64) as usize).ok_or("it could not be read")?;
+    kinds_of(&head, |at, len| read_at(h, at, len))
+}
+
+/// `len` bytes of the file `h` from `offset`, through a mapping of the pages that hold them, so a
+/// fill that fails is a fault rather than an error here (`TODO(mapped-read-faults)`).
+#[cfg(feature = "io")]
+pub fn read_at(h: &Handle<File, MapRead>, offset: u64, len: usize) -> Option<Vec<u8>> {
+    // A mapping of nothing is refused, and reads nothing.
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    let (page, skip, mapped) = span(offset, len)?;
+    let map = h.map_range(page, mapped).ok()?;
+    let mut out = alloc::vec![0; len];
+    map.read_into(skip, &mut out).ok()?;
+    Some(out)
 }
 
 #[cfg(test)]

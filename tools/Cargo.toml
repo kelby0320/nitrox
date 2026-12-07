@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["xtask"]
+# ripgrep's package is built from a copy here, as a workspace of its own.
+exclude = ["build-cache"]
 
 [profile.release]
 opt-level = 1

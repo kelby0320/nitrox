@@ -70,6 +70,8 @@ struct Handles {
     stdout: Option<Ch>,
     stderr: Option<Ch>,
     terminal: Option<Ch>,
+    /// The caller's `stdout` was shown on a terminal, as the program's then is.
+    shown: bool,
 }
 
 impl Handles {
@@ -594,7 +596,7 @@ impl Broker {
                 Err(_) => return deny(self, sent, "an argument is not text"),
             }
         }
-        let mut hs = Handles { ns: sent.take(0), ..Handles::default() };
+        let mut hs = Handles { ns: sent.take(0), shown: r.handles & REQ_SHOWN != 0, ..Handles::default() };
         let mut k = 1;
         for (bit, slot) in [
             (REQ_STDIN, &mut hs.stdin),
@@ -936,14 +938,12 @@ impl Broker {
         let started = spawn_program(&self.root_ns, &p.program, &view_ns, bootstrap_arg0(true), SysCaps::empty())
             .map_err(StartError::reason)?;
         let env = view_env(&p.env, &p.view);
-        let mut argv: Vec<&str> = Vec::with_capacity(1 + p.args.len());
-        argv.push(&p.program);
-        argv.extend(p.args.iter().map(|s| s.as_str()));
+        let argv: Vec<&str> = core::iter::once(p.program.as_str()).chain(p.args.iter().map(String::as_str)).collect();
         let streams = StageStreams {
             stdin: p.handles.stdin.take(),
             stdout: p.handles.stdout.take(),
             stderr: p.handles.stderr.take(),
-            shown: false,
+            shown: p.handles.shown,
         };
         // The setup message takes them, sent or closed.
         let sent = send_stage_setup(&started.setup, streams, p.handles.terminal.take(), &argv, &env, Deadline::NEVER);

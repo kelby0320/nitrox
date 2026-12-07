@@ -34,6 +34,7 @@ pub mod adapt;
 pub mod channel;
 pub mod diag;
 pub mod display;
+pub mod notes;
 pub mod record;
 pub mod setup;
 pub mod table;

@@ -15,8 +15,8 @@ use libkern::abi::IPC_PAYLOAD_SIZE;
 use libos::{CanLookup, Carried, Channel, Deadline, Handle, Namespace, NsMutable, Only, Ref};
 pub use librsproto::views::Outcome;
 use librsproto::views::{
-    OP_VIEWS_DECIDE, OP_VIEWS_FORGET, OP_VIEWS_LIST, OP_VIEWS_PASSWORD, OP_VIEWS_REQUEST, REQ_STDERR, REQ_STDIN,
-    REQ_STDOUT, REQ_TERMINAL, build_decide, build_request, parse_rows,
+    OP_VIEWS_DECIDE, OP_VIEWS_FORGET, OP_VIEWS_LIST, OP_VIEWS_PASSWORD, OP_VIEWS_REQUEST, REQ_SHOWN, REQ_STDERR,
+    REQ_STDIN, REQ_STDOUT, REQ_TERMINAL, build_decide, build_request, parse_rows,
 };
 use librsproto::{OP_TTY_TOKEN, TTY_TOKEN_LEN};
 
@@ -78,18 +78,20 @@ pub struct Handed {
     pub terminal: Option<Handle<Channel, Only>>,
     /// A `Tty::Token` ([`token`]); not a handle: the broker redeems it with the terminal server.
     pub token: Option<[u8; TTY_TOKEN_LEN]>,
+    /// The program's `stdout` is shown on the terminal as it comes, as the caller's is.
+    pub shown: bool,
 }
 
 impl Handed {
     /// `ns` alone: no streams, terminal or token.
     pub fn new(ns: Handle<Namespace, NsMutable>) -> Self {
-        Handed { ns, stdin: None, stdout: None, stderr: None, terminal: None, token: None }
+        Handed { ns, stdin: None, stdout: None, stderr: None, terminal: None, token: None, shown: false }
     }
 
     /// The handle bits, and the handles in the order the broker takes them: namespace, then
     /// streams.
     pub fn wire(self) -> (u8, Carried) {
-        let mut bits = 0u8;
+        let mut bits = if self.shown { REQ_SHOWN } else { 0 };
         let mut handles = Carried::new();
         // Five at most, inside a message's room, so no push is refused.
         let _ = handles.push(self.ns);
@@ -263,7 +265,15 @@ mod tests {
         let ns = Handle::<Namespace, NsMutable>::create().unwrap();
         let (n, i, o, e, t) = (ns.raw().0, channel(), channel(), channel(), channel());
         let want = [n, i.raw().0, o.raw().0, e.raw().0, t.raw().0];
-        let all = Handed { ns, stdin: Some(i), stdout: Some(o), stderr: Some(e), terminal: Some(t), token: None };
+        let all = Handed {
+            ns,
+            stdin: Some(i),
+            stdout: Some(o),
+            stderr: Some(e),
+            terminal: Some(t),
+            token: None,
+            shown: false,
+        };
         let (bits, handles) = all.wire();
         assert_eq!(bits, REQ_STDIN | REQ_STDOUT | REQ_STDERR | REQ_TERMINAL);
         assert_eq!(raws(handles), want);
@@ -278,13 +288,16 @@ mod tests {
     #[test]
     fn a_request_the_wire_builds_is_one_the_broker_reads_with_as_many_handles() {
         mock::reset();
-        let h = Handed { stderr: Some(channel()), ..Handed::new(Handle::<Namespace, NsMutable>::create().unwrap()) };
-        let (bits, handles) = h.wire();
-        let mut body = alloc::vec![0u8; IPC_PAYLOAD_SIZE - 64];
-        let n = build_request(&mut body, bits, b"power", b"shutdown", &[b"--reboot"], &[], None).unwrap();
-        let r = parse_request(&body[..n]).unwrap();
-        assert_eq!(r.handle_count(), handles.len());
-        assert_eq!((r.view, r.program), (&b"power"[..], &b"shutdown"[..]));
+        for shown in [false, true] {
+            let ns = Handle::<Namespace, NsMutable>::create().unwrap();
+            let (bits, handles) = Handed { stderr: Some(channel()), shown, ..Handed::new(ns) }.wire();
+            let mut body = alloc::vec![0u8; IPC_PAYLOAD_SIZE - 64];
+            let n = build_request(&mut body, bits, b"power", b"shutdown", &[b"--reboot"], &[], None).unwrap();
+            let r = parse_request(&body[..n]).unwrap();
+            assert_eq!(r.handle_count(), handles.len(), "shown {shown}: a flag, not a handle");
+            assert_eq!(r.handles & REQ_SHOWN != 0, shown);
+            assert_eq!((r.view, r.program), (&b"power"[..], &b"shutdown"[..]));
+        }
     }
 
     #[test]

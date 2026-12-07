@@ -39873,3 +39873,79 @@ port. Each claim was controlled by a boot without it.
   boot.
 - **Deferred to Part F.5, within this phase** (the maintainer's call): a program `with` runs in a
   view is taken as typed (`TODO(with-program-kinds)`).
+
+## 2026-12-07 — Phase 7 Part F: ripgrep
+
+**`rg` is ripgrep 16.0.0, built from its published package with one change of ours**, to the
+`ignore` crate it walks directories with (the maintainer's call: patched here, and not sent
+upstream). Read before the plan's choice, every item ripgrep's crates gate on `unix` or `windows`
+had a third arm; built, `ignore` 0.4.35's two in its parallel walk, which make an entry of a file a
+directory read found, were stubs that failed `unsupported platform`. So `rg PAT DIR` on more than
+one thread failed on every directory, and with `-j1` walked whole, through `walkdir`, whose arm is
+real. tokei, the fallback, walks with the same parallel walk. `ports/ripgrep/ignore.diff` gives the
+two the bodies `walkdir`'s have; the rest of the 37 crates, and ripgrep's own, are as published.
+
+**F.1: fetched from crates.io, not vendored** (the maintainer's call). Vendored, the sources would
+have been every crate the lockfile names, as `cargo vendor` does not filter by target: 58 crates,
+`windows-sys` and jemalloc's C among them. xtask's dry `cargo install --locked` fetches the package
+and what our target builds from, checked against the registry's index; the package is copied to
+`tools/build-cache/ripgrep/src/`, `ignore` beside it patched, and built `--locked` to the published
+lockfile with `ignore`'s registry pin replaced by the copy, as cargo writes a `[patch]`. Each build
+holds the published lockfile to a copy in `ports/ripgrep/`, which also keys CI's cache, and `cargo
+tree -e normal` for our target to `ripgrep::CRATES`, whose 37 licences `assets/licenses` holds, the
+image's check reading both lists. Git finds no repository above the copy, or ripgrep's build script
+would put this checkout's commit in its `--version`. `cargo fetch` was the first way to the
+dependencies, and took every package the lockfile pins: 13 more, PCRE2's C among them, 1.6 MB.
+
+**Its profile is `release-lto`, as its manifest defines it**: no debug information, stripped,
+3.4 MB. Cargo's `release` keeps line tables, 28 MB, where a spawn copies an image of at most 4 MiB
+less a page (`TODO(spawn-image-kvec)`): `rg` leaves 570 KB of it.
+
+**F.2: in every image**, as the store package `ripgrep-16.0.0`, named in the system profile beside
+`coreutils`, so `/bin/rg` is in every session; a release image's build builds it, without the test
+ports. Its licences are staged with the rest at `/system/licenses`, which no session binds.
+
+**F.3: `test-interactive` runs it over `/system/manual`**, each answer computed from the pages: a
+match, `-c` and `-i` (a count the whole rest of its line, as `:1` begins `:12`), three counts of
+its lines, one from `list | rg -F .1.md -` and one from `open f.txt | rg gamma -`, and `--debug`'s
+`using N thread(s)`, N above one: 4. Then `Ctrl-C` during a search with its lazy DFA starved
+(`--dfa-size-limit 1 ".{5000}[^ -~]"`) over four 2 MB files of 9,900-character lines, which runs the
+regex's NFA at about 50 s a megabyte on a host core, a thread a file; the interrupt follows the
+threads' count, said before the search. The plan's tree, `/system/licenses`, is not in a session.
+
+**F.4: `rg(1)` says what it cannot do yet**, each seen in a boot: a pipe into it needs `-`, as
+`grep-cli` cannot tell a pipe from a terminal here and with no path it searches `./`;
+`--one-file-system` fails; a hyperlink has no host name; files are read, never mapped. The plan's
+`-L` and non-UTF-8 items were not seen, and are not said. `lines(1)` and `text(1)`, which said that
+every program in `/bin` but the other adapter speaks tables, name `rg` and use it in their examples.
+
+**F.5: a program `with` runs is adapted as itself** (closes `TODO(with-program-kinds)`). **A note
+says so** (the maintainer's call): `with`'s `stdio` note says `as-program`, its streams those of the
+program its second argument names where its first, as `with` reads it, is no option, and the shell
+reads that program's note from `/bin`, which is where the view broker finds it (`spawn_program`, in
+its root, the system profile every session's `/bin` projects). The rule is the note's, in
+`program-notes.md`, not the shell's: nxsh learns no coreutil's grammar, and a later program that
+runs another can carry it. Rejected: the shell naming `with`, as it names `lines` and `text`; and
+asking the broker, which would stay right if a view resolved programs apart from its session, for a
+protocol message and a round trip each stage. The reader moved to `libstream::notes`, as `with`
+reads the same note: the one warning it says while it relays, its stderr undupable, goes out without
+a level byte where its program's stderr is bytes, as the shell reads that one as text. A program
+whose own note says `as-program` is taken as typed, not followed. Held by host tests of each rule,
+each failing under its mutation, and by `test-interactive`'s `let m = with admin rg -c Synopsis
+/system/manual | count` and a shown `with admin rg -N`, which fail with `with` built without its
+note.
+
+**The review's fixes** (the PR's own review, 2026-12-07):
+- **The program an `as-program` stage runs is found as `with` finds it**: only a word beginning `--`
+  is an option. The shell took a first word beginning `-` for one, so `with -x rg pat | count`, in
+  a view named `-x`, which the policy allows, placed no `lines`. A host test holds `with`'s rule,
+  each of its checks failing under its mutation.
+- **A program run in a view is told whether its output is shown**: `Request`'s handles byte gains
+  bit 4, `shown`, with no handle, which `with` sets from its own setup and the broker puts in the
+  program's. Without it `with admin rg pat FILE` printed unnumbered lines where `rg pat FILE` at the
+  same prompt numbered them; `test-interactive` now requires the number, which fails without it.
+- **A view's program has one path**, `librsproto::views::PROGRAMS`: the broker spawns from it, and
+  the shell and `with` read the note there. The shell looked it up through its own `PROGRAM_DIRS`.
+- **`with`'s choice of level is a library function** (`coreutils::adapter::relayed_warning`), and
+  `libstream::notes::of_file` is tested through libos's model, a note across a page and no mapping
+  left: each fails under its mutation, where every host test passed before.

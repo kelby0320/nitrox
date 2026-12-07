@@ -6,6 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use libkern::handle::{KOBJ_FILE_OBJECT, KOBJ_MEMORY_OBJECT};
 use libos::{File, Handle, MapRead, Ref};
+use librsproto::views::PROGRAMS;
 use libstream::wire::Record;
 use nxsh::exec::{HEAD_LEN, Runs, is_path_head, launch, what_runs};
 use nxsh::host::StageSpec;
@@ -37,8 +38,9 @@ impl Images {
 impl NitroxHost {
     /// The image a stage spawns, the argv it is sent and what its streams carry: the stage's own
     /// program if it is ELF, else the interpreter or `nxsh` that [`what_runs`] picks, run on the
-    /// file. The kinds are the image's, from its notes: a program `with` runs in a view is taken
-    /// as `with` is, typed, whatever its own note says (`TODO(with-program-kinds)`).
+    /// file. The kinds are the image's, from its notes, or those of the program it runs where its
+    /// note says it runs one, as `with`'s does ([`notes::of_stage`]): that program read from `/bin`,
+    /// where the view broker finds it too.
     ///
     /// Every stage is read, a `/bin` name included, since the file is what says; the cost is a map
     /// of at most [`HEAD_LEN`] bytes, one of its program headers and one a note per stage, against
@@ -53,6 +55,8 @@ impl NitroxHost {
         let runs = what_runs(&head).map_err(|e| alloc::format!("`{path}`: {e}"))?;
         let Some(l) = launch(&runs, &path, &spec.argv) else {
             let kinds = kinds_of(&h, &head).map_err(|e| alloc::format!("`{path}`: {e}"))?;
+            let kinds = notes::of_stage(kinds, &spec.argv, |name| self.program_kinds(name))
+                .map_err(|e| alloc::format!("`{path}`'s program: {e}"))?;
             return Ok((h, spec.argv.clone(), kinds));
         };
         drop(h);
@@ -65,26 +69,20 @@ impl NitroxHost {
         let kinds = kinds_of(&image, &head).map_err(|e| alloc::format!("`{}`: {e}", l.program))?;
         Ok((image, l.argv, kinds))
     }
+
+    /// What `/bin/{name}`, where the view broker finds it, says its streams carry, if it is a
+    /// program there.
+    fn program_kinds(&mut self, name: &str) -> Option<Result<Kinds, &'static str>> {
+        let h: Handle<File, MapRead> = super::lookup(&self.namespace, &alloc::format!("{PROGRAMS}{name}"))?;
+        let head = read_head(&h).filter(|head| matches!(what_runs(head), Ok(Runs::Program)))?;
+        Some(kinds_of(&h, &head))
+    }
 }
 
 /// What the program `h`, whose first bytes are `head`, says its streams carry
 /// ([`notes::kinds_of`]).
 fn kinds_of(h: &Handle<File, MapRead>, head: &[u8]) -> Result<Kinds, &'static str> {
-    notes::kinds_of(head, |at, len| read_at(h, at, len))
-}
-
-/// `len` bytes of the file `h` from `offset`, through a mapping of the pages that hold them, as
-/// [`read_head`] reads (`TODO(mapped-read-faults)`).
-fn read_at(h: &Handle<File, MapRead>, offset: u64, len: usize) -> Option<Vec<u8>> {
-    // A mapping of nothing is refused, and reads nothing.
-    if len == 0 {
-        return Some(Vec::new());
-    }
-    let (page, skip, mapped) = notes::span(offset, len)?;
-    let map = h.map_range(page, mapped).ok()?;
-    let mut out = vec![0; len];
-    map.read_into(skip, &mut out).ok()?;
-    Some(out)
+    notes::kinds_of(head, |at, len| notes::read_at(h, at, len))
 }
 
 /// The first [`HEAD_LEN`] bytes of the file `h`, or `None` if `h` is not a readable file.

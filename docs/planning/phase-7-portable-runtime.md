@@ -7,7 +7,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
 Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built; C 2026-12-03; D.1 to D.5
-and D.6 2026-12-04, so Part D is built.**
+and D.6 2026-12-04, so Part D is built; E 2026-12-04; F 2026-12-07.**
 
 ---
 
@@ -419,6 +419,21 @@ session's and application's from named members. The maintainer's call:
   which boots the release image, holds the same through ripgrep in F.3.
 
 ## Part F — ripgrep
+
+**Built 2026-12-07**. Where it departs:
+- **ripgrep needed a change, and stays the proof** (the maintainer's call): `ignore` 0.4.35's parallel
+  walk, which ripgrep uses on more than one thread, makes no entry on a system neither Unix nor
+  Windows, its two arms there stubs that fail. tokei walks with the same. `ports/ripgrep/ignore.diff`
+  gives them `walkdir`'s bodies, kept here and not sent upstream (the maintainer's call).
+- **Fetched from crates.io, not vendored** (the maintainer's call), and built from a copy of the
+  package, as a `[patch]` is not `cargo install --locked`'s; under its manifest's `release-lto`, as
+  `release`'s line tables make 28 MB, past a spawn's 4 MiB.
+- **The gate's tree is `/system/manual`**: `/system/licenses` is not in a session. Its long search
+  is the regex's NFA, its DFA starved, over 8 MB of long lines it writes into the home.
+- **F.4's `-L` and non-UTF-8 items are not said**, neither seen in a boot; `rg(1)` says the rest.
+- **F.5: a note says so** (the maintainer's call): `with`'s `stdio` note says `as-program`, its
+  streams its program's, and the shell reads that program's note from `/bin`, where the broker finds
+  it too. `with` reads it as well, for the one warning it says on the stderr the two share.
 
 - **F.1 Built unmodified**: ripgrep 16.0.0 from crates.io, `--locked`, built by our toolchain for
   our target in a workspace of its own, with its own `Cargo.lock`. The dependency rules apply to

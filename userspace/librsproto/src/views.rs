@@ -131,6 +131,10 @@ pub fn parse_outcome(body: &[u8]) -> Option<(Outcome, &[u8])> {
     Some((outcome, reason))
 }
 
+/// **Where a view's program is**: this, then its bare name, in the broker's root. The shell and
+/// `with` read its note at the same path in their own namespaces, which bind the same `/bin`.
+pub const PROGRAMS: &str = "/bin/";
+
 /// `handles` bit: a `stdin` follows the namespace.
 pub const REQ_STDIN: u8 = 1 << 0;
 /// `handles` bit: a `stdout` follows.
@@ -139,7 +143,10 @@ pub const REQ_STDOUT: u8 = 1 << 1;
 pub const REQ_STDERR: u8 = 1 << 2;
 /// `handles` bit: a terminal follows the streams.
 pub const REQ_TERMINAL: u8 = 1 << 3;
-const REQ_KNOWN: u8 = REQ_STDIN | REQ_STDOUT | REQ_STDERR | REQ_TERMINAL;
+/// `handles` bit, with no handle: the program's `stdout` is shown on a terminal as it comes, as
+/// the caller's was (`StageStreams::shown`).
+pub const REQ_SHOWN: u8 = 1 << 4;
+const REQ_KNOWN: u8 = REQ_STDIN | REQ_STDOUT | REQ_STDERR | REQ_TERMINAL | REQ_SHOWN;
 
 /// A parsed `Request`, borrowing the body.
 #[derive(Copy, Clone, Debug)]
@@ -166,9 +173,9 @@ impl<'a> ViewRequest<'a> {
         Args { left: self.argc, rest: Reader::new(self.args) }
     }
 
-    /// How many handles the message should carry: the namespace, and one per bit set.
+    /// How many handles the message should carry: the namespace, and one per handle's bit set.
     pub fn handle_count(&self) -> usize {
-        1 + self.handles.count_ones() as usize
+        1 + (self.handles & !REQ_SHOWN).count_ones() as usize
     }
 }
 
@@ -516,8 +523,10 @@ mod tests {
         assert!(parse_request(good).is_some(), "precondition");
 
         let mut bad = good.to_vec();
-        bad[0] = 1 << 4; // an unknown handle bit
+        bad[0] = REQ_SHOWN << 1; // the bit past the last one known
         assert!(parse_request(&bad).is_none(), "unknown handle bit");
+        bad[0] = REQ_SHOWN;
+        assert!(parse_request(&bad).is_some_and(|r| r.handle_count() == 1), "a flag, not a handle");
 
         assert!(parse_request(&good[..n - 1]).is_none(), "truncated environment length");
         let mut long = good.to_vec();

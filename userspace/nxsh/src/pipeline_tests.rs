@@ -94,8 +94,8 @@ fn given_back(f: &Fake, reaped: bool, tag: &str) {
     assert_eq!(f.awaited, !reaped && !f.children.is_empty(), "{tag}: exits waited for");
 }
 
-const TYPED: Kinds = Kinds { stdin: Kind::Typed, stdout: Kind::Typed, stderr: Kind::Typed };
-const BYTES: Kinds = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes };
+const TYPED: Kinds = Kinds { stdin: Kind::Typed, stdout: Kind::Typed, stderr: Kind::Typed, as_program: false };
+const BYTES: Kinds = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes, as_program: false };
 const NAMES: [Stage<'static>; 3] =
     [Stage { name: "a", kinds: TYPED }, Stage { name: "b", kinds: BYTES }, Stage { name: "c", kinds: TYPED }];
 

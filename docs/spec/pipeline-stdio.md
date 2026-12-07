@@ -125,8 +125,8 @@ none — a script's, or one spawned when the tty server had no terminal to spare
 the shell sets it on the last stage of a statement the REPL displays — a pipeline, a command or a
 bare name run as one, its last stage a program — and nowhere else. A stage whose output is
 assigned (`let x = man ls`), piped on (`man | count`), an operand (`(man ls) + 1`) or a script's
-is not told, so it writes its output as ever. A spawner other than the shell sets nothing: the
-view broker does not tell a program in a view (`libstream::setup::StageStreams::shown`).
+is not told, so it writes its output as ever. A spawner other than the shell sets nothing, but the
+view broker tells a program in a view what `with` was told (`rsproto-views-ops.md` § `Request`).
 
 **Fields are read by position, and may only be appended.** `SetupPayload::decode` takes
 `streams` and `argv` positionally and treats everything after them as optional, which is
@@ -181,8 +181,8 @@ channel's:
 program speaks the first; a program Rust's `std` builds speaks the second, and says so with the
 `stdio` note its ELF carries (`program-notes.md`). The shell reads each stage's note at launch,
 from the image it spawns (an interpreter's, for a script), and acts on what each stream carries.
-A program `with` runs in a view is so taken as `with` is, typed, whatever its own note says
-(`with-program-kinds` in `deferred-decisions.md`).
+**A stage whose note says `as-program`, as `with`'s does, carries what the program it runs says**:
+the shell reads that program's note from `/bin`, where the view broker finds it too.
 
 | Where | Typed to typed | Bytes to bytes | Bytes to typed | Typed to bytes |
 |---|---|---|---|---|

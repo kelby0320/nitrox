@@ -227,8 +227,8 @@ Overlays remain the eventual shape: session-mgr layers a *user* profile over the
 when there is a reason for two users to see different programs. Nothing needs that yet, and
 building the layering before the requirement would be guessing at it.
 
-The store package a session actually runs from is `coreutils` (the ten coreutils plus
-`nxsh`). Before it existed, `/bin` projected exactly `heartbeat`, so binding it into a
+The store package a session actually runs from is `coreutils` (the coreutils, `nxsh` and the
+applications), with `ripgrep`'s `rg` beside it since Phase 7 Part F. Before it existed, `/bin` projected exactly `heartbeat`, so binding it into a
 session would have granted access to nothing a person could type.
 
 ## Who binds what

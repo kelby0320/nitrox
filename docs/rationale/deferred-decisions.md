@@ -2433,14 +2433,6 @@ its reader while the parent may still write. The shell will place adapters betwe
 stages (Phase 7 Part E.2 and E.3); `std::process` is to place the same, reading the child's note.
 Found in the review of Part D.6. Trigger: Part E's adapters.
 
-**A program run through `with` is read as typed — `TODO(with-program-kinds)`.** The shell reads a
-stage's kinds from the image it spawns, and for `with VIEW PROGRAM` that is `with`, which carries
-no note: the program it runs in the view is taken as typed whatever its own note says. So `with
-VIEW rg pat | count` places no `lines`, and a ported program's bytes reach a typed stdout, and its
-stderr the diagnostic sink, where its messages lack the level byte. `with` is to say the kinds of
-the program it runs, read where the view resolves it, or the shell to ask it. Found in the review
-of Phase 7 Part E. Trigger: Phase 7 Part F.5, as the maintainer asked it done within the phase.
-
 **A create's failed grow leaves the file it made — `TODO(create-grow-undo)`.** A resolve carrying
 `RESOLVE_CREATE` makes the file, then grows it; a grow that fails gives back its blocks and fails
 the resolve, but the name stays, an empty file. A create-new asked again is then refused
@@ -2719,6 +2711,7 @@ decision log entry for the date shown.
 
 | What was deferred | Resolved | How |
 |---|---|---|
+| A program run through `with` read as typed (`with-program-kinds`) | 2026-12-07 | Phase 7 Part F.5. `with`'s `stdio` note says `as-program`: its streams are those of the program its second argument names. The shell reads that program's note from `/bin`, where the view broker finds it too (`libstream::notes::of_stage`), so `with admin rg … \| count` places `lines`. `with` reads the same note, and says its one warning there without a level byte where the program's stderr is bytes. |
 | Per-stage attribution in `PipelineStatus` (`pipeline-stage-attribution`) | 2026-12-04 | Phase 7 Part E.3. A spawn's handle states its child's pid since D.6 (`HandleInfo.id`); `nxsh` keeps each stage's pid as it spawns it and pairs each `ChildExited` with its stage by pid, so every entry of a longer chain is its own stage's, an adapter the shell placed among them, and an exit that is none of the chain's is left alone. Pressing once adapters made a chain's exits more than the stages typed. |
 | `std`'s stdin on Nitrox (`std-stdin`) | 2026-12-04 | Phase 7 Part D.2. stdin reads the raw bytes of the channel the setup message feeds a stage, a message at a time, and when it is fed nothing, the terminal the message hands it, a `ReadLine` at a time with its newline put back, `Ctrl-D` its end. `is_terminal` answers from the message: stdin when it reads the terminal, stdout when the shell shows it. boot-probe feeds `std-stdin` from a channel and from a terminal it plays. |
 | `std`'s randomness on Nitrox (`std-random`) | 2026-12-04 | Phase 7 Part D.5. `fill_bytes` and `HashMap`'s keys read the kernel's generator through the `/dev/entropy` the program's namespace binds. In a namespace with none, `fill_bytes` panics and the keys come from addresses, as `std`'s `unsupported` arm's do: a map must be made either way. boot-probe requires two runs of `std-random` to hash one string differently, which keys from addresses do not. |

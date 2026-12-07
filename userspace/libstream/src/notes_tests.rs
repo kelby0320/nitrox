@@ -1,7 +1,7 @@
 use super::*;
 use alloc::vec;
 
-const BYTES: Kinds = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes };
+const BYTES: Kinds = Kinds { stdin: Kind::Bytes, stdout: Kind::Bytes, stderr: Kind::Bytes, as_program: false };
 
 /// An ELF64 header naming `count` program headers of `size` bytes at offset 64.
 fn elf_head(size: u16, count: u16) -> Vec<u8> {
@@ -166,4 +166,61 @@ fn a_note_cut_short_ends_the_reading() {
     assert_eq!(kinds(&whole[..whole.len() - 4], Kinds::default()), Kinds::default(), "its description cut");
     let sizes_lie = [&u32::MAX.to_le_bytes()[..], &whole[4..]].concat();
     assert_eq!(kinds(&sizes_lie, Kinds::default()), Kinds::default());
+}
+
+#[test]
+fn a_note_may_say_the_streams_are_another_programs() {
+    let typed = Kinds::default();
+    let relays = note(b"Nitrox\0", 1, b"as-program");
+    assert_eq!(kinds(&relays, typed), Kinds { as_program: true, ..typed });
+    let both = [relays, note(b"Nitrox\0", 1, b"bytes")].concat();
+    assert_eq!(kinds(&both, typed), Kinds { as_program: true, ..BYTES }, "a `bytes` after it keeps it");
+}
+
+fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| String::from(*w)).collect()
+}
+
+#[test]
+fn the_program_is_the_second_argument_where_the_first_is_no_option() {
+    assert_eq!(program_operand(&argv(&["with", "admin", "rg", "-c", "x"])), Some("rg"));
+    assert_eq!(program_operand(&argv(&["/bin/with", "admin", "rg"])), Some("rg"));
+    // As `with` reads its arguments: only a word beginning `--` is an option.
+    assert_eq!(program_operand(&argv(&["with", "-x", "rg"])), Some("rg"), "a view named `-x`");
+    assert_eq!(program_operand(&argv(&["with", "admin", "-tool"])), Some("-tool"));
+    assert_eq!(program_operand(&argv(&["with", "admin", "--help"])), Some("--help"));
+    let none: [&[&str]; 7] = [
+        &["with", "--list"],
+        &["with", "admin"],
+        &["with", "admin", ""],
+        &["with", "--show", "f"],
+        &["with", "--check", "f"],
+        &["with", "admin", "/bin/rg"],
+        &["with", "", "rg"],
+    ];
+    for words in none {
+        assert_eq!(program_operand(&argv(words)), None, "{words:?}");
+    }
+}
+
+#[test]
+fn a_stage_that_runs_a_program_carries_what_that_program_says() {
+    let relays = Kinds { as_program: true, ..Kinds::default() };
+    let with = argv(&["with", "admin", "rg", "x"]);
+    let mut asked = None;
+    assert_eq!(
+        of_stage(relays, &with, |name| {
+            asked = Some(String::from(name));
+            Some(Ok(BYTES))
+        }),
+        Ok(BYTES)
+    );
+    assert_eq!(asked.as_deref(), Some("rg"));
+    assert_eq!(of_stage(BYTES, &with, |_| panic!("a stage that runs no other is not read")), Ok(BYTES));
+    assert_eq!(of_stage(relays, &with, |_| None), Ok(Kinds::default()), "no such program: typed");
+    assert_eq!(of_stage(relays, &with, |_| Some(Err("refused"))), Err("refused"));
+    let again = Kinds { as_program: true, ..BYTES };
+    assert_eq!(of_stage(relays, &with, |_| Some(Ok(again))), Ok(Kinds::default()), "not followed twice");
+    let listed = argv(&["with", "--list"]);
+    assert_eq!(of_stage(relays, &listed, |_| panic!("no program is named")), Ok(Kinds::default()));
 }

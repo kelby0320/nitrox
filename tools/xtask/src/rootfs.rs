@@ -120,6 +120,12 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     }
     println!("xtask: store package {sys_store}/bin/ ({} services)", SYSTEM_SERVICES.len());
 
+    let rg_store = ripgrep_store()?;
+    let rg_bin = staging.join(rg_store.trim_start_matches('/')).join("bin");
+    fs::create_dir_all(&rg_bin)?;
+    fs::copy(userspace_bin_path("rg"), rg_bin.join("rg")).map_err(|e| format!("stage rg into the store: {e}"))?;
+    println!("xtask: store package {rg_store}/bin/rg");
+
     if mode.stages_test_data() {
         let programs = test_package();
         let test_store = store_path_for_all(&programs, "test", "0.1.0")?;
@@ -164,8 +170,7 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     // software carry them, and the project's own.
     {
         let licenses = staging.join("system").join("licenses");
-        let lock = read_text(&repo_root().join("userspace").join("Cargo.lock"))?;
-        let crates = dependency_licences(&lock, &repo_root().join("assets").join("licenses"))?;
+        let crates = dependency_licences(&shipped_crates()?, &repo_root().join("assets").join("licenses"))?;
         let mut copies = vec![(repo_root().join("LICENSE"), licenses.join("nitrox"))];
         for (name, texts) in &crates {
             copies.extend(texts.iter().map(|t| (t.clone(), licenses.join(name))));
@@ -180,10 +185,19 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     Ok(())
 }
 
-/// **Every crate `lock` takes from a registry or a git source, with its licence texts** in
-/// `dir/<crate>/`. Refused when a crate has none there, or a directory there names a crate the
-/// lockfile no longer does.
-pub(crate) fn dependency_licences(lock: &str, dir: &Path) -> R<Vec<(String, Vec<PathBuf>)>> {
+/// **The crates the image's programs take from crates.io**: those `userspace/Cargo.lock` names from
+/// a registry or a git source, and those `rg` links.
+pub(crate) fn shipped_crates() -> R<Vec<String>> {
+    let lock = read_text(&repo_root().join("userspace").join("Cargo.lock"))?;
+    let mut crates = registry_crates(&lock);
+    crates.extend(crate::ports::ripgrep::CRATES.iter().map(|(name, _)| name.to_string()));
+    crates.sort();
+    crates.dedup();
+    Ok(crates)
+}
+
+/// The crates `lock` takes from a registry or a git source.
+fn registry_crates(lock: &str) -> Vec<String> {
     let mut crates: Vec<String> = Vec::new();
     let mut name = None;
     for line in lock.lines() {
@@ -197,10 +211,14 @@ pub(crate) fn dependency_licences(lock: &str, dir: &Path) -> R<Vec<(String, Vec<
             crates.push(n.to_string());
         }
     }
-    crates.sort();
-    crates.dedup();
+    crates
+}
+
+/// **Each of `crates` with its licence texts** in `dir/<crate>/`. Refused when one has none there,
+/// or a directory there names none of them.
+pub(crate) fn dependency_licences(crates: &[String], dir: &Path) -> R<Vec<(String, Vec<PathBuf>)>> {
     let mut out = Vec::new();
-    for name in &crates {
+    for name in crates {
         let mut texts: Vec<PathBuf> = match fs::read_dir(dir.join(name)) {
             Ok(entries) => entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect(),
             Err(_) => Vec::new(),
@@ -219,7 +237,7 @@ pub(crate) fn dependency_licences(lock: &str, dir: &Path) -> R<Vec<(String, Vec<
         let path = entry?.path();
         let Some(n) = path.file_name().and_then(|n| n.to_str()) else { continue };
         if path.is_dir() && !crates.iter().any(|c| c == n) {
-            return Err(format!("{} is for a crate the lockfile no longer names: remove it", path.display()).into());
+            return Err(format!("{} is for a crate no program in the image takes: remove it", path.display()).into());
         }
     }
     Ok(out)
@@ -275,25 +293,28 @@ mod tests {
     }
 
     #[test]
-    fn the_image_carries_a_licence_for_every_crate_userspace_takes_from_crates_io() {
-        let lock = read_text(&repo_root().join("userspace/Cargo.lock")).unwrap();
-        let crates = dependency_licences(&lock, &repo_root().join("assets/licenses")).unwrap();
-        assert!(crates.iter().any(|(n, t)| n == "ab_glyph" && !t.is_empty()), "{crates:?}");
+    fn the_image_carries_a_licence_for_every_crate_its_programs_take_from_crates_io() {
+        let crates = dependency_licences(&shipped_crates().unwrap(), &repo_root().join("assets/licenses")).unwrap();
+        for named in ["ab_glyph", "ripgrep", "regex-automata"] {
+            assert!(crates.iter().any(|(n, t)| n == named && !t.is_empty()), "{named}: {crates:?}");
+        }
     }
 
     #[test]
     fn a_crate_with_no_licence_and_a_licence_with_no_crate_are_each_refused() {
         let d = scratch("missing");
-        let missing = dependency_licences(LOCK, &d).unwrap_err().to_string();
+        let crates = registry_crates(LOCK);
+        assert_eq!(crates, ["libm"], "a path crate needs none");
+        let missing = dependency_licences(&crates, &d).unwrap_err().to_string();
         assert!(missing.starts_with("libm comes from crates.io"), "{missing}");
         fs::create_dir_all(d.join("libm")).unwrap();
-        assert!(dependency_licences(LOCK, &d).is_err(), "an empty directory is no licence");
+        assert!(dependency_licences(&crates, &d).is_err(), "an empty directory is no licence");
         fs::write(d.join("libm").join("LICENSE.txt"), "MIT").unwrap();
-        let ok = dependency_licences(LOCK, &d).unwrap();
-        assert_eq!(ok, [(String::from("libm"), vec![d.join("libm").join("LICENSE.txt")])], "a path crate needs none");
+        let ok = dependency_licences(&crates, &d).unwrap();
+        assert_eq!(ok, [(String::from("libm"), vec![d.join("libm").join("LICENSE.txt")])]);
         fs::create_dir_all(d.join("png")).unwrap();
-        let stale = dependency_licences(LOCK, &d).unwrap_err().to_string();
-        assert!(stale.contains("png is for a crate the lockfile no longer names"), "{stale}");
+        let stale = dependency_licences(&crates, &d).unwrap_err().to_string();
+        assert!(stale.contains("png is for a crate no program in the image takes"), "{stale}");
         fs::remove_dir_all(&d).unwrap();
     }
 }

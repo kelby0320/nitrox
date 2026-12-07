@@ -214,7 +214,14 @@ pub(crate) fn system_profile(mode: BuildMode) -> R<String> {
          [[package]]\n\
          name = \"coreutils\"\n\
          version = \"0.1.0\"\n\
-         path = \"{cu_store}\"\n"
+         path = \"{cu_store}\"\n\
+         \n\
+         [[package]]\n\
+         name = \"ripgrep\"\n\
+         version = \"{}\"\n\
+         path = \"{}\"\n",
+        crate::ports::ripgrep::VERSION,
+        ripgrep_store()?,
     );
     if mode.stages_test_data() {
         // Past a page, with the test package after it: a server reading the manifest's first page
@@ -414,7 +421,9 @@ fn cpio_entry(out: &mut Vec<u8>, ino: u32, name: &str, data: &[u8]) {
 }
 
 pub(crate) fn userspace_bin_path(name: &str) -> PathBuf {
-    if crate::build::TEST_PORTS.contains(&name) {
+    if name == "rg" {
+        crate::ports::ripgrep::program()
+    } else if crate::build::TEST_PORTS.contains(&name) {
         crate::ports::release_dir().join(name)
     } else {
         userspace_release_dir().join(name)
@@ -430,6 +439,11 @@ fn store_hash(bytes: &[u8]) -> String {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h:016x}")[..12].to_string()
+}
+
+/// The store path of `ripgrep`'s package, which holds `rg` alone.
+pub(crate) fn ripgrep_store() -> R<String> {
+    store_path_for_all(&["rg"], "ripgrep", crate::ports::ripgrep::VERSION)
 }
 
 /// A store path for a package containing several programs. The hash covers **every** ELF, in the

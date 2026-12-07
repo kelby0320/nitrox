@@ -45,6 +45,7 @@ jobs:
             kernel/target
             tools/target
             userspace/target
+            tools/build-cache/ripgrep
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'kernel/.cargo/config.toml', 'rust-toolchain.toml', 'userspace/rust-toolchain.toml', 'userspace/x86_64-unknown-nitrox.json') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
@@ -160,7 +161,8 @@ jobs:
         run: cargo xtask toolchain
 
       # The programs that use `std`, built with that toolchain by its path and `std` with them, each
-      # held to its link: static, its headers and TLS template loaded. About twenty seconds.
+      # held to its link: static, its headers and TLS template loaded. About twenty seconds; and
+      # ripgrep from crates.io, about seventy more from nothing, which the cache above keeps.
       - name: cargo xtask ports
         run: cargo xtask ports
 
@@ -261,6 +263,7 @@ jobs:
             kernel/target
             tools/target
             userspace/target
+            tools/build-cache/ripgrep
             tools/build-cache/limine
           key: ${{ runner.os }}-cargo-integration-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'kernel/.cargo/config.toml', 'rust-toolchain.toml', 'userspace/rust-toolchain.toml', 'userspace/x86_64-unknown-nitrox.json') }}
           restore-keys: |
@@ -445,6 +448,7 @@ jobs:
             kernel/target
             tools/target
             userspace/target
+            tools/build-cache/ripgrep
             tools/build-cache/limine
           key: ${{ runner.os }}-cargo-integration-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'kernel/.cargo/config.toml', 'rust-toolchain.toml', 'userspace/rust-toolchain.toml', 'userspace/x86_64-unknown-nitrox.json') }}
 
