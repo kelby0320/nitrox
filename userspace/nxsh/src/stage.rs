@@ -37,8 +37,9 @@ impl Images {
 impl NitroxHost {
     /// The image a stage spawns, the argv it is sent and what its streams carry: the stage's own
     /// program if it is ELF, else the interpreter or `nxsh` that [`what_runs`] picks, run on the
-    /// file. The kinds are the image's, from its notes: a program `with` runs in a view is taken
-    /// as `with` is, typed, whatever its own note says (`TODO(with-program-kinds)`).
+    /// file. The kinds are the image's, from its notes, or those of the program it runs where its
+    /// note says it runs one, as `with`'s does ([`notes::of_stage`]): that program read from `/bin`,
+    /// where the view broker finds it too.
     ///
     /// Every stage is read, a `/bin` name included, since the file is what says; the cost is a map
     /// of at most [`HEAD_LEN`] bytes, one of its program headers and one a note per stage, against
@@ -53,6 +54,8 @@ impl NitroxHost {
         let runs = what_runs(&head).map_err(|e| alloc::format!("`{path}`: {e}"))?;
         let Some(l) = launch(&runs, &path, &spec.argv) else {
             let kinds = kinds_of(&h, &head).map_err(|e| alloc::format!("`{path}`: {e}"))?;
+            let kinds = notes::of_stage(kinds, &spec.argv, |name| self.program_kinds(name))
+                .map_err(|e| alloc::format!("`{path}`'s program: {e}"))?;
             return Ok((h, spec.argv.clone(), kinds));
         };
         drop(h);
@@ -64,6 +67,13 @@ impl NitroxHost {
         };
         let kinds = kinds_of(&image, &head).map_err(|e| alloc::format!("`{}`: {e}", l.program))?;
         Ok((image, l.argv, kinds))
+    }
+
+    /// What `/bin/{name}` says its streams carry, if it is a program there.
+    fn program_kinds(&mut self, name: &str) -> Option<Result<Kinds, &'static str>> {
+        let h = self.resolve_program(name).ok()?;
+        let head = read_head(&h).filter(|head| matches!(what_runs(head), Ok(Runs::Program)))?;
+        Some(kinds_of(&h, &head))
     }
 }
 

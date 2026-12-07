@@ -28,18 +28,20 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use coreutils::adapter::StdioNote;
 use coreutils::stage::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, Stage};
 use coreutils::usage::WITH;
 use libkern::abi::{IPC_PAYLOAD_SIZE, KIND_TERMINATE_REQUESTED};
 use libkern::{Rights, scrub};
 use libos::boot::Start;
 use libos::log::{self, Line};
-use libos::{Carried, Channel, Deadline, Handle, Only, WaitSet, exit, time};
+use libos::{Carried, Channel, Deadline, File, Handle, MapRead, Only, WaitSet, block_on, exit, time};
 use libprompt::ask_password_on;
 use libprompt::ipc::{call_on, lookup_in, ready, receive, transmit};
 use librsproto::views::*;
 use libstream::channel::ChannelSink;
 use libstream::diag::Level;
+use libstream::notes::{self, Kind};
 use libstream::table::TableWriter;
 use libstream::wire::{Value, write_value};
 use libstream::{Schema, StreamFlags, TypeModifiers, TypeTag};
@@ -48,6 +50,11 @@ use libviews::{Handed, REQUEST_ID};
 
 #[global_allocator]
 static ALLOC: libheap::Heap = libheap::Heap;
+
+/// Its streams are its program's, which the shell reads where the broker finds it.
+#[used]
+#[unsafe(link_section = ".note.nitrox.stdio")]
+static STDIO: StdioNote<12> = StdioNote::new(b"as-program");
 
 /// Wrong passwords before the broker ends the request — the prompt counts them for the person.
 const TRIES: u8 = 3;
@@ -246,6 +253,14 @@ fn install(stage: &Stage, file: &str) -> ! {
     exit(if o == Outcome::Started { EXIT_OK } else { EXIT_FAILURE })
 }
 
+/// Whether `/bin/{program}`, where the broker finds it, writes bytes on its stderr.
+fn writes_bytes(stage: &Stage, program: &str) -> bool {
+    let path = alloc::format!("/bin/{program}");
+    let file: Option<Handle<File, MapRead>> =
+        block_on(stage.namespace.lookup(&path, Rights::MAP_READ | Rights::INSPECT)).ok();
+    file.and_then(|f| notes::of_file(&f).ok()).is_some_and(|kinds| kinds.stderr == Kind::Bytes)
+}
+
 fn run(stage: &mut Stage, view: &str, program: &str, args: &[&str]) -> ! {
     let ch = broker(stage);
     // **A copy of this namespace, not this namespace** — the one a process is spawned with cannot
@@ -263,7 +278,8 @@ fn run(stage: &mut Stage, view: &str, program: &str, args: &[&str]) -> ! {
         // **Said, not degraded quietly**, as `nxsh` says it of a stage: a program with no `stderr`
         // writes to the kernel log, which on a machine with no serial port reaches nobody.
         let why = alloc::format!("`{program}` gets no diagnostic channel; its messages go to the kernel log");
-        say_at(stage, Level::Warning, &why);
+        // Its stderr is the program's, which the shell reads as text where the program's is bytes.
+        say_at(stage, if writes_bytes(stage, program) { Level::Error } else { Level::Warning }, &why);
     }
     // **A token from this terminal**, so a password typed here can be remembered for it. The broker
     // redeems it with the terminal server itself; the terminal handle below is not asked which

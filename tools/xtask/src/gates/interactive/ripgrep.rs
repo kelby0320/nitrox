@@ -95,5 +95,21 @@ pub(crate) fn interactive_ripgrep(s: &mut Session) -> R<usize> {
     s.expect("/home>")?;
     quietly(s, "remove --recursive ./rg-long ./rg-in.txt", "/home>")?;
     steps += 1;
+
+    // **A port in a view**: `with`'s note says its streams are its program's, so `lines` follows
+    // it, and what it writes at the prompt is shown as it is.
+    s.send("with --forget")?;
+    s.expect(&format!("view: {DEMO_USER} — remembered passwords forgotten"))?;
+    s.send("let m = with admin rg -c Synopsis /system/manual | count")?;
+    s.expect("[with admin] password (1 of 3): ")?;
+    s.send(DEMO_PASSWORD)?;
+    s.expect("/home>")?;
+    s.send("format(\"counted={}\", m)")?;
+    s.expect(&format!("counted={synopses}\r"))?;
+    s.expect("/home>")?;
+    super::with_admin_asked(s, "rg -N \"^# lines \" /system/manual/lines.1.md")?;
+    s.expect(title)?;
+    s.expect("/home>")?;
+    steps += 1;
     Ok(steps)
 }

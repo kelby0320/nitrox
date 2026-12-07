@@ -60,7 +60,8 @@ lines.
 `--check` and `--install` say on the error output what the broker found. `--show` prints the
 policy as text, or says where it wrote the copy.
 
-A program run in a view writes what it writes.
+A program run in a view writes what it writes, and the shell reads it as it would the program
+run without `with`: a program that writes bytes, as `rg` does, has `lines` placed after it.
 
 ## Grants
 

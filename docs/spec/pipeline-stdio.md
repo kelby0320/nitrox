@@ -181,8 +181,8 @@ channel's:
 program speaks the first; a program Rust's `std` builds speaks the second, and says so with the
 `stdio` note its ELF carries (`program-notes.md`). The shell reads each stage's note at launch,
 from the image it spawns (an interpreter's, for a script), and acts on what each stream carries.
-A program `with` runs in a view is so taken as `with` is, typed, whatever its own note says
-(`with-program-kinds` in `deferred-decisions.md`).
+**A stage whose note says `as-program`, as `with`'s does, carries what the program it runs says**:
+the shell reads that program's note from `/bin`, where the view broker finds it too.
 
 | Where | Typed to typed | Bytes to bytes | Bytes to typed | Typed to bytes |
 |---|---|---|---|---|

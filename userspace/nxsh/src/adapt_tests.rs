@@ -5,7 +5,7 @@ const T: Kind = Kind::Typed;
 const B: Kind = Kind::Bytes;
 
 fn k(stdin: Kind, stdout: Kind) -> Kinds {
-    Kinds { stdin, stdout, stderr: stdout }
+    Kinds { stdin, stdout, stderr: stdout, as_program: false }
 }
 
 #[test]

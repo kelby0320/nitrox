@@ -39918,3 +39918,18 @@ threads' count, said before the search. The plan's tree, `/system/licenses`, is 
 `--one-file-system` fails; a hyperlink has no host name; files are read, never mapped. The plan's
 `-L` and non-UTF-8 items were not seen, and are not said. `lines(1)` and `text(1)`, which said that
 every program in `/bin` but the other adapter speaks tables, name `rg` and use it in their examples.
+
+**F.5: a program `with` runs is adapted as itself** (closes `TODO(with-program-kinds)`). **A note
+says so** (the maintainer's call): `with`'s `stdio` note says `as-program`, its streams those of the
+program its second argument names where its first two are operands, and the shell reads that
+program's note from `/bin`, which is where the view broker finds it (`spawn_program`, in its root,
+the system profile every session's `/bin` projects). The rule is the note's, in `program-notes.md`,
+not the shell's: nxsh learns no coreutil's grammar, and a later program that runs another can carry
+it. Rejected: the shell naming `with`, as it names `lines` and `text`; and asking the broker, which
+would stay right if a view resolved programs apart from its session, for a protocol message and a
+round trip each stage. The reader moved to `libstream::notes`, as `with` reads the same note: the
+one warning it says while it relays, its stderr undupable, goes out without a level byte where its
+program's stderr is bytes, as the shell reads that one as text. A program whose own note says
+`as-program` is taken as typed, not followed. Held by host tests of each rule, each failing under
+its mutation, and by `test-interactive`'s `let m = with admin rg -c Synopsis /system/manual | count`
+and a shown `with admin rg -N`, which fail with `with` built without its note.
