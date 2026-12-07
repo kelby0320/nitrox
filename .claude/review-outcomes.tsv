@@ -1210,3 +1210,8 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-05	484	ac48b647	14	tests	optional	unverified	fixed	a067dfc4	note reading moved to nxsh::notes::kinds_of behind a read; host tests a note across a page and span's arithmetic, each mutation caught
 2026-12-05	484	ac48b647	15	rules-and-docs	optional	demonstrated	fixed	a067dfc4	host.rs doc: adapters make list | prog three stages
 2026-12-05	484	ac48b647	16	rules-and-docs	optional	unverified	fixed	a067dfc4	lines strips CR before LF as open does; host test kept a\r before; lines(1), usage and pipeline-stdio say so
+2026-12-07	485	5550e553	1	logic	optional	demonstrated	fixed	c74823ea	program_operand reads as with does, only -- an option; host test of a view named -x fails before; each check fails under its mutation
+2026-12-07	485	5550e553	2	logic	optional	unverified	fixed	c74823ea	reproduced in a boot (3:## Synopsis plain, ## Synopsis through with); Request bit 4 shown relayed; gate requires the number, times out with with sending none
+2026-12-07	485	5550e553	3	architecture	optional	unverified	fixed	c74823ea	one path librsproto::views::PROGRAMS for broker, shell and with; shell off PROGRAM_DIRS; no misread was reachable (as the review said), so no failing control; with admin gate steps pass
+2026-12-07	485	5550e553	4	tests	optional	unverified	fixed	c74823ea	coreutils::adapter::relayed_warning and notes::of_file through libos's model tested; inverted, always-warning, short head and kept mapping each fail
+2026-12-07	485	5550e553	5	tests	optional	unverified	declined	-	control run: program_kinds made to find nothing fails the gate's with admin rg | count step; NitroxHost is not on the host, so no host test
