@@ -28,7 +28,7 @@ const STACK_SIZE: u64 = 8 * 1024 * 1024;
 const MAX_LOAD_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 4_190_208;
 
-/// Build every port, then check each one's link.
+/// Build every port and ripgrep, then check each one's link.
 pub(crate) fn cmd_ports() -> R<()> {
     crate::toolchain::cmd_toolchain()?;
     let root = repo_root();
@@ -36,15 +36,43 @@ pub(crate) fn cmd_ports() -> R<()> {
     let mut cargo = userspace_cargo();
     cargo.arg(format!("+{}", build_cache().join("toolchain").display()));
     cargo.args(["build", "--release", "--locked", "-Z", "build-std=std,panic_abort", "-Z", "json-target-spec"]);
-    run(cargo.arg("--target").arg(root.join("userspace/x86_64-unknown-nitrox.json")).current_dir(&ports))?;
+    run(cargo.arg("--target").arg(target()).current_dir(&ports))?;
     for name in ports_in(&ports)? {
         let elf = read_program(&release_dir(), &name)?;
-        let linked = check_linked(&elf).map_err(|e| format!("ports/{name}: {e}"))?;
-        println!(
-            "xtask: ports/{name}: ET_EXEC, entry {:#x}, headers loaded, TLS {:#x} of {:#x} bytes, stdio note ✓",
-            linked.entry, linked.tls_file, linked.tls_mem
-        );
+        said_linked(&format!("ports/{name}"), &elf)?;
     }
+    build_ripgrep()
+}
+
+/// Build ripgrep alone, as an image without the test ports needs.
+pub(crate) fn cmd_ripgrep() -> R<()> {
+    crate::toolchain::cmd_toolchain()?;
+    build_ripgrep()
+}
+
+fn build_ripgrep() -> R<()> {
+    ripgrep::build(&build_cache().join("toolchain"), &target())?;
+    let elf = fs::read(ripgrep::program()).map_err(|e| format!("ripgrep: no `rg` after its install: {e}"))?;
+    said_linked(&format!("ripgrep {}", ripgrep::VERSION), &elf)?;
+    let crates = ripgrep::CRATES.len();
+    println!(
+        "xtask: ripgrep {}: its lockfile as published but `ignore`, its {crates} crates as listed ✓",
+        ripgrep::VERSION
+    );
+    Ok(())
+}
+
+fn target() -> PathBuf {
+    repo_root().join("userspace/x86_64-unknown-nitrox.json")
+}
+
+/// Check `elf`'s link, and say what it is.
+fn said_linked(name: &str, elf: &[u8]) -> R<()> {
+    let linked = check_linked(elf).map_err(|e| format!("{name}: {e}"))?;
+    println!(
+        "xtask: {name}: ET_EXEC, entry {:#x}, headers loaded, TLS {:#x} of {:#x} bytes, stdio note ✓",
+        linked.entry, linked.tls_file, linked.tls_mem
+    );
     Ok(())
 }
 
@@ -219,6 +247,8 @@ fn carries_stdio_note(elf: &[u8], segments: &[Segment]) -> bool {
         false
     })
 }
+
+pub(crate) mod ripgrep;
 
 #[cfg(test)]
 mod tests;

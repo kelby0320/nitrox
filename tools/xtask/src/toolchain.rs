@@ -243,7 +243,7 @@ fn mirror(from: &Path, to: &Path, skip: &Path, link: &dyn Fn(&Path, &Path) -> io
 /// Apply `diff` to `library` with `git`, as if no repository held it, and require every file it
 /// names to have changed. Inside a repository, as `tools/build-cache` is or `GIT_DIR` may say,
 /// `git apply` takes a patch's paths from its root, applies nothing and succeeds.
-fn apply(library: &Path, diff: &Path, mut git: Command) -> R<()> {
+pub(crate) fn apply(library: &Path, diff: &Path, mut git: Command) -> R<()> {
     let named = named_files(&fs::read_to_string(diff)?);
     if named.is_empty() {
         return Err(format!("{} names no file: each needs its `diff --git` header", diff.display()).into());

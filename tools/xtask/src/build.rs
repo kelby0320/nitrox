@@ -118,6 +118,8 @@ pub(crate) fn cmd_build(mode: BuildMode) -> R<()> {
             build_userspace_bin(prog, None)?;
         }
         crate::ports::cmd_ports()?;
+    } else {
+        crate::ports::cmd_ripgrep()?;
     }
     // `None` in every mode: a feature flag nothing reads would still make the two builds' bytes
     // differ.

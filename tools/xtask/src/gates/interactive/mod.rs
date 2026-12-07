@@ -3,6 +3,7 @@
 use crate::*;
 
 mod admin;
+mod ripgrep;
 
 pub(crate) use admin::*;
 
@@ -284,6 +285,7 @@ fn run_interactive_scenarios(s: &mut Session) -> R<usize> {
     steps += 1;
 
     steps += interactive_shell_language(s, &open_at_5)?;
+    steps += ripgrep::interactive_ripgrep(s)?;
     steps += interactive_paths(s)?;
     steps += interactive_manual(s)?;
     steps += interactive_editing(s)?;

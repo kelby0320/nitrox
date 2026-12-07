@@ -12,12 +12,13 @@ text
 a row as each row comes; any other table aligned under its header, as the shell shows it, once the
 whole table has come. Nothing is coloured. A structured error in the table is said on stderr.
 
-A program built with Rust's `std`, ported from elsewhere, reads bytes; every program in `/bin` but
-`lines` reads and writes tables. **The shell places `text` for you** before a program that reads bytes, where a table
-is written, so a pipeline mixing the two kinds works as typed:
+A program built with Rust's `std`, ported from elsewhere, reads bytes, as `rg` does; every other
+program in `/bin` but `lines` reads and writes tables. **The shell places `text` for you** before a
+program that reads bytes, where a table is written, so a pipeline mixing the two kinds works as
+typed:
 
 ```
-list /system | PROGRAM    # PROGRAM reads bytes: the shell places text before it
+list /system/manual | rg -F .1.md -    # rg reads bytes: the shell places text before it
 ```
 
 `text` is in `/bin` like any program, and its stdout says it writes bytes: at the prompt, what it
@@ -47,4 +48,4 @@ stdout.
 
 ## See also
 
-`lines(1)`, `shell(7)`
+`lines(1)`, `rg(1)`, `shell(7)`

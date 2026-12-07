@@ -7,7 +7,9 @@ B.1). Its `std` builds for `x86_64-unknown-nitrox`, and a program links with it,
 crash, which boot-probe runs four of to see. Since 2026-12-03 (Part C) its threads run, and its locks
 wait in the kernel, and `Instant` reads the monotonic clock. Since 2026-12-04 (Part D.1 to D.5) it
 has files and directories, stdin, the working directory, the wall clock and random bytes, and since
-2026-12-04 (Part D.6) it starts children and waits on them, as the shell starts stages.
+2026-12-04 (Part D.6) it starts children and waits on them, as the shell starts stages. Since
+2026-12-07 (Part F) it builds ripgrep 16.0.0, one dependency patched, which every image carries as
+`/bin/rg`.
 
 ## What builds what
 
@@ -179,3 +181,37 @@ then runs one the terminal refuses; is asked to stop while waiting on a child th
 which must close; holds its allocator while a child ends and then faults, and must end crashed; and
 is handed a stderr it cannot duplicate, which a child must be refused. The terminal `std-stdin`
 reads sends each answer after the last one's again, which a read must not take.
+
+### ripgrep
+
+**`rg` is ripgrep 16.0.0 built from its published package**, the phase's proof
+(`tools/xtask/src/ports/ripgrep.rs`), **with one change of ours**, `ports/ripgrep/ignore.diff`.
+`cargo xtask ports` builds it after the workspace, and an image built without the test ports builds
+it alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the target spec.
+
+- **The change is to `ignore` 0.4.35**, which ripgrep walks directories with: on a system neither
+  Unix nor Windows its parallel walk's two constructors of an entry were stubs that failed, so
+  every directory searched on more than one thread failed `unsupported platform`. Its sequential
+  walk, through `walkdir`, whose arm there is real, was whole. The diff gives the two the bodies
+  `walkdir`'s have. It is ours and kept here, not sent upstream (the maintainer's call).
+- **How it is built from the package**: a dry `cargo install --locked` fetches the package and
+  what it builds from for our target, checked against the registry's index, and builds nothing.
+  The package is copied to `tools/build-cache/ripgrep/src/`, `ignore` beside it with the diff
+  applied, and the copy's lockfile is the published one with `ignore`'s source and checksum gone,
+  as cargo writes a `[patch]` that names a path. Then `cargo build --locked` with that `[patch]`.
+  The copy is made once a version and diff, and the tools workspace excludes `build-cache`, or
+  cargo would take the copy for its member. `-Z build-std` resolves `std`'s workspace with the same
+  `[patch]`, so cargo warns that it was not used: there, it was not.
+- **Git finds no repository above the copy**: ripgrep's build script asks it for a commit to put
+  in `--version`, and in this checkout would take its commit for ripgrep's.
+- **The profile is `release-lto`**, which its manifest defines: no debug information, symbols
+  stripped, one codegen unit. `release`, cargo's default, keeps line tables: 28 MB, where a spawn
+  copies an image of at most 4 MiB less a page (`MAX_IMAGE_BYTES`). `release-lto`'s is 3.4 MB.
+- **What it is built from is held**: the published lockfile to `ports/ripgrep/Cargo.lock`, a copy,
+  which also keys CI's cache; the copy's to that, unpinned at `ignore` alone; and `cargo tree -e
+  normal` for our target to `ripgrep::CRATES`, the 37 crates `rg` links, whose licences are in
+  `assets/licenses`. Its lockfile names 59, the rest optional or for other systems. Its link is
+  checked as a port's is.
+- **A current build costs well under a second; from nothing, about 70 seconds.**
+- **The image stages it as the store package `ripgrep-16.0.0`**, which the system profile names
+  beside `coreutils`, so `/bin/rg` is in every session. `rg(1)` says what it cannot do yet here.
