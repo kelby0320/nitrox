@@ -40064,3 +40064,23 @@ Found on the way, and in the plan:
   local 11.0.2 was built without it. A.3 decides the local way.
 - **IRP cancellation's trigger, network I/O, fires**: A.1 decides what a read the netstack server
   holds becomes when it exits.
+
+## 2026-12-08 — Phase 8 Part A detailed: a node for a NIC, and reads nobody can collect
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § Part A, on `main` at #488's merge.
+- **A NIC is a `Net` node whose stream is records**: a frame, or the state (MAC, link, duplex,
+  speed), each behind a 4-byte header. A read is a record stream, as an input node's is; a write
+  carries frames and parks while the transmit ring is full. **The receive ring is the queue**: a
+  frame waits in its descriptor's buffer for a read, and a full ring drops at the device.
+- **`IoOpcode::Query`**, a device's state written at once, so a reader starting mid-stream need not
+  wait for a link change to learn it. A general opcode, not a verb for one kind of device.
+- **The `io-cancel` trigger's answer is narrow**: a parked read whose `PendingOperation` only its
+  driver holds can never be collected, as no handle to it can be made again. The DPC delivers
+  nothing into it, and the next read takes its place. Without this, a restarted holder is refused
+  `WouldBlock` until a frame happens to complete the dead read. It goes in the reader input nodes
+  share, so a restarted `input-server` is served too. Cancellation in general stays deferred.
+- **One driver for the 82574L and the 82540EM**, the MAC read from `RAL0`/`RAH0` so neither part's
+  `EERD` is read, and `test-qemu` boots one of each, so both MSI and INTx are booted.
+- **The local QEMU is rebuilt with libslirp** (the maintainer's call), so every machine runs the
+  gates on the same `user` network as CI's.
+- **The `pci` line ends with the revision**, so the laptop's own boot confirms its Realtek's.

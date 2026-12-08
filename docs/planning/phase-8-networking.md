@@ -5,7 +5,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
-parts, A–G, a PR each.**
+parts, A–G, a PR each; Part A detailed 2026-12-08.**
 
 ---
 
@@ -85,21 +85,98 @@ Measured on `main` at `0d6b6fe0`:
 
 ## Part A — The e1000e, and frames to userspace
 
-- **A.1 `DeviceClass::Net`**: a node a NIC driver publishes, its MAC address and link state in its
-  registry record. A **read** is a record stream of received frames, each a length and the frame,
-  held until one arrives; a **write** sends whole frames. The device manager hands it to one
-  holder, the netstack server. **This sub-part decides** what a held read becomes when its holder
-  exits, the `io-cancel` deferral's trigger, and records the answer there.
-- **A.2 The driver**: Tier 1, compiled in, declining where no 82574L or 82540EM is.
-  - Reset, the MAC from `RAL`/`RAH`, legacy RX and TX rings, and link changes in the record.
-  - MSI, with INTx the fallback, as QEMU's MSI path is its less-tested one. `ICR` is read on every
-    interrupt.
+**Detailed 2026-12-08**, on `main` at #488's merge (`953b9760`). Kernel and ABI: `DeviceClass`,
+`DeviceKind` and `IoOpcode` gain a value each, and the ABI hash moves with them.
+
+### A.1 A node for a NIC
+
+- **`DeviceClass::Net` (3) and `DeviceKind::Network` (9)**: a NIC driver publishes a `Net` node for
+  each NIC, a child of its PCI function in the registry. The device manager gives the class no
+  owner until Part B's server takes it.
+- **Its stream is records**, back to back. Each has a 4-byte header: the payload's length (`u16`),
+  the record's kind (`u8`) and a flags byte kept zero. Then comes the payload:
+  - **a frame** (kind 0): an Ethernet frame without its FCS, 14 to 1,518 bytes;
+  - **the state** (kind 1): the MAC address, link up or not, full duplex or not, and the speed in
+    Mbit/s, 10 bytes.
+- **A read** is a record stream, as an input node's is:
+  - floored to whole records, never splitting one, and at most 64 KiB;
+  - drained at once if frames are waiting, else parked until one arrives;
+  - a second read while one is parked is refused `WouldBlock`.
+
+  A state record joins the stream at every link change, so the reader learns of it in order with
+  the frames.
+- **A write** carries whole frame records, and is refused `InvalidArgument` if one is malformed or
+  split. It completes once every frame is on the transmit ring. While the ring is full it parks,
+  one write at a time.
+- **`IoOpcode::Query` (5)**: what a device is now, written into the buffer at once: for a `Net`
+  node, one state record. Other nodes refuse it `Unsupported`. A reader starting mid-stream learns
+  the state from it without waiting for a change: a general opcode, not a verb for one kind.
+- **A read nobody can collect is abandoned.** This is the decision on `io-cancel`:
+  - A parked read's `PendingOperation` is held only by its driver once the reader's process has
+    exited or closed the handle. No handle to it can be made again, so it can never be collected.
+  - The DPC delivers nothing into such a read, and leaves the frames for the next reader.
+  - A read that finds one parked takes its place, and thread context drops the old one, as an owed
+    read is dropped now.
+  - The rule lives in the reader input nodes share, which moves where both kinds reach it. So a
+    restarted `input-server` reads at once too.
+  - The same holds for a parked write. Cancellation in general stays deferred.
+- **Tests**: the record codec; a read parked beside a live read and beside an abandoned one; the
+  DPC passing over an abandoned read; a write parked for room.
+
+### A.2 The driver
+
+- **Tier 1, matched by vendor and device**: the 82574L (`8086:10d3`, QEMU's `e1000e`) and the
+  82540EM (`8086:100e`, QEMU's `e1000`). It serves up to four NICs, each with a node of its own.
+- **Bring-up**, from Intel's 8254x manual and 82574 datasheet:
+  - BAR0 mapped as an `Mmio` and bus mastering on. Interrupts are masked (`IMC`), the device reset
+    (`CTRL.RST`) and waited out, and interrupts masked again.
+  - The MAC is read from `RAL0`/`RAH0`, which a reset loads from the EEPROM, so the two parts'
+    different `EERD` layouts are never read. The multicast table is zeroed.
+  - Link set up (`CTRL.SLU`), and `STATUS` read for link, duplex and speed.
+  - Receive: 128 legacy descriptors (`RFCTL.EXTEN` clear), each with a 2 KiB buffer, in
+    `DmaBuffer`s. `RCTL` takes broadcasts and strips the FCS, and is never promiscuous.
+  - Transmit: 128 descriptors, `TCTL` and `TIPG` as the manuals give them, and each frame sent
+    `EOP | IFCS | RS`.
+  - Interrupts unmasked (`IMS`): the receive timer, a receive overrun, receive descriptors low, a
+    link change, and transmit descriptors written back.
+- **The receive ring is the queue.** A frame stays in its descriptor's buffer until a read drains
+  it, and the descriptor goes back to the device (`RDT`) once copied. A full ring drops frames at
+  the device, which counts them (`MPC`).
+- **Interrupts**: MSI where the function offers it, as the 82574L does; INTx otherwise, which is
+  the 82540EM's only way.
+  - The ISR reads `ICR`, which clears it, and queues the DPC.
+  - The DPC drains into the parked read, frees transmitted descriptors and resumes a parked write,
+    and queues a state record on a link change.
   - **`ITR` is never written**: QEMU's e1000e takes a small value, 0 among them, as throttling.
-  - The rings' bookkeeping is host-tested.
-- **A.3 The gate's network**: `-netdev user` where QEMU has it, as CI's does. **This sub-part
-  decides** the local way: `passt`, or a QEMU built with slirp.
-- **Gate**: boot-probe, holding the node in a test image, sends an ARP request for `10.0.2.2` and
-  a DHCP discover as raw frames, and requires each answer.
+- **The rings and buffers stay `Programmed` for the device's life**: nothing stops a NIC.
+- **Tests**: the rings' bookkeeping on the host, over the descriptor format: a wrap, a full ring,
+  `DD` and `EOP`, and a frame too long for a record.
+
+### A.3 The gates' network
+
+- **QEMU's `user` network (slirp) on every machine.** CI's QEMU, Ubuntu's 8.2.2, has it, and the
+  local 11.0.2 is rebuilt with libslirp (the maintainer's call). xtask checks QEMU's `-netdev
+  help` before a gate that needs it, and says why it stops.
+- **`test-qemu` boots two NICs**, each on a `user` network of its own: the e1000e over MSI, and an
+  e1000 over INTx, so each of the driver's interrupt paths is booted. Other gates keep QEMU's
+  default NIC, the e1000e.
+
+### A.4 The PCI line's revision
+
+- **The kernel's `pci` line ends with the function's revision** (`rev 12`). Then the laptop's own
+  boot can answer F.1, read on its screen or by `log --kernel`. The two `test-qemu` checks that
+  match the line's start still match it.
+
+### Gate
+
+boot-probe, in `test-qemu`, finds each `Net` node in the registry, and on each:
+- queries its state: the MAC QEMU gave it, and the link up;
+- writes an ARP request for `10.0.2.2`, and reads until slirp's reply;
+- writes a DHCP discover, and reads until an offer of `10.0.2.15`;
+- parks a read beside a parked one and is refused `WouldBlock`; then closes the parked read's
+  handle, and its next read parks.
+
+Each check is controlled against its mutation.
 
 ## Part B — The netstack server
 
