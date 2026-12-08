@@ -111,6 +111,21 @@ fn a_wake_after_the_deadline_goes_to_the_next_waiter() {
     assert_eq!(st.words.len(), 0);
 }
 
+/// **A thread that times out takes its own entry out**, not one that blocked before it.
+#[test]
+fn a_timed_out_wait_takes_out_only_its_own_entry() {
+    let mut st = state();
+    let a = AtomicU32::new(5);
+    let w = word_at(&a, 5);
+    let patient = blocked_on(&mut st, (1, 7), &w, &[], u64::MAX);
+    let timed = blocked_on(&mut st, (2, 7), &w, &[], 1_000);
+    fire_expired_deadlines(&mut st, 1_000);
+    assert!(matches!(answer(&mut st, &timed, &w, &[]), WaitResult::TimedOut));
+    assert_eq!(wake_word_in(&mut st, 7, at(&a), 1), 1, "the patient thread is still waiting");
+    assert!(woken(&answer(&mut st, &patient, &w, &[])));
+    assert_eq!(st.words.len(), 0);
+}
+
 /// **A thread counted reports the wake**, though its deadline comes before it runs.
 #[test]
 fn a_deadline_after_the_wake_changes_nothing() {

@@ -206,7 +206,7 @@ it alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the
   in `--version`, and in this checkout would take its commit for ripgrep's.
 - **The profile is `release-lto`**, which its manifest defines: no debug information, symbols
   stripped, one codegen unit. `release`, cargo's default, keeps line tables: 28 MB, where a spawn
-  copies an image of at most 4 MiB less a page (`MAX_IMAGE_BYTES`). `release-lto`'s is 3.4 MB.
+  copies an image of at most 4 MiB less a page (`MAX_IMAGE_BYTES`). `release-lto`'s is 3.4 MiB.
 - **What it is built from is held**: the published lockfile to `ports/ripgrep/Cargo.lock`, a copy,
   which also keys CI's cache; the copy's to that, unpinned at `ignore` alone; and `cargo tree -e
   normal` for our target to `ripgrep::CRATES`, the 37 crates `rg` links, whose licences are in

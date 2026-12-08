@@ -39958,7 +39958,9 @@ deferred with its entry. Measured on `main` at #485's merge, it would buy little
   five applications. Counted by symbol, `libui`, `libdraw`, `libterm` and the font crates come to
   81–242 KB of code in each graphical program (`desktop-shell` 242, `nxedit` 178, `nxterm` 163,
   `nxfiles` 149, the greeter 81): sharing them saves about 0.6 MB of 256 MB with every one running.
-  Copies of one program already share their text, mapped from the page cache.
+  Copies of one program share nothing either: a spawn copies its image, so a second terminal holds
+  its 340 KB of code and read-only data again. Mapping images from the page cache would share them,
+  without a loader.
 - **A smaller image: the same.** The release root stages about 15 MB with `rg`, under the live
   image's 64 MiB.
 - **A library updated alone: almost nothing.** Rust has no stable ABI, so the entry recommends a
@@ -39970,7 +39972,7 @@ deferred with its entry. Measured on `main` at #485's merge, it would buy little
 Against that: a kernel that loads `ET_DYN` and `PT_INTERP`, a userspace `ld.so` with its
 relocations, symbols and dynamic TLS, a `/lib` projection, and an interpreter on every spawn.
 **The limit met first is one image's size, not sharing**: a spawn copies an image into one buffer
-of 4 MiB less a page (`TODO(spawn-image-kvec)`), of which `rg` takes 3.4 MB, and a program's
+of 4 MiB less a page (`TODO(spawn-image-kvec)`), of which `rg` takes 3.4 MiB, and a program's
 segments may claim 16 MiB in all. A browser engine linked whole would likely pass both; mapping an
 image from the page cache, not dynamic linking, lifts them. The entry's triggers: a library of
 several MB that several programs link, memory pressure measured on the target, code loaded at run
@@ -39984,14 +39986,15 @@ time, or software ported with shared libraries.
 
 - **The kernel and all thirty-four of the job's userspace targets** ran under Stacked Borrows, and
   under Tree Borrows as well `libkern`, `libos` and the whole kernel, where the phase added
-  `unsafe`. **No undefined behaviour in either model**: 3,636 tests pass.
+  `unsafe`, all before the word table's change below; the scheduler's tests ran under both models
+  after it. **No undefined behaviour in either model**: 3,636 tests pass.
 - **CI's nightly kernel job failed twice since A.2 merged, on a test's own assumption**:
   `word_waits` took `a`'s address plus four for a word with no waiter, and Miri lays locals out at
   random. It now wakes a word of its own; 32 seeds pass, where two failed.
-- **The word table keeps a thread's address alone**, as it only compares it: the pointer it hands
-  back has no provenance, so Miri reports a follow, as a probe showed, where the cast let one pass.
-  The kernel's integer-to-pointer casts are at 41 sites, 38 at the phase's start: a user word's
-  load, a test's look at a frame, and an older thread deadline that A.3's tests now reach.
+- **The word table keeps a thread's address alone, through to the compare**, as it never follows
+  it: a follow does not compile, where the cast let one pass. The kernel's integer-to-pointer casts
+  are at 41 sites, 38 at the phase's start: a user word's load, a test's look at a frame, and an
+  older thread deadline that A.3's tests now reach.
 - **The phase's `unsafe` that a host test reaches ran under both models**: `libos`'s detached
   threads and thread-local blocks, and the kernel's read of a user word. The rest runs only on the
   target.

@@ -89,10 +89,10 @@ impl WordWaiters {
         }
     }
 
-    /// The first waiter on `pid`'s `word` at or past place `from`: its place, and its thread.
-    fn next(&self, pid: u32, word: u64, from: usize) -> Option<(usize, *const Thread)> {
+    /// The first waiter on `pid`'s `word` at or past `from`: its place, and its thread's address.
+    fn next(&self, pid: u32, word: u64, from: usize) -> Option<(usize, usize)> {
         let i = from + self.list.get(from..)?.iter().position(|w| (w.pid, w.word) == (pid, word))?;
-        Some((i, core::ptr::without_provenance(self.list[i].thread)))
+        Some((i, self.list[i].thread))
     }
 
     #[cfg(test)]
@@ -110,7 +110,7 @@ pub(super) fn wake_word_in(g: &mut SchedState, pid: u32, word: u64, count: u64) 
         && let Some((i, thread)) = g.words.next(pid, word, from)
     {
         // The claimed have left `blocked`, and take themselves out of the table as they resume.
-        let Some(r) = take_blocked(g, thread) else {
+        let Some(r) = take_blocked_at(g, thread) else {
             from = i + 1;
             continue;
         };

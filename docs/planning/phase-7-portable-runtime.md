@@ -484,7 +484,8 @@ under Stacked Borrows through `cargo xtask miri`, side by side: the kernel in 95
 thirty-four in 110. Under Tree Borrows as well, the code the phase added `unsafe` to: `libkern`
 and `libos` whole, and the kernel's tests of the scheduler, the syscalls, `mm`'s address spaces,
 user access and ELF loader, the kernel server and `arch`, 415 tests in 45 minutes. The whole kernel
-also ran under Tree Borrows, before the word table's change below, in 171 minutes.
+also ran under Tree Borrows, in 171 minutes. Both kernel runs came before the word table's change
+below; the scheduler's tests ran under both models after it.
 - **The targets the phase changed**, measured from #470's merge, `7713078f`: the kernel and thirteen
   of the job's userspace targets, `libkern`, `libos`, `librsproto`, `libstream`, `libfs`,
   `libfsserver`, `libsession`, `libviews`, `libinput`, `view-broker`, `compositor`, `coreutils`
@@ -497,13 +498,13 @@ also ran under Tree Borrows, before the word table's change below, in 171 minute
   four, which Miri, laying locals out at random, sometimes made `b`'s. It failed CI's nightly kernel
   job on 2026-12-03 and 2026-12-06, two of the five runs since A.2 merged (#475), and seeds 8 and
   28 of 32 here. It now wakes a word of its own, and all 32 seeds pass.
-- **The kernel's integer-to-pointer casts are at 42 sites, 38 at the phase's start.** Two are
-  addresses that are integers by nature: a user word's load, and a test's look at a mapped frame.
-  One is `timers.rs`'s thread deadline, older, which A.3's tests now reach. The fourth, the word
-  table's thread, is only compared, never followed: it now keeps the address alone and hands back
-  a pointer without provenance, so Miri reports a follow, as a probe showed, where the cast let one
-  pass. 41 remain, each followed. `libos`'s are addresses a syscall hands over as integers: a
-  mapping, a thread's start block, and a program's thread-local template.
+- **The kernel's integer-to-pointer casts are at 41 sites, 38 at the phase's start**; the runs
+  found 42, the word table's among them. Two of the new are addresses that are integers by nature:
+  a user word's load, and a test's look at a mapped frame. One is `timers.rs`'s thread deadline,
+  older, which A.3's tests now reach. Each of the 41 is followed. The word table's thread is only
+  compared, never followed: the table now keeps the address alone, through to the compare, so a
+  follow does not compile, where the cast let one pass. `libos`'s are addresses a syscall hands
+  over as integers: a mapping, a thread's start block, and a program's thread-local template.
 - **The phase's `unsafe` that a host test reaches ran under both models**: `libos`'s detached
   threads and thread-local blocks, through its model, and the kernel's read of a user word, whose
   host arm is an atomic load. The rest is the target's: the kernel's `FSGSBASE` and `FS`-base

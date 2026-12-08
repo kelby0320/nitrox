@@ -167,8 +167,9 @@ spawns at 1.40 ms each inside the call, down from 1.74 ms, and **84 % of it this
 for 22 MiB. The plan named it the copy to remove if it showed, and it shows. A loader that reads
 segments through the frames, or a temporary kernel mapping of them, would end it; an image is
 already a memory object the kernel reaches. Trigger: spawn time mattering, a loader rewrite, or an
-image near its 4 MiB less a page: `rg` is 3.4 MB (2026-12-07), and a browser engine linked whole
-would likely pass it, as it would the 16 MiB a program's segments may claim in all.
+image past 3.75 MiB of its 4 MiB less a page: `rg`, the largest, is 3.4 MiB (3,602,248 bytes,
+2026-12-07), and a browser engine linked whole would likely pass the limit, as it would the 16 MiB a
+program's segments may claim in all.
 
 **Changing a thread's CPUs after it is made — `TODO(thread-affinity)`.** A thread's affinity is
 set by `sys_thread_create` (`ThreadArgs::cpu_affinity`), and placement and stealing honour it.
@@ -2319,8 +2320,8 @@ storage (`sys_thread_set_tls`) landed 2026-11-30.
 
 **Dynamic linking.** Everything is a **static, non-PIE `ET_EXEC`** today: the kernel ELF
 loader rejects `ET_DYN` and `PT_INTERP` outright, and each program carries its own copy of
-everything it uses. At present that is *right* — the shipping binaries are 13–73 KB
-(`no_std` + `alloc`, hand-rolled runtime), so a loader would cost complexity and save
+everything it uses. When this was first written that was *right* — the shipping binaries were
+13–73 KB (`no_std` + `alloc`, hand-rolled runtime), so a loader would cost complexity and save
 nothing.
 
 **It stops being right at the GUI toolkit**, for a reason worth stating precisely: static
@@ -2357,23 +2358,23 @@ The store and profile layers already anticipate this — `content-addressed-stor
 `lib/<library>` and `profiles-and-namespace-projection.md` designs `/lib`, both explicitly
 "once dynamic linking exists".
 
+It was scheduled with the GUI toolkit milestone, its trigger the second or third GUI application,
+the point where one library would be resident more than once. The toolkit shipped as Rust
+libraries statically linked into five.
+
 **Deferred again at Phase 7's end** (2026-12-07, the maintainer's call; Phase 7 Part G was its
 plan). Measured then, the toolkit is not the 2–5 MB the paragraphs above feared: `libui`,
 `libdraw`, `libterm` and the font crates come to 81–242 KB of code in each graphical program
 (`desktop-shell` 242, `nxedit` 178, `nxterm` 163, `nxfiles` 149, the greeter 81), about 0.8 MB in
-all, so sharing it saves some 0.6 MB of a 256 MB machine with every one running; copies of one
-program already share their text through the page cache. A library's update alone buys little where
-a generation is rebuilt whole, as point 4 recommends, and nothing planned loads code at run time.
-**Trigger**: a library of several MB that several programs link (a browser engine more than one
-application embeds), memory pressure measured on the target, a need to load code at run time, or
-software ported with shared libraries, which needs the POSIX C shim first. The size of one image is
-a separate limit, met first: `TODO(spawn-image-kvec)`.
-
-**Scheduled with the GUI toolkit milestone**, alongside the process-memory-model bundle.
-Sequencing note: do not build the loader speculatively, but **decide the toolkit's ABI seam
-when the toolkit is designed** — retrofitting three shipped apps is far worse than starting
-them right. Natural trigger: the second or third GUI app, i.e. the point where one library
-would be resident more than once.
+all, so sharing it saves some 0.6 MB of a 256 MB machine with every one running. Nor do copies of
+one program share their text: a spawn copies its image into frames of its own, so a second terminal
+holds its 340 KB of code and read-only data again. B4a's file-backed text would share those, with no
+loader. A library's update alone buys little where a generation is rebuilt whole, as point 4
+recommends, and nothing planned loads code at run time. **Trigger**: a library of several MB that
+several programs link (a browser engine more than one application embeds), memory pressure measured
+on the target, a need to load code at run time, or software ported with shared libraries, which
+needs the POSIX C shim first. The size of one image is a separate limit, met first:
+`TODO(spawn-image-kvec)`.
 
 **What a failed run did — `TODO(failed-run-rows)`.** `copy`, `mkdir`, `move`, `remove` and `touch`
 act on each operand in turn and write their rows once every operand is done, so a failure part way
