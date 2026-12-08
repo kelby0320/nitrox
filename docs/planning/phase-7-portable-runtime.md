@@ -484,8 +484,8 @@ under Stacked Borrows through `cargo xtask miri`, side by side: the kernel in 95
 thirty-four in 110. Under Tree Borrows as well, the code the phase added `unsafe` to: `libkern`
 and `libos` whole, and the kernel's tests of the scheduler, the syscalls, `mm`'s address spaces,
 user access and ELF loader, the kernel server and `arch`, 415 tests in 45 minutes. The whole kernel
-also ran under Tree Borrows, in 171 minutes. Both kernel runs came before the word table's change
-below; the scheduler's tests ran under both models after it.
+also ran under Tree Borrows, in 171 minutes. All three kernel runs came before the word table's
+change below; the scheduler's tests ran under both models after it.
 - **The targets the phase changed**, measured from #470's merge, `7713078f`: the kernel and thirteen
   of the job's userspace targets, `libkern`, `libos`, `librsproto`, `libstream`, `libfs`,
   `libfsserver`, `libsession`, `libviews`, `libinput`, `view-broker`, `compositor`, `coreutils`
