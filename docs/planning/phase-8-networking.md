@@ -96,32 +96,54 @@ Measured on `main` at `0d6b6fe0`:
 - **Its stream is records**, back to back. Each has a 4-byte header: the payload's length (`u16`),
   the record's kind (`u8`) and a flags byte kept zero. Then comes the payload:
   - **a frame** (kind 0): an Ethernet frame without its FCS, 14 to 1,518 bytes;
-  - **the state** (kind 1): the MAC address, link up or not, full duplex or not, and the speed in
-    Mbit/s, 10 bytes.
+  - **the state** (kind 1): the MAC address, link up or not, full duplex or not, the speed in
+    Mbit/s, and the count of link changes since bring-up, 12 bytes.
 - **A read** is a record stream, as an input node's is:
+  - **at least the largest record, 1,522 bytes, or refused `InvalidArgument`**. A read floored to
+    whole records must never come to nothing while a frame waits: it would look like an end, and
+    leave the frame in the ring;
   - floored to whole records, never splitting one, and at most 64 KiB;
-  - drained at once if frames are waiting, else parked until one arrives;
-  - a second read while one is parked is refused `WouldBlock`.
-
-  A state record joins the stream at every link change, so the reader learns of it in order with
-  the frames.
-- **A write** carries whole frame records, and is refused `InvalidArgument` if one is malformed or
-  split. It completes once every frame is on the transmit ring. While the ring is full it parks,
-  one write at a time.
+  - parked until frames arrive; a second read while one is parked is refused `WouldBlock`.
+- **The state is one pending record, the latest.** A link change replaces a state record not yet
+  read, and its count of changes says how many there were, so a bounce shows though coalesced. It
+  heads the next read, before the frames.
+- **A write is read once, at its submission, in thread context.** Each record is checked, and its
+  frame copied into a staging buffer the write owns, so nothing reads the writer's memory again.
+  - A malformed or split record refuses the write `InvalidArgument` at submission.
+  - The DPC moves staged frames onto the transmit ring as descriptors free. The write completes,
+    with all its bytes, once its last frame is on the ring.
+  - A second write while one is parked is refused `WouldBlock`. Thread context drops a staging
+    buffer, as it drops an owed read.
 - **`IoOpcode::Query` (5)**: what a device is now, written into the buffer at once: for a `Net`
-  node, one state record. Other nodes refuse it `Unsupported`. A reader starting mid-stream learns
-  the state from it without waiting for a change: a general opcode, not a verb for one kind.
+  node, one state record, so a buffer under 16 bytes is refused `InvalidArgument`. Other nodes
+  refuse it `Unsupported`. A reader starting mid-stream learns the state from it without waiting
+  for a change: a general opcode, not a verb for one kind.
 - **A read nobody can collect is abandoned.** This is the decision on `io-cancel`:
   - A parked read's `PendingOperation` is held only by its driver once the reader's process has
     exited or closed the handle. No handle to it can be made again, so it can never be collected.
+    The count that says so is read outside tests, where the header's is test-only now.
   - The DPC delivers nothing into such a read, and leaves the frames for the next reader.
   - A read that finds one parked takes its place, and thread context drops the old one, as an owed
     read is dropped now.
-  - The rule lives in the reader input nodes share, which moves where both kinds reach it. So a
-    restarted `input-server` reads at once too.
+  - **The rule lives in the reader input nodes and `/dev/console` share**, which moves where every
+    kind reaches it. So neither a restarted `input-server` nor the console's next reader waits for
+    an event to complete the dead read. The console gets a test of its own.
+  - **A refused first read is retried.** A process whose last thread exits, or which a fault ends,
+    is reported `ChildExited` before its handles close, so a holder restarted at once may still
+    meet the dead read for a moment. Part B's server retries a first read refused `WouldBlock`.
+    `input-server`, which today logs the refusal and stops reading, does too.
   - The same holds for a parked write. Cancellation in general stays deferred.
-- **Tests**: the record codec; a read parked beside a live read and beside an abandoned one; the
-  DPC passing over an abandoned read; a write parked for room.
+  - **It changes two docs**: `io-operation.md`, where an operation submitted runs to its end, and
+    the `io-cancel` deferral, whose network trigger this answers.
+- **Tests**:
+  - the record codec;
+  - a read of 1,521 bytes refused, and one of 1,522 taken;
+  - state records coalesced, and their count;
+  - a write whose records change after submission, sending what was staged;
+  - a read parked beside a live read and beside an abandoned one, on a `Net` node and on the
+    console;
+  - the DPC passing over an abandoned read;
+  - a write parked for room.
 
 ### A.2 The driver
 
@@ -135,19 +157,27 @@ Measured on `main` at `0d6b6fe0`:
   - Link set up (`CTRL.SLU`), and `STATUS` read for link, duplex and speed.
   - Receive: 128 legacy descriptors (`RFCTL.EXTEN` clear), each with a 2 KiB buffer, in
     `DmaBuffer`s. `RCTL` takes broadcasts and strips the FCS, and is never promiscuous.
-  - Transmit: 128 descriptors, `TCTL` and `TIPG` as the manuals give them, and each frame sent
-    `EOP | IFCS | RS`.
+  - Transmit: 128 descriptors, each with a 2 KiB buffer the DPC copies a staged frame into, `TCTL`
+    and `TIPG` as the manuals give them, and each frame sent `EOP | IFCS | RS`.
   - Interrupts unmasked (`IMS`): the receive timer, a receive overrun, receive descriptors low, a
     link change, and transmit descriptors written back.
 - **The receive ring is the queue.** A frame stays in its descriptor's buffer until a read drains
   it, and the descriptor goes back to the device (`RDT`) once copied. A full ring drops frames at
   the device, which counts them (`MPC`).
+- **Reads are staged in one 64 KiB buffer a NIC, allocated at bring-up**, never on a stack: a
+  kernel stack is 16 KiB, and a DPC runs on the one it interrupted. The DPC alone drains, one at a
+  time (`OneAtATime`), and a read that finds frames waiting parks and queues it. The copy into the
+  read's `MemoryObject` is made with no lock held, as input's is.
 - **Interrupts**: MSI where the function offers it, as the 82574L does; INTx otherwise, which is
   the 82540EM's only way.
   - The ISR reads `ICR`, which clears it, and queues the DPC.
-  - The DPC drains into the parked read, frees transmitted descriptors and resumes a parked write,
-    and queues a state record on a link change.
+  - The DPC drains into the parked read, frees transmitted descriptors and places a parked write's
+    staged frames, and replaces the pending state record on a link change.
   - **`ITR` is never written**: QEMU's e1000e takes a small value, 0 among them, as throttling.
+- **The device vector pool grows from 8 to 16** (`0x30..=0x3F`, below the TLB shootdown's `0x40`).
+  A `test-qemu` boot takes seven today: the timer, the RAM disk's, the xHCI, AHCI, the console and
+  the i8042's two. Two NICs, probed before the console and the i8042, would leave the i8042's aux
+  port none, and polled, with nothing saying so.
 - **The rings and buffers stay `Programmed` for the device's life**: nothing stops a NIC.
 - **Tests**: the rings' bookkeeping on the host, over the descriptor format: a wrap, a full ring,
   `DD` and `EOP`, and a frame too long for a record.
@@ -176,7 +206,8 @@ boot-probe, in `test-qemu`, finds each `Net` node in the registry, and on each:
 - parks a read beside a parked one and is refused `WouldBlock`; then closes the parked read's
   handle, and its next read parks.
 
-Each check is controlled against its mutation.
+`test-qemu` also requires the i8042's `armed` line, so a vector pool run dry fails it rather than
+leaving a device polled. Each check is controlled against its mutation.
 
 ## Part B — The netstack server
 

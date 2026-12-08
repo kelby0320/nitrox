@@ -40069,18 +40069,27 @@ Found on the way, and in the plan:
 
 [`phase-8-networking.md`](planning/phase-8-networking.md) § Part A, on `main` at #488's merge.
 - **A NIC is a `Net` node whose stream is records**: a frame, or the state (MAC, link, duplex,
-  speed), each behind a 4-byte header. A read is a record stream, as an input node's is; a write
-  carries frames and parks while the transmit ring is full. **The receive ring is the queue**: a
-  frame waits in its descriptor's buffer for a read, and a full ring drops at the device.
+  speed, a count of link changes), each behind a 4-byte header.
+  - A read is a record stream, as an input node's is, of at least the largest record, so it never
+    floors to nothing while a frame waits. The state is one pending record, the latest, at the
+    head of the next read.
+  - A write is read once, at submission, into a staging buffer it owns, so the DPC that places it
+    never reads the writer's memory again.
+  - **The receive ring is the queue**: a frame waits in its descriptor's buffer for a read, and a
+    full ring drops at the device. Reads are staged in a buffer a NIC, never on a stack.
 - **`IoOpcode::Query`**, a device's state written at once, so a reader starting mid-stream need not
   wait for a link change to learn it. A general opcode, not a verb for one kind of device.
 - **The `io-cancel` trigger's answer is narrow**: a parked read whose `PendingOperation` only its
   driver holds can never be collected, as no handle to it can be made again. The DPC delivers
   nothing into it, and the next read takes its place. Without this, a restarted holder is refused
   `WouldBlock` until a frame happens to complete the dead read. It goes in the reader input nodes
-  share, so a restarted `input-server` is served too. Cancellation in general stays deferred.
+  and `/dev/console` share, so their next readers are served too. An exit is reported before its
+  handles close, so a holder retries a first read refused, `input-server` among them.
+  Cancellation in general stays deferred.
 - **One driver for the 82574L and the 82540EM**, the MAC read from `RAL0`/`RAH0` so neither part's
   `EERD` is read, and `test-qemu` boots one of each, so both MSI and INTx are booted.
+- **The device vector pool grows from 8 to 16**: a `test-qemu` boot takes seven, and two NICs would
+  have left the i8042's aux port polled, unsaid. `test-qemu` requires its `armed` line now.
 - **The local QEMU is rebuilt with libslirp** (the maintainer's call), so every machine runs the
   gates on the same `user` network as CI's.
 - **The `pci` line ends with the revision**, so the laptop's own boot confirms its Realtek's.
