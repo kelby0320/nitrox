@@ -40022,3 +40022,45 @@ decided: `std::net`, with networking; unwinding; `fork` and a POSIX C shim; a ch
 namespace (`TODO(std-narrower-namespace)`); waits on shared memory; and dynamic linking. The docs
 that still spoke of `std` as to come now describe it as built: the overview, the README,
 `libheap.md`, `libheap`'s rules and the error codes' reference. Phase 8, networking, is next.
+
+## 2026-12-08 — Phase 8's details pass: the e1000e, smoltcp behind our sockets, rustls with graviola
+
+The maintainer asked for the plan, written when networking was far off, to be looked at whole:
+the QEMU driver, and the stack, a decision of high impact to be justified. Researched from the
+sources (QEMU's, Linux's and FreeBSD's drivers, smoltcp's repository, the crates' own pages) and
+checked against `main`. [`phase-8-networking.md`](planning/phase-8-networking.md) holds the parts,
+A–G. The maintainer's calls:
+
+- **The e1000e first, not virtio-net.** It is q35's default NIC, in every gate's machine since
+  Phase 2, and offers the plain MSI the kernel has. QEMU's virtio-pci offers MSI-X, which the
+  kernel lacks, or INTx, and its virtqueues serve only other virtio devices. The e1000e's shape,
+  registers, a PHY, a link interrupt and descriptors the hardware writes back, is the laptop
+  Realtek's. virtio-net is deferred.
+- **The laptop's chip is an RTL8411B by every public dump of its model**, `10ec:8168` rev 12,
+  which F.1 confirms on the laptop. QEMU emulates none of the family, so only the laptop holds its
+  driver, which Linux's `r8169` and FreeBSD's `re(4)` document, as no datasheet is public.
+- **smoltcp 0.14.0, behind a socket protocol entirely ours.** netstack3 builds only in Fuchsia's
+  tree and reportedly needs nightly features. A stack of our own puts TCP's correctness, and its
+  harness, before the first fetch. smoltcp is the quickest to the fetch, but its #1266
+  (2026-12-07) reports two panics on crafted segments and a `poll` that never returns, and since
+  2026-11-13 its PR template closes PRs with LLM-written content, so our fixes are carried here, as
+  ripgrep's `ignore` patch is. Its gaps at a browser's scale (no retransmit by received SACK, no
+  silly-window avoidance, no backlog, fixed buffers) make our own engine a deferral with triggers.
+  No smoltcp type crosses IPC, so it can be replaced, as Motor OS replaced it.
+- **rustls 0.23 with `rustls-graviola`.** ring and aws-lc-rs compile C. graviola's assembly is
+  `asm!` in Rust files, with no build script: the maintainer's call is that this is Rust, as the
+  kernel's own `asm!` is, and that its architectures, x86_64 and aarch64, are Nitrox's. It needs
+  AES, AVX2, ADX and BMI2 among others on x86_64, which the laptop has; `rustls-rustcrypto`, plain
+  Rust but not for production by its README, is the fallback where a CPU lacks them.
+- **`webpki-roots`, compiled in**, under CDLA-Permissive-2.0, where curl's file is MPL-2.0.
+
+Found on the way, and in the plan:
+- **`std::net` was not a task**: Phase 7 left it `Unsupported` for this phase. It is Part D.
+- **The Definition of Done was the laptop alone.** A gate now holds the same HTTPS fetch against a
+  server on the host, so CI holds everything but the Realtek driver.
+- **DHCP is the server's**, by smoltcp's client: a separate client would need raw sockets and a
+  broadcast from no address.
+- **CI's QEMU has the `user` network, and the local one does not**: Ubuntu's 8.2.2 has slirp, the
+  local 11.0.2 was built without it. A.3 decides the local way.
+- **IRP cancellation's trigger, network I/O, fires**: A.1 decides what a read the netstack server
+  holds becomes when it exits.

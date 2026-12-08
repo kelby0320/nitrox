@@ -124,6 +124,7 @@ vectors are plain MSI — and those two functions are what Phase 5 and
 [Phase 6](../planning/phase-6-usb.md) rest on. The only MSI-X device in the QEMU machine is the
 e1000e, which has no driver until [Phase 8](../planning/phase-8-networking.md). Trigger: the
 first driver that both advertises MSI-X and wants more vectors than its MSI capability can give.
+Phase 8 drives the e1000e over its MSI (2026-12-08), so it is not that driver.
 
 **Shared PCI INTx interrupt chaining.** The "chain of handlers, each returning
 *mine* / *not mine*" model for shared legacy interrupt lines is deferred; Phase 2
@@ -150,7 +151,9 @@ request cancellation or the 30-second force-complete timeout. Phase 2 stacks are
 shallow and the boot-path block driver completes promptly. `sys_io_cancel` is
 defined (number reserved) but returns `Unsupported` until this lands. Trigger:
 long-running or cancellable I/O (network, user-abortable operations) and Tier 2
-module unload (which drains in-flight IRPs). **A shutdown is no longer held by it** (pre-Phase-7
+module unload (which drains in-flight IRPs). **Phase 8 meets the network half** (2026-12-08):
+its Part A.1 decides what a read of frames the netstack server holds becomes when the server exits.
+**A shutdown is no longer held by it** (pre-Phase-7
 E.7): a mount's flush runs on a kernel thread of its own, which `init` and the storage service
 wait for by a deadline, so a disk that stops completing writes costs the shutdown 60 s and leaves
 that filesystem not clean. **The thread itself still waits for good**, and keeps its place in the
@@ -493,6 +496,12 @@ in a hundred times holds four hundred of them. Same trigger.
 **TCP/IP networking.** The architecture is committed: userspace netstack server, network drivers as Tier 1 or Tier 2 modules, sockets as namespace resources. Implementation is deferred. Trigger: a concrete need (wanting to SSH into the system, wanting to download files, etc.). Implementation is a major effort (~15-50K lines depending on whether smoltcp is ported or a stack is written from scratch); deferring keeps the initial system simple while not foreclosing the work.
 
 **Network booting (PXE) by the kernel.** Limine handles PXE before the kernel runs. The kernel itself doesn't need network for PXE. Network-mounted root filesystems can use the same userspace fs-server architecture as local mounts; this is gated on the netstack being implemented.
+
+**virtio-net.** Phase 8 drives QEMU's default NIC, the e1000e, over the MSI the kernel has
+(the maintainer's call, 2026-12-08). QEMU's virtio-pci offers MSI-X or INTx, and a virtio driver
+would bring a transport, feature negotiation and virtqueues that serve only other virtio devices,
+of which Nitrox drives none. Trigger: a measured need for throughput under QEMU, or a second
+virtio device worth driving.
 
 ### Graphics
 
@@ -2396,6 +2405,14 @@ maintainer's call (2026-11-24): each needs a way to make it happen first. Trigge
 again, on the laptop or in a gate.
 
 **POSIX compatibility shim.** Optional future. Translates POSIX calls to handle-based equivalents. Enables ported C software without native rewrites. Not a design constraint; the native interface design doesn't bend to accommodate POSIX. Trigger: a must-have C dependency (target the pure-Rust ecosystem first — see the 2026-07-20 std stance).
+
+**A TCP engine of our own.** Phase 8's netstack server runs smoltcp 0.14.0, patched here,
+behind a socket protocol no smoltcp type crosses (the maintainer's call, 2026-12-08;
+[`phase-8-networking.md`](../planning/phase-8-networking.md)). As of 0.14.0 smoltcp does not
+retransmit by the SACK blocks it receives, has no silly-window avoidance, which RFC 9293 requires,
+no listen backlog and buffers fixed at a socket's creation, and holds TIME-WAIT 10 s. Its upstream
+closes PRs with LLM-written content, so its fixes are ours to carry. Triggers: Phase 9 measuring a
+limit smoltcp sets, a defect we cannot patch, or the patch set outgrowing the crate.
 
 ### Runtime libraries
 
