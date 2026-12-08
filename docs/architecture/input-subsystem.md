@@ -406,7 +406,9 @@ Nothing changes in the compositor: the releases are ordinary events.
   [`rsproto-devices-ops.md`](../spec/rsproto-devices-ops.md)).
   The exclusivity is kept at the manager as well: **a class has one owner at a time**, so a
   second subscriber is refused while the input server holds `input`, where a second reader of a
-  raw node would drain events meant for the first. The server serves from `Settled` with
+  raw node would drain events meant for the first. A read the server left parked when it exited
+  is taken over by its successor's (`io-operation.md` § *Byte-stream and record-stream char
+  devices*). The server serves from `Settled` with
   whatever arrived — with no devices, or a keyboard alone, where it used to exit — and **there
   is no fallback to the raw paths**: a path that runs only when the first is broken is a path
   nobody tests.

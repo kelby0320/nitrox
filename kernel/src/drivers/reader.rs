@@ -37,6 +37,12 @@ impl ParkedRead {
     pub fn new(po: &Ref<PendingOperation>, buffer: &Ref<MemoryObject>, buf_offset: u64, max_len: usize) -> ParkedRead {
         ParkedRead { po: po.clone(), buffer: buffer.clone(), buf_offset, max_len }
     }
+
+    /// **No one can collect it**: its `PendingOperation` is held by this read alone, its reader's
+    /// process having exited or closed the handle, and no handle to it can be made again.
+    pub fn abandoned(&self) -> bool {
+        self.po.is_only()
+    }
 }
 
 /// What a read found.
@@ -92,12 +98,17 @@ impl<R: Drain> Reader<R> {
     }
 
     /// **A read arriving**: drain whole records if the ring has any, else park the read `parked`
-    /// makes, once nothing is parked, lent or owed.
+    /// makes, once nothing is parked, lent or owed. **A parked read no one can collect is owed**
+    /// for thread context to drop, and the read asks again in its place: else a reader restarted
+    /// would be refused until an event completed the dead one's read.
     pub fn read_now(&mut self, out: &mut [u8], now_ns: u64, parked: impl FnOnce() -> ParkedRead) -> ReadNow {
         if !self.ring.is_empty() {
             ReadNow::Drained(self.ring.drain_into(out, now_ns))
         } else if self.retired {
             ReadNow::Gone
+        } else if self.read.parked().is_some_and(ParkedRead::abandoned) {
+            self.read.owe_parked();
+            ReadNow::Retry
         } else if self.read.is_parked() {
             ReadNow::Busy
         } else if self.read.park_with(parked) {
@@ -113,9 +124,10 @@ impl<R: Drain> Reader<R> {
     }
 
     /// **The DPC's half**: lent the parked read if the ring has something for it, with what it
-    /// asked for drained into `scratch`, until [`Reader::owe`].
+    /// asked for drained into `scratch`, until [`Reader::owe`]. A read no one can collect is
+    /// passed over, and the events wait for the next reader.
     pub fn take_ready(&mut self, scratch: &mut [u8], now_ns: u64) -> Option<(Loan<ParkedRead>, usize)> {
-        if self.ring.is_empty() {
+        if self.ring.is_empty() || self.read.parked().is_some_and(ParkedRead::abandoned) {
             return None;
         }
         let read = self.read.lend()?;
@@ -208,11 +220,13 @@ pub(crate) mod test_support {
         crate::mm::test_support::init_global_heap();
         let state = Arc::new(state);
         let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
-        let po = || Ref::new(PendingOperation::try_new().unwrap());
-        assert_eq!(read(&state, &buf, &po()), Ok(()));
+        // Each read's reader holds its operation, as a live one does, until the test ends.
+        let (po1, po2) =
+            (Ref::new(PendingOperation::try_new().unwrap()), Ref::new(PendingOperation::try_new().unwrap()));
+        assert_eq!(read(&state, &buf, &po1), Ok(()));
         let first = take(&state);
         let (done, answer) = mpsc::channel();
-        let (second, buf2, po2) = (state.clone(), buf.clone(), po());
+        let (second, buf2, po2) = (state.clone(), buf.clone(), po2.clone());
         std::thread::spawn(move || done.send(read(&second, &buf2, &po2)).unwrap());
         crate::mm::test_support::settle();
         assert!(!parked(&state), "parked beside a delivery in flight");

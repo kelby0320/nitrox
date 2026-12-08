@@ -227,6 +227,13 @@ impl ObjectRef {
         unsafe { self.header.as_ref() }
     }
 
+    /// **Whether this is the object's only reference**: no handle names it and no one waits on
+    /// it. A handle or a waiter's pin is made only from a reference someone holds, so once this
+    /// is `true` it stays `true` while this reference lives.
+    pub fn is_only(&self) -> bool {
+        self.header().refcount.load(Ordering::Acquire) == 1
+    }
+
     /// The type-erased object pointer.
     pub fn as_ptr(&self) -> *mut () {
         self.header.as_ptr().cast()
@@ -342,6 +349,11 @@ impl<T: KObject> Ref<T> {
     /// The object's pointer.
     pub fn as_ptr(&self) -> *mut T {
         self.object.header.as_ptr().cast()
+    }
+
+    /// Whether this is the object's only reference ([`ObjectRef::is_only`]).
+    pub fn is_only(&self) -> bool {
+        self.object.is_only()
     }
 }
 

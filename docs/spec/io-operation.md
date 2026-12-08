@@ -49,7 +49,9 @@ resource-agnostic so future resource kinds (char devices, sockets) reuse them.
   the same split the namespace lookup uses (`syscall-abi.md` § Namespace).
 
 **Nothing cancels an operation once it is submitted** (`io-cancel` in
-`deferred-decisions.md`): a waiter may give up its wait, and the operation runs to its end.
+`deferred-decisions.md`): a waiter may give up its wait, and the operation runs to its end. **One
+exception**: a stream char device's read that no one can collect is passed over and taken over
+(§ *Byte-stream and record-stream char devices*).
 
 ## Layout
 
@@ -219,6 +221,16 @@ Char devices come in two flavours, and the difference is visible to a caller:
   A caller that does not know which flavour it holds should pass a `length` that is a
   multiple of the largest record it expects; a byte stream ignores the alignment and a
   record stream honours it.
+
+  **One read waits at a time** on a stream char device: a read that finds another waiting is
+  refused `WouldBlock`, synchronously. **Unless no one can collect the one waiting**
+  (2026-12-08): once its `PendingOperation` has no handle and no waiter, which its process's
+  exit or a close of the handle leaves, no handle to it can be made again. The device then
+  delivers nothing into it, keeping its bytes for the next reader, and the next read takes its
+  place. So a reader restarted is not refused until an event happens to complete the dead one's
+  read. An exit is reported to the parent before the dead process's handles close, so a holder
+  restarted at once may meet the old read for a moment: it retries a first read refused
+  `WouldBlock`.
 
   **A USB input node whose device has departed** (Phase 6 Part C) answers a read with what its
   ring still holds — the releases its driver pushed for every key and button the device held —

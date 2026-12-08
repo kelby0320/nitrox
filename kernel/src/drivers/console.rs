@@ -239,4 +239,24 @@ mod tests {
             |console| console.lock().has_parked(),
         );
     }
+
+    /// **The console's next reader takes the place of one that has gone**, through the driver's
+    /// read: refused while the first is held, parked once it is let go, and served what came.
+    #[test]
+    fn a_console_read_takes_the_place_of_an_abandoned_one() {
+        crate::mm::test_support::init_global_heap();
+        let console = IrqSpinLock::new(LockRank::Leaf, Reader::over(Bytes::new()));
+        let buf = Ref::new(MemoryObject::try_new(crate::mm::PAGE_SIZE).unwrap());
+        let po = || Ref::new(PendingOperation::try_new().unwrap());
+        let (gone, next) = (po(), po());
+        assert_eq!(super::read(&console, &buf, &gone, 0, 1), Ok(()), "the first reader's read parks");
+        assert_eq!(super::read(&console, &buf, &next, 0, 1), Err(KError::WouldBlock), "while it is held");
+        drop(gone);
+        assert_eq!(super::read(&console, &buf, &next, 0, 1), Ok(()), "parked in its place");
+        console.lock().ring.push(b'x');
+        let (read, n) = console.lock().take_ready(&mut [0u8; RING_CAP], 0).expect("the live read is served");
+        assert_eq!(n, 1);
+        console.lock().owe(read);
+        reclaim(&console);
+    }
 }

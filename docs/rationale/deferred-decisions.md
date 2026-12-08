@@ -151,8 +151,11 @@ request cancellation or the 30-second force-complete timeout. Phase 2 stacks are
 shallow and the boot-path block driver completes promptly. `sys_io_cancel` is
 defined (number reserved) but returns `Unsupported` until this lands. Trigger:
 long-running or cancellable I/O (network, user-abortable operations) and Tier 2
-module unload (which drains in-flight IRPs). **Phase 8 meets the network half** (2026-12-08):
-its Part A.1 decides what a read of frames the netstack server holds becomes when the server exits.
+module unload (which drains in-flight IRPs). **Phase 8 met the network half narrowly**
+(2026-12-08, Part A.1): a stream char device's parked read that no one can collect, its
+`PendingOperation` held by the read alone, is passed over and taken over by the next read
+(`io-operation.md` § *Byte-stream and record-stream char devices*). Cancelling an operation someone
+still holds stays deferred.
 **A shutdown is no longer held by it** (pre-Phase-7
 E.7): a mount's flush runs on a kernel thread of its own, which `init` and the storage service
 wait for by a deadline, so a disk that stops completing writes costs the shutdown 60 s and leaves

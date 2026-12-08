@@ -109,10 +109,30 @@ mod tests {
     use crate::object::header::Ref;
     use crate::object::header::test_probe;
 
+    std::thread_local! {
+        /// The readers' own holds on their reads' operations: each read here is a live reader's.
+        static HELD: core::cell::RefCell<std::vec::Vec<Ref<PendingOperation>>> =
+            const { core::cell::RefCell::new(std::vec::Vec::new()) };
+    }
+
+    /// A live reader's read: the reader holds its operation until [`let_go`].
     fn read(max_len: usize) -> ParkedRead {
+        let po = Ref::new(PendingOperation::try_new().unwrap());
+        HELD.with(|held| held.borrow_mut().push(po.clone()));
+        let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
+        ParkedRead::new(&po, &buf, 0, max_len)
+    }
+
+    /// A read whose reader has gone: its operation held by the read alone.
+    fn abandoned_read(max_len: usize) -> ParkedRead {
         let po = Ref::new(PendingOperation::try_new().unwrap());
         let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
         ParkedRead::new(&po, &buf, 0, max_len)
+    }
+
+    /// Every reader lets go of its operations, as an exiting process's handles close.
+    fn let_go() {
+        HELD.with(|held| held.borrow_mut().clear());
     }
 
     fn key(n: u16) -> InputEvent {
@@ -245,8 +265,63 @@ mod tests {
         assert_eq!(test_probe::pending_op_destroys(), 0, "owed, not dropped");
         let owed = r.take_owed().expect("owed to thread context");
         assert!(r.take_owed().is_none(), "once");
+        let_go();
         drop(owed);
         assert_eq!(test_probe::pending_op_destroys(), 1, "dropped by the reclaimer");
+    }
+
+    /// **A read beside one no one can collect takes its place**, the old one owed to thread
+    /// context: a reader restarted is not refused until an event completes the dead one's read.
+    #[test]
+    fn a_read_beside_an_abandoned_read_takes_its_place() {
+        init_global_heap();
+        test_probe::reset();
+        let mut r = Reader::new();
+        let mut out = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut out, 0, || read(INPUT_EVENT_LEN)), ReadNow::Parked);
+        assert_eq!(r.read_now(&mut out, 0, || read(1)), ReadNow::Busy, "its reader still holds it");
+        let_go();
+        let r = core::cell::RefCell::new(r);
+        let found = read_or_park(
+            || drop(r.borrow_mut().take_owed()),
+            || r.borrow_mut().read_now(&mut out, 0, || read(INPUT_EVENT_LEN)),
+        );
+        assert_eq!(found, Submitted::Parked, "the new read parked in its place");
+        assert_eq!(test_probe::pending_op_destroys(), 1, "the dead read dropped by thread context");
+        assert!(!r.borrow().read.parked().unwrap().abandoned(), "and the read parked is the live one");
+    }
+
+    /// **The DPC delivers nothing into an abandoned read**: the events wait for the next reader.
+    #[test]
+    fn the_dpc_passes_over_an_abandoned_read() {
+        init_global_heap();
+        let mut r = Reader::new();
+        let mut scratch = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut scratch, 0, || abandoned_read(INPUT_EVENT_LEN)), ReadNow::Parked);
+        r.ring.push(key(30));
+        assert!(r.take_ready(&mut scratch, 0).is_none(), "passed over");
+        assert!(!r.ring.is_empty(), "its event kept");
+        let mut out = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut out, 0, || read(1)), ReadNow::Drained(INPUT_EVENT_LEN), "for the next reader");
+        assert_eq!(InputEvent::read(&out).map(|e| e.code), Some(30));
+    }
+
+    /// **A lent read whose reader goes is still delivered**: the DPC holds it, and no one else
+    /// drops it.
+    #[test]
+    fn a_read_abandoned_while_lent_is_delivered_and_owed() {
+        init_global_heap();
+        test_probe::reset();
+        let mut r = Reader::new();
+        let mut scratch = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut scratch, 0, || read(INPUT_EVENT_LEN)), ReadNow::Parked);
+        r.ring.push(key(30));
+        let (lent, _) = r.take_ready(&mut scratch, 0).unwrap();
+        let_go();
+        assert_eq!(r.read_now(&mut scratch, 0, || read(1)), ReadNow::Retry, "lent, not taken over");
+        r.owe(lent);
+        drop(r.take_owed());
+        assert_eq!(test_probe::pending_op_destroys(), 1, "dropped once, by thread context");
     }
 
     #[test]

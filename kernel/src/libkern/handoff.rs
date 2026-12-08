@@ -54,6 +54,26 @@ impl<T, const N: usize> Handoff<T, N> {
         self.slots.iter().any(|s| matches!(s, Slot::Parked(_)))
     }
 
+    /// The first parked value, to look at under the keeper's lock without lending it.
+    pub fn parked(&self) -> Option<&T> {
+        self.slots.iter().find_map(|s| match s {
+            Slot::Parked(value) => Some(value),
+            _ => None,
+        })
+    }
+
+    /// **Owe the first parked value to thread context** without lending it, for a value no one
+    /// will use again: thread context takes it with [`take_all`](Self::take_all) and drops it
+    /// outside the lock. Whether one was parked.
+    pub fn owe_parked(&mut self) -> bool {
+        let Some(slot) = self.slots.iter().position(|s| matches!(s, Slot::Parked(_))) else { return false };
+        match core::mem::replace(&mut self.slots[slot], Slot::Empty) {
+            Slot::Parked(value) => self.slots[slot] = Slot::Owed(value),
+            _ => unreachable!("the slot found parked"),
+        }
+        true
+    }
+
     /// Whether every slot is empty: nothing parked, lent or owed.
     pub fn is_empty(&self) -> bool {
         self.slots.iter().all(|s| matches!(s, Slot::Empty))

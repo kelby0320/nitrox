@@ -241,12 +241,14 @@ fn a_slot_reused_while_its_read_is_lent_gets_the_read_back() {
     let buf = Ref::new(crate::object::MemoryObject::try_new(crate::mm::PAGE_SIZE).unwrap());
     let po = || Ref::new(crate::object::PendingOperation::try_new().unwrap());
     let read = |po: &Ref<_>, epoch| nodes.read(&buf, po, 0, INPUT_EVENT_LEN as u64, context(0, epoch), 0);
-    assert_eq!(read(&po(), 0), Ok(()));
+    // Each read's reader holds its operation, as a live one does.
+    let (first, second) = (po(), po());
+    assert_eq!(read(&first, 0), Ok(()));
     let (loan, _) = nodes.push(0, 0, &[InputEvent::key(30, KEY_PRESS, 1)], &mut [0u8; DRAIN_MAX], 0).unwrap();
     nodes.retire(0, |_| {}, 0);
     assert_eq!(nodes.take(true), Some((0, 1)), "the retired slot reused");
     nodes.readers[0].lock().owe(loan);
-    assert_eq!(read(&po(), 1), Ok(()));
+    assert_eq!(read(&second, 1), Ok(()));
     assert!(nodes.readers[0].lock().has_parked(), "the new node's read parked");
 }
 
