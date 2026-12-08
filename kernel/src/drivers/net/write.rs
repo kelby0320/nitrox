@@ -4,6 +4,7 @@
 use crate::libkern::handoff::{Handoff, Loan};
 use crate::libkern::kvec::KVec;
 use crate::libkern::net::{NET_FRAME_MAX, NET_FRAME_MIN, NET_HEADER_LEN, NET_IO_MAX, NET_KIND_FRAME};
+use crate::libkern::net::{NET_HEADER_FLAGS_AT, NET_HEADER_KIND_AT, NET_HEADER_LEN_AT};
 use crate::object::header::Ref;
 use crate::object::{MemoryObject, PendingOperation};
 use crate::syscall::error::KError;
@@ -44,7 +45,7 @@ impl StagedWrite {
 
     /// No one can collect it: its operation is held by this write alone.
     pub fn abandoned(&self) -> bool {
-        self.po.is_only()
+        self.po.held_alone()
     }
 
     /// Place frames on `tx` while it takes them: whether every one is.
@@ -66,7 +67,7 @@ impl StagedWrite {
 
 fn frame_at(records: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let head = records.get(at..at + NET_HEADER_LEN)?;
-    let end = at + NET_HEADER_LEN + u16::from_le_bytes([head[0], head[1]]) as usize;
+    let end = at + NET_HEADER_LEN + record_len(head);
     Some((records.get(at + NET_HEADER_LEN..end)?, end))
 }
 
@@ -75,8 +76,8 @@ pub fn frames_end(records: &[u8]) -> Option<usize> {
     let (mut at, mut count) = (0, 0);
     while at < records.len() {
         let head = records.get(at..at + NET_HEADER_LEN)?;
-        let len = u16::from_le_bytes([head[0], head[1]]) as usize;
-        let frame = head[2] as usize == NET_KIND_FRAME && head[3] == 0;
+        let len = record_len(head);
+        let frame = head[NET_HEADER_KIND_AT] as usize == NET_KIND_FRAME && head[NET_HEADER_FLAGS_AT] == 0;
         if !frame || !(NET_FRAME_MIN..=NET_FRAME_MAX).contains(&len) || at + NET_HEADER_LEN + len > records.len() {
             return None;
         }
@@ -84,6 +85,10 @@ pub fn frames_end(records: &[u8]) -> Option<usize> {
         count += 1;
     }
     Some(count)
+}
+
+fn record_len(head: &[u8]) -> usize {
+    u16::from_le_bytes([head[NET_HEADER_LEN_AT], head[NET_HEADER_LEN_AT + 1]]) as usize
 }
 
 /// What a write's submission found.

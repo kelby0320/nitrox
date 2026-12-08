@@ -19,5 +19,22 @@ pub const NET_STATE_LEN: usize = 12;
 /// A whole state record: the shortest buffer a query takes.
 pub const NET_STATE_RECORD_LEN: usize = 16;
 
+/// Where a header's length is: a `u16`, little-endian, as every `u16` in a record is.
+pub const NET_HEADER_LEN_AT: usize = 0;
+/// Where a header's kind is.
+pub const NET_HEADER_KIND_AT: usize = 2;
+/// Where a header's flags are.
+pub const NET_HEADER_FLAGS_AT: usize = 3;
+/// Where a state's MAC address is, six bytes.
+pub const NET_STATE_MAC_AT: usize = 0;
+/// Where a state's link is: `1` up.
+pub const NET_STATE_LINK_AT: usize = 6;
+/// Where a state's duplex is: `1` full.
+pub const NET_STATE_DUPLEX_AT: usize = 7;
+/// Where a state's speed is, in Mbit/s.
+pub const NET_STATE_SPEED_AT: usize = 8;
+/// Where a state's count of link changes is.
+pub const NET_STATE_CHANGES_AT: usize = 10;
+
 const _: () = assert!(NET_RECORD_MAX == NET_HEADER_LEN + NET_FRAME_MAX);
 const _: () = assert!(NET_STATE_RECORD_LEN == NET_HEADER_LEN + NET_STATE_LEN);

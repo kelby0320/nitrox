@@ -569,6 +569,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_keyboard_read_takes_the_place_of_an_abandoned_one() {
+        input::test_support::a_read_takes_the_place_of_an_abandoned_one(
+            IrqSpinLock::new(LockRank::Leaf, Inner::new()),
+            |ps2, buf, po| read(ps2, DEV_KEYBOARD, buf, po, 0, INPUT_EVENT_LEN),
+            |ps2| ps2.lock().devices[DEV_KEYBOARD].has_parked(),
+        );
+    }
+
     fn decoded(b: KeyboardByte) -> Option<scancode::Decoded> {
         match b {
             KeyboardByte::Key(d) => Some(d),

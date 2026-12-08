@@ -2078,6 +2078,13 @@ clean.
 
 ### Userspace
 
+**tty-server does not ask a refused console read again — `TODO(tty-refused-read)`.** A console read
+refused `WouldBlock` while a dead holder's read is still parked, at a restart of tty-server, is
+stored as no read, and the serve loop's wait has no deadline: the console is not read until the loop
+wakes for something else. Since Phase 8 Part A.1 the kernel takes such a read over once no one holds
+it, and `input-server` asks again for a second (`input_server::refused`); tty-server does not, as
+before. Trigger: tty-server restarted under supervision, or a console found unread after one.
+
 **A control panel — `TODO(control-panel)` <!-- check-deferrals: no-code-site -->.** Desktop
 settings a person can drive: the theme file, and the desktops `/dev/desktop` already serves. It
 was M11 Part F, "allowed to slip", and slipped — and rather than move it into M12 it became

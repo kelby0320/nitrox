@@ -22,33 +22,50 @@ impl Rx for FakeRx {
     }
     fn take(&mut self, out: &mut [u8]) {
         let frame = self.0.pop_front().unwrap().unwrap();
-        out.copy_from_slice(&frame);
+        out.copy_from_slice(&frame[..out.len()]);
     }
 }
 
+/// A frame placed holds a descriptor until the device has sent it (`done`) and `reclaim` runs.
 #[derive(Default)]
 struct FakeTx {
-    room: usize,
+    free: usize,
+    done: usize,
+    in_flight: VecDeque<Vec<u8>>,
     sent: Vec<Vec<u8>>,
 }
 
 impl Tx for FakeTx {
-    fn reclaim(&mut self) {}
+    fn reclaim(&mut self) {
+        while self.done > 0
+            && let Some(frame) = self.in_flight.pop_front()
+        {
+            self.done -= 1;
+            self.free += 1;
+            self.sent.push(frame);
+        }
+    }
     fn place(&mut self, frame: &[u8]) -> bool {
-        if self.room == 0 {
+        if self.free == 0 {
             return false;
         }
-        self.room -= 1;
-        self.sent.push(frame.to_vec());
+        self.free -= 1;
+        self.in_flight.push_back(frame.to_vec());
         true
+    }
+}
+
+impl FakeTx {
+    fn placed(&self) -> Vec<Vec<u8>> {
+        self.sent.iter().chain(&self.in_flight).cloned().collect()
     }
 }
 
 const MAC: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
 
-fn nic(room: usize) -> IrqSpinLock<Nic<FakeRx, FakeTx>> {
+fn nic(free: usize) -> IrqSpinLock<Nic<FakeRx, FakeTx>> {
     init_global_heap();
-    let tx = FakeTx { room, sent: Vec::new() };
+    let tx = FakeTx { free, ..FakeTx::default() };
     IrqSpinLock::new(LockRank::Leaf, Nic::new(FakeRx::default(), tx, State::new(MAC, true, true, 1000)))
 }
 
@@ -143,38 +160,95 @@ fn link_changes_coalesce_into_the_latest_state_and_count() {
     assert_eq!(u16::from_le_bytes([state[10], state[11]]), 2, "two changes; the third was none");
 }
 
+fn quiet_nic(free: usize) -> IrqSpinLock<Nic<FakeRx, FakeTx>> {
+    let nic = nic(free);
+    assert_eq!(read(&nic, &buffer(), &po(), 0, 2048), Ok(()));
+    nic
+}
+
 #[test]
-fn the_dpc_serves_a_parked_read_and_passes_over_bad_frames() {
-    let nic = nic(0);
+fn a_read_given_only_bad_frames_stays_parked_and_a_link_change_serves_it() {
+    let nic = quiet_nic(0);
     let (buf, op) = (buffer(), po());
-    assert_eq!(read(&nic, &buf, &op, 0, 2048), Ok(()));
-    let (buf, op) = (buffer(), po());
-    assert_eq!(read(&nic, &buf, &op, 0, 2048), Ok(()), "parked: nothing waits");
+    assert_eq!(read(&nic, &buf, &op, 0, 2048), Ok(()), "parked");
     nic.lock().reader.ring.rx().0.push_back(Err(()));
     on_rx(&nic);
     assert!(!pending_op_is_signaled(&op), "a bad frame alone gives the read nothing");
-    assert!(nic.lock().reader.has_parked(), "and it waits as it did");
+    assert!(nic.lock().reader.read.parked().is_some(), "and it stays parked, never lent");
+    link(&nic, false, false, 0);
+    let got = delivered(&buf, &op);
+    assert_eq!((got.len(), got[0].0, got[0].1[6]), (1, NET_KIND_STATE, 0), "the link down, at once");
+    reclaim(&nic);
+    assert!(nic.lock().reader.take_owed().is_none(), "the served read dropped by reclaim");
+}
+
+#[test]
+fn a_parked_read_is_served_by_the_dpc_past_bad_frames() {
+    let nic = quiet_nic(0);
+    let (buf, op) = (buffer(), po());
+    assert_eq!(read(&nic, &buf, &op, 0, 2048), Ok(()));
     nic.lock().reader.ring.rx().0.extend([Err(()), Ok(frame(NET_FRAME_MIN, 7))]);
     on_rx(&nic);
     assert_eq!(delivered(&buf, &op), std::vec![(NET_KIND_FRAME, frame(NET_FRAME_MIN, 7))]);
-    reclaim(&nic);
 }
 
 #[test]
 fn a_read_takes_the_place_of_an_abandoned_one() {
-    let nic = nic(0);
-    let (buf, op) = (buffer(), po());
-    assert_eq!(read(&nic, &buf, &op, 0, 2048), Ok(()));
+    let nic = quiet_nic(0);
     let gone = po();
-    assert_eq!(read(&nic, &buf, &gone, 0, 2048), Ok(()), "parked");
-    assert_eq!(read(&nic, &buf, &po(), 0, 2048), Err(KError::WouldBlock), "beside a read its reader holds");
+    assert_eq!(read(&nic, &buffer(), &gone, 0, 2048), Ok(()), "parked");
+    assert_eq!(read(&nic, &buffer(), &po(), 0, 2048), Err(KError::WouldBlock), "beside a read its reader holds");
+    drop(gone);
+    let (buf, next) = (buffer(), po());
+    assert_eq!(read(&nic, &buf, &next, 0, 2048), Ok(()), "parked in the dead read's place");
+    nic.lock().reader.ring.rx().0.push_back(Ok(frame(60, 3)));
+    on_rx(&nic);
+    assert_eq!(delivered(&buf, &next), std::vec![(NET_KIND_FRAME, frame(60, 3))]);
+}
+
+#[test]
+fn the_dpc_gives_an_abandoned_read_nothing() {
+    let nic = quiet_nic(0);
+    let gone = po();
+    assert_eq!(read(&nic, &buffer(), &gone, 0, 2048), Ok(()));
     drop(gone);
     nic.lock().reader.ring.rx().0.push_back(Ok(frame(60, 3)));
     on_rx(&nic);
-    assert!(nic.lock().reader.ring.rx().waiting(), "the dead read is given nothing");
+    assert!(nic.lock().reader.ring.rx().waiting(), "the frame kept");
     let (buf, next) = (buffer(), po());
     assert_eq!(read(&nic, &buf, &next, 0, 2048), Ok(()));
-    assert_eq!(delivered(&buf, &next), std::vec![(NET_KIND_FRAME, frame(60, 3))], "the frame is the next reader's");
+    assert_eq!(delivered(&buf, &next), std::vec![(NET_KIND_FRAME, frame(60, 3))], "for the next reader");
+}
+
+#[test]
+fn a_net_read_through_the_driver_waits_out_the_delivery_before_it() {
+    reader::test_support::a_read_waits_out_the_delivery_before_it(
+        quiet_nic(0),
+        |nic, buf, po| read(nic, buf, po, 0, 2048),
+        |nic| {
+            nic.lock().reader.ring.rx().0.push_back(Ok(frame(60, 1)));
+            let drained = nic.lock().reader.drain_parked(|ring, read| {
+                let (b, o, m) = read.target();
+                ring.drain_to(b, o, m)
+            });
+            drained.unwrap().0
+        },
+        |nic, first| nic.lock().reader.owe(first),
+        |nic| nic.lock().reader.has_parked(),
+    );
+}
+
+#[test]
+fn a_record_fits_exactly_or_waits_for_the_next_read() {
+    init_global_heap();
+    let mut s = Stream::new(FakeRx::default(), State::new(MAC, true, true, 1000));
+    let mut out = std::vec![0u8; 2048];
+    assert_eq!(s.drain_into(&mut out, 0), 16, "the state owed");
+    s.rx().0.push_back(Ok(frame(100, 1)));
+    assert_eq!(s.drain_into(&mut out[..NET_HEADER_LEN + 99], 0), 0, "a header's width short: it waits");
+    assert_eq!(s.drain_into(&mut out[..NET_HEADER_LEN + 100], 0), NET_HEADER_LEN + 100, "exactly");
+    s.rx().0.push_back(Ok(frame(2000, 2)));
+    assert_eq!(s.drain_into(&mut out, 0), NET_HEADER_LEN + NET_FRAME_MAX, "a frame too long is cut to a frame");
 }
 
 #[test]
@@ -187,12 +261,14 @@ fn a_write_is_read_once_and_checked() {
     let second = NET_HEADER_LEN + 60;
     buf.copy_in(second, &4000u16.to_le_bytes());
     buf.copy_in(second + NET_HEADER_LEN, &[9; 64]);
-    nic.lock().tx.room = 8;
+    nic.lock().tx.done = 1;
     on_tx(&nic);
     assert_eq!(pending_op_completion(&op), (0, bytes.len() as u64), "completed with all its bytes");
-    assert_eq!(nic.lock().tx.sent, std::vec![frame(60, 1), frame(NET_FRAME_MAX, 2)], "as it was submitted");
+    assert_eq!(nic.lock().tx.placed(), std::vec![frame(60, 1), frame(NET_FRAME_MAX, 2)], "as it was submitted");
     reclaim(&nic);
+    assert!(nic.lock().writes.take_owed().is_none(), "the finished write dropped by reclaim");
 
+    nic.lock().tx.free = 8;
     let refused = |bytes: &[u8]| write(&nic, &filled(bytes), &po(), 0, bytes.len() as u64);
     let mut kind = to_write(&[frame(60, 1)]);
     kind[2] = NET_KIND_STATE as u8;
@@ -209,7 +285,27 @@ fn a_write_is_read_once_and_checked() {
     ] {
         assert_eq!(refused(&bad), Err(KError::InvalidArgument), "{what}");
     }
-    assert_eq!(nic.lock().tx.sent.len(), 2, "nothing refused was sent");
+    assert_eq!(nic.lock().tx.placed().len(), 2, "nothing refused was placed");
+}
+
+#[test]
+fn a_write_is_staged_only_within_its_bounds() {
+    init_global_heap();
+    // 43 records of 1,518 bytes and one more: 65,536 bytes in all, or 4 past it.
+    let of = |last: usize| to_write(&[std::vec![frame(1514, 1); 43], std::vec![frame(last, 2)]].concat());
+    let (most, past) = (of(258), of(262));
+    assert_eq!((most.len(), past.len()), (64 * 1024, 64 * 1024 + 4));
+    let stage = |bytes: &[u8], off, len| StagedWrite::stage(&filled(bytes), off, len, &po()).map(|_| ());
+    assert_eq!(stage(&most, 0, most.len() as u64), Ok(()), "the most a write moves");
+    assert_eq!(stage(&past, 0, past.len() as u64), Err(KError::InvalidArgument), "past it");
+    assert_eq!(stage(&most, 0, 0), Err(KError::InvalidArgument), "nothing to send");
+    // A whole record's header at the page's end, its frame running off it: the zeros past the end
+    // would read as the rest of a frame.
+    let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
+    let one = to_write(&[frame(60, 1)]);
+    buf.copy_in(PAGE_SIZE - 30, &one[..30]);
+    let short = StagedWrite::stage(&buf, (PAGE_SIZE - 30) as u64, one.len() as u64, &po()).map(|_| ());
+    assert_eq!(short, Err(KError::InvalidArgument), "a buffer short of it");
 }
 
 #[test]
@@ -220,23 +316,29 @@ fn a_write_waits_for_room_and_an_abandoned_one_is_taken_over() {
     assert_eq!(write(&nic, &buf, &op, 0, bytes.len() as u64), Ok(()));
     assert!(!pending_op_is_signaled(&op), "one frame placed, two wait");
     assert_eq!(write(&nic, &buf, &po(), 0, bytes.len() as u64), Err(KError::WouldBlock));
-    nic.lock().tx.room = 1;
-    on_tx(&nic);
-    assert!(!pending_op_is_signaled(&op), "one more placed");
-    nic.lock().tx.room = 4;
-    on_tx(&nic);
-    assert_eq!(pending_op_completion(&op), (0, bytes.len() as u64), "all three placed");
+    for _ in 0..2 {
+        nic.lock().tx.done = 1;
+        on_tx(&nic);
+    }
+    assert_eq!(pending_op_completion(&op), (0, bytes.len() as u64), "placed as descriptors freed");
     reclaim(&nic);
+    assert!(nic.lock().writes.take_owed().is_none(), "dropped by reclaim, or the next write waits for good");
 
-    nic.lock().tx.room = 0;
+    // The device has sent the last frame, its interrupt not yet served: a write reclaims first.
+    nic.lock().tx.done = 1;
+    let soon = po();
+    assert_eq!(write(&nic, &filled(&to_write(&[frame(60, 4)])), &soon, 0, 64), Ok(()));
+    assert!(pending_op_is_signaled(&soon), "placed at once, in the descriptor the device gave back");
+
     let gone = po();
-    assert_eq!(write(&nic, &buf, &gone, 0, bytes.len() as u64), Ok(()), "parked");
+    assert_eq!(write(&nic, &buf, &gone, 0, bytes.len() as u64), Ok(()), "parked: the ring is full");
     drop(gone);
-    nic.lock().tx.room = 4;
+    nic.lock().tx.done = 1;
     on_tx(&nic);
-    assert_eq!(nic.lock().tx.sent.len(), 3, "the DPC passes over a write no one can collect");
+    assert_eq!(nic.lock().tx.placed().len(), 4, "the DPC places nothing of a write no one can collect");
+    nic.lock().tx.free = 4;
     let next = po();
-    assert_eq!(write(&nic, &buf, &next, 0, bytes.len() as u64), Ok(()), "and the next takes its place");
+    assert_eq!(write(&nic, &buf, &next, 0, bytes.len() as u64), Ok(()), "the next takes its place");
     assert_eq!(pending_op_completion(&next), (0, bytes.len() as u64));
 }
 

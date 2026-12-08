@@ -3,7 +3,9 @@
 
 use crate::drivers::reader::Drain;
 use crate::libkern::net::{NET_FRAME_MAX, NET_HEADER_LEN, NET_KIND_FRAME, NET_KIND_STATE, NET_RECORD_MAX};
-use crate::libkern::net::{NET_STATE_LEN, NET_STATE_RECORD_LEN};
+use crate::libkern::net::{NET_HEADER_FLAGS_AT, NET_HEADER_KIND_AT, NET_HEADER_LEN_AT, NET_STATE_CHANGES_AT};
+use crate::libkern::net::{NET_STATE_DUPLEX_AT, NET_STATE_LEN, NET_STATE_LINK_AT, NET_STATE_MAC_AT};
+use crate::libkern::net::{NET_STATE_RECORD_LEN, NET_STATE_SPEED_AT};
 use crate::object::MemoryObject;
 
 /// A NIC's receive ring, as its driver keeps it.
@@ -42,19 +44,22 @@ impl State {
         let mut out = [0u8; NET_STATE_RECORD_LEN];
         out[..NET_HEADER_LEN].copy_from_slice(&header(NET_STATE_LEN, NET_KIND_STATE));
         let body = &mut out[NET_HEADER_LEN..];
-        body[..6].copy_from_slice(&self.mac);
-        body[6] = self.link_up as u8;
-        body[7] = self.full_duplex as u8;
-        body[8..10].copy_from_slice(&self.speed_mbps.to_le_bytes());
-        body[10..12].copy_from_slice(&self.changes.to_le_bytes());
+        body[NET_STATE_MAC_AT..NET_STATE_MAC_AT + 6].copy_from_slice(&self.mac);
+        body[NET_STATE_LINK_AT] = self.link_up as u8;
+        body[NET_STATE_DUPLEX_AT] = self.full_duplex as u8;
+        body[NET_STATE_SPEED_AT..NET_STATE_SPEED_AT + 2].copy_from_slice(&self.speed_mbps.to_le_bytes());
+        body[NET_STATE_CHANGES_AT..NET_STATE_CHANGES_AT + 2].copy_from_slice(&self.changes.to_le_bytes());
         out
     }
 }
 
 /// A record's header.
 pub fn header(len: usize, kind: usize) -> [u8; NET_HEADER_LEN] {
-    let [lo, hi] = (len as u16).to_le_bytes();
-    [lo, hi, kind as u8, 0]
+    let mut out = [0u8; NET_HEADER_LEN];
+    out[NET_HEADER_LEN_AT..NET_HEADER_LEN_AT + 2].copy_from_slice(&(len as u16).to_le_bytes());
+    out[NET_HEADER_KIND_AT] = kind as u8;
+    out[NET_HEADER_FLAGS_AT] = 0;
+    out
 }
 
 /// A `Net` node's stream.

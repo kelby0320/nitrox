@@ -298,47 +298,79 @@ pub mod leaving {
 }
 
 pub mod refused {
-    //! **A read refused `WouldBlock` is asked again**, a while: at a restart it may meet a dead
+    //! **A read refused `WouldBlock` is asked again**, for a while: at a restart it may meet a dead
     //! holder's read, which the kernel takes over once that holder's handles close.
 
     /// How long a refused read waits before it is asked again.
     pub const RETRY_NS: u64 = 10_000_000;
-    /// How many times it is asked: a second, for a dead holder's handles to close.
-    pub const RETRIES: u32 = 100;
+    /// How long it is asked again, however often the loop runs, before it is given up.
+    pub const WINDOW_NS: u64 = 1_000_000_000;
 
-    /// A device's refused reads in a row.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-    pub struct Refusals(u32);
-
-    /// What to do after a refusal.
+    /// How a read's submission went.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum After {
+    pub enum Submit {
+        /// It was taken.
+        Taken,
+        /// Its device has gone.
+        PeerClosed,
+        /// Another read waits on the node.
+        WouldBlock,
+        /// Any other refusal.
+        Failed,
+    }
+
+    /// What to do next.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Next {
+        /// Wait for the read.
+        Wait,
+        /// The node is not read again.
+        Closed,
         /// Ask again in [`RETRY_NS`].
         Retry,
-        /// Stop asking, and say so.
+        /// Stop asking, and say so, once.
         GiveUp,
+        /// Given up before: ask only when the loop wakes for something else, and say nothing.
+        Quiet,
+        /// Say it failed.
+        Failed,
+    }
+
+    /// A device's refusals: since when, and whether they were given up.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+    pub struct Refusals {
+        since: Option<u64>,
+        given_up: bool,
     }
 
     impl Refusals {
-        /// A read was refused `WouldBlock`.
-        pub fn refused(&mut self) -> After {
-            if self.0 < RETRIES {
-                self.0 += 1;
-                After::Retry
-            } else {
-                self.0 = 0;
-                After::GiveUp
+        /// What to do after a submission that went `submit`, at `now_ns`. Any outcome but a
+        /// refusal ends the refusals.
+        pub fn after(&mut self, submit: Submit, now_ns: u64) -> Next {
+            match submit {
+                Submit::WouldBlock if self.given_up => Next::Quiet,
+                Submit::WouldBlock => {
+                    let since = *self.since.get_or_insert(now_ns);
+                    if now_ns.saturating_sub(since) < WINDOW_NS {
+                        return Next::Retry;
+                    }
+                    self.given_up = true;
+                    Next::GiveUp
+                }
+                other => {
+                    *self = Refusals::default();
+                    match other {
+                        Submit::Taken => Next::Wait,
+                        Submit::PeerClosed => Next::Closed,
+                        _ => Next::Failed,
+                    }
+                }
             }
         }
 
-        /// Nothing to ask again.
-        pub fn clear(&mut self) {
-            self.0 = 0;
-        }
-
-        /// Whether a read is to be asked again.
+        /// Whether a read is to be asked again: the loop's wait is bounded meanwhile.
         pub fn due(self) -> bool {
-            self.0 > 0
+            self.since.is_some() && !self.given_up
         }
     }
 }
@@ -463,23 +495,33 @@ pub mod devices {
 
 #[cfg(test)]
 mod refused_tests {
-    use super::refused::{After, RETRIES, Refusals};
+    use super::refused::{Next, Refusals, Submit, WINDOW_NS};
 
-    /// **A refusal is asked again until the dead holder's read is taken over**, and a refusal that
-    /// lasts is given up rather than asked for ever.
     #[test]
-    fn a_refused_read_is_asked_again_a_while_then_given_up() {
+    fn a_refused_read_is_asked_again_for_a_window_however_often_it_is_asked() {
         let mut r = Refusals::default();
         assert!(!r.due(), "nothing refused, nothing to ask again");
-        for _ in 0..RETRIES {
-            assert_eq!(r.refused(), After::Retry);
-            assert!(r.due());
+        for _ in 0..1000 {
+            assert_eq!(r.after(Submit::WouldBlock, 5), Next::Retry, "a busy loop's asks count for nothing");
         }
-        assert_eq!(r.refused(), After::GiveUp, "the hundred-and-first");
+        assert!(r.due());
+        assert_eq!(r.after(Submit::WouldBlock, 5 + WINDOW_NS - 1), Next::Retry, "within the window");
+        assert_eq!(r.after(Submit::WouldBlock, 5 + WINDOW_NS), Next::GiveUp, "past it, said once");
         assert!(!r.due(), "given up: the wait is unbounded again");
-        assert_eq!(r.refused(), After::Retry, "a later refusal starts over");
-        r.clear();
-        assert!(!r.due(), "a read taken ends the retries");
+        assert_eq!(r.after(Submit::WouldBlock, 6 + WINDOW_NS), Next::Quiet, "and not said again");
+        assert_eq!(r.after(Submit::Taken, 7 + WINDOW_NS), Next::Wait);
+        assert_eq!(r.after(Submit::WouldBlock, 8 + WINDOW_NS), Next::Retry, "a read taken starts over");
+    }
+
+    #[test]
+    fn a_device_gone_or_failing_ends_its_refusals() {
+        let mut r = Refusals::default();
+        assert_eq!(r.after(Submit::WouldBlock, 0), Next::Retry);
+        assert_eq!(r.after(Submit::PeerClosed, 1), Next::Closed);
+        assert!(!r.due(), "a node not read again bounds no wait");
+        assert_eq!(r.after(Submit::WouldBlock, 2), Next::Retry);
+        assert_eq!(r.after(Submit::Failed, 3), Next::Failed);
+        assert!(!r.due());
     }
 }
 

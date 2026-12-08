@@ -40106,6 +40106,11 @@ Found on the way, and in the plan:
   nothing to stage, and a read finding frames is served at once.
 - **`IoOpcode::Query`**, a device's state written at once, with `CharBackend::query`.
 - **A read or write no one can collect is taken over**, in the reader input nodes and the console
-  share as well: `ObjectRef::is_only`, a count read outside tests, stays true once true, as a
-  handle or a waiter's pin is made only from a reference someone holds. `input-server` asks a
-  refused read again a while, as an exit is reported before its handles close.
+  share as well, and among the registry change node's four waiting reads. `held_alone` asks it of
+  an operation alone: a `true` stays true, as no `Weak` names an operation and a handle or a pin is
+  made from a handle; for a type a `Weak` names it would not. `input-server` asks a refused read
+  again for a second, as a process a fault ends, or whose last thread exits, is reported before its
+  handles close; `tty-server` does not yet (`TODO(tty-refused-read)`).
+- **The DPC drains into a read while it is parked**, and lends it only with bytes to deliver. The
+  first build lent it, drained, and parked it again when given nothing: an arrival between found it
+  lent, and was not served until the next interrupt, after a link-down perhaps never (the review).

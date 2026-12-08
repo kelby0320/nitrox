@@ -70,19 +70,6 @@ impl<T, const N: usize> Handoff<T, N> {
         })
     }
 
-    /// Park a loan again that was never used; one from elsewhere is leaked, as by `give_back`.
-    pub fn restore(&mut self, mut loan: Loan<T>) {
-        let value = loan.value.take();
-        let here = loan.from == self.address();
-        match self.slots.get_mut(loan.slot) {
-            Some(slot @ Slot::Lent) if here => *slot = value.map_or(Slot::Empty, Slot::Parked),
-            _ => {
-                core::mem::forget(value);
-                debug_assert!(false, "a loan restored where it was not lent");
-            }
-        }
-    }
-
     /// Owe the first parked value, no one to use it again, for thread context to drop: whether
     /// one was parked.
     pub fn owe_parked(&mut self) -> bool {

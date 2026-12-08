@@ -121,24 +121,15 @@ pub fn query<R: Rx, T: Tx>(
     Ok(record.len() as u64)
 }
 
-/// The DPC's receive half. A read given only bad frames is parked again: 0 bytes reads as an end.
+/// The DPC's receive half. A read given only bad frames stays parked: 0 bytes reads as an end.
 pub fn on_rx<R: Rx, T: Tx>(nic: &IrqSpinLock<Nic<R, T>>) {
-    let ready = {
-        let mut guard = nic.lock();
-        let nic = &mut *guard;
-        nic.reader.lend_live().map(|read| {
-            let (buffer, offset, max) = read.target();
-            let n = nic.reader.ring.drain_to(buffer, offset, max);
-            (read, n)
-        })
-    };
-    match ready {
-        Some((read, 0)) => nic.lock().reader.restore(read),
-        Some((read, n)) => {
-            reader::finish(&read, n);
-            nic.lock().reader.owe(read);
-        }
-        None => {}
+    let ready = nic.lock().reader.drain_parked(|ring, read| {
+        let (buffer, offset, max) = read.target();
+        ring.drain_to(buffer, offset, max)
+    });
+    if let Some((read, n)) = ready {
+        reader::finish(&read, n);
+        nic.lock().reader.owe(read);
     }
 }
 

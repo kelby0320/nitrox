@@ -174,6 +174,18 @@ fn a_node_read_waits_out_the_delivery_before_it() {
 }
 
 #[test]
+fn a_node_read_takes_the_place_of_an_abandoned_one() {
+    init_global_heap();
+    let nodes = Nodes::new();
+    assert_eq!(nodes.take(true), Some((0, 0)));
+    input::test_support::a_read_takes_the_place_of_an_abandoned_one(
+        nodes,
+        |nodes, buf, po| nodes.read(buf, po, 0, INPUT_EVENT_LEN as u64, context(0, 0), 0),
+        |nodes| nodes.readers[0].lock().has_parked(),
+    );
+}
+
+#[test]
 fn a_context_carries_its_slot_and_epoch() {
     assert_eq!(slot_of(context(7, 0)), (7, 0));
     assert_eq!(slot_of(context(15, 3)), (15, 3));

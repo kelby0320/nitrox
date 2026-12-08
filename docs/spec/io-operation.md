@@ -79,7 +79,8 @@ by compile-time `offset_of!`/`size_of` asserts on both the kernel
   `InvalidArgument`. It covers the whole device, and a descriptor that seemed to
   cover less would promise something it does not do. It is not a zero-length
   transfer, so the pre-signalled no-op below does not apply to it. **Nor does a
-  `Rescan` or an `Eject`**, for the same reason.
+  `Rescan` or an `Eject`**, for the same reason, **nor a `Query`**, whose `length` bounds an answer
+  rather than a transfer: a zero-length one is refused like any buffer too small for its answer.
 - **`flags`** — per-operation modifiers. One is defined, **`IO_NOCACHE`** (`1 << 0`), on a
   file's `Read` or `Write` alone ([A file as the resource](#a-file-as-the-resource)); every other
   bit, and any bit on a device's request, returns `InvalidArgument`.
@@ -230,9 +231,11 @@ Char devices come in two flavours, and the difference is visible to a caller:
   exit or a close of the handle leaves, no handle to it can be made again. The device then
   delivers nothing into it, keeping its bytes for the next reader, and the next read takes its
   place. So a reader restarted is not refused until an event happens to complete the dead one's
-  read. An exit is reported to the parent before the dead process's handles close, so a holder
-  restarted at once may meet the old read for a moment: it retries a first read refused
-  `WouldBlock`.
+  read. A process ended by a fault, or by its last thread's own exit, is reported to its parent
+  before its handles close (one that calls `sys_process_exit` closes them first), so a holder
+  restarted at once may meet the old read for a moment. `input-server` asks a read refused
+  `WouldBlock` again for a second; `tty-server` does not yet (`tty-refused-read` in
+  `deferred-decisions.md`).
 
   **A USB input node whose device has departed** (Phase 6 Part C) answers a read with what its
   ring still holds — the releases its driver pushed for every key and button the device held —
@@ -244,12 +247,14 @@ Char devices come in two flavours, and the difference is visible to a caller:
 ### Net nodes
 
 *(Phase 8 Part A, 2026-12-08.)* A NIC's driver publishes a `Net` node, `DeviceClass` 3, whose
-registry kind is `Network` (9). **Its stream is records**, back to back: a 4-byte header, the
-payload's length (`u16`, little-endian), its kind (`u8`) and a flags byte of zero, then the payload
-(`libkern::net`):
+registry kind is `Network` (9). **Its stream is records**, back to back, every `u16` in them
+little-endian, and every offset below a `libkern::net` constant on both sides of the boundary:
+- **the header**, 4 bytes: the payload's length (`u16`, at 0), its kind (`u8`, at 2) and a flags
+  byte of zero (at 3), then the payload;
 - **a frame** (kind 0): an Ethernet frame without its FCS, 14 to 1,518 bytes;
-- **the state** (kind 1), 12 bytes: the MAC address, link up (`1`) or not, full duplex or not, the
-  speed in Mbit/s (`u16`), and the link's changes since bring-up (`u16`, wrapping).
+- **the state** (kind 1), 12 bytes: the MAC address (at 0), link up, `1`, or not (at 6), full duplex
+  or not (at 7), the speed in Mbit/s (`u16`, at 8), and the link's changes since bring-up (`u16`,
+  wrapping, at 10).
 
 **A read** takes at least 1,522 bytes, the longest record, or is refused `InvalidArgument`: a read
 floored to whole records must never come to nothing while a frame waits. It takes at most 64 KiB.
@@ -264,7 +269,7 @@ frame's, a flag set or a record cut short refuses it `InvalidArgument` at submis
 once, at submission**: what its writer changes after changes nothing sent. It completes, `result`
 all its bytes, once every frame is on the device's transmit ring. While the ring is full it waits;
 a write beside one waiting is refused `WouldBlock`, unless no one can collect that one, whose frames
-are then not sent.
+not yet on the ring are then not sent.
 
 **A `Query`** ([below](#ioopcode)) writes one state record, 16 bytes, at once.
 
@@ -420,10 +425,10 @@ buffer and no range, needs `WRITE`, and its PO completes, `result` `0`, once the
 
 **`Query`** *(Phase 8 Part A)* **writes what a device is now into the buffer, at once**, and its PO
 completes with the bytes written. Today a `Net` node answers it, with one state record ([Net
-nodes](#net-nodes)). `offset` is `0`. Refused at submission, with no PO: a buffer too small for the
-answer, 16 bytes for a `Net` node, `InvalidArgument`; a device with nothing to say, every other,
-`Unsupported`. **A general opcode, not a verb for one kind**: a disk or a keyboard may answer it
-later.
+nodes](#net-nodes)). `offset` and `flags` are `0`. Refused at submission, with no PO: a buffer too
+small for the answer, 16 bytes for a `Net` node, a zero-length one among them, `InvalidArgument`;
+a device with nothing to say, every other, `Unsupported`. **A general opcode, not a verb for one
+kind**: a disk or a keyboard may answer it later.
 
 ## Rights
 

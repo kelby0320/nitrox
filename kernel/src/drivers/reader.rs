@@ -40,7 +40,7 @@ impl ParkedRead {
 
     /// No one can collect it: its operation is held by this read alone, and stays so.
     pub fn abandoned(&self) -> bool {
-        self.po.is_only()
+        self.po.held_alone()
     }
 
     /// Its buffer, the offset in it, and the most it takes.
@@ -142,18 +142,18 @@ impl<R: Drain> Reader<R> {
         Some((read, n))
     }
 
-    /// The DPC's half for a reader that drains in place: lent a parked read someone can collect,
-    /// until [`Reader::owe`], or [`Reader::restore`] if it was given nothing.
-    pub fn lend_live(&mut self) -> Option<Loan<ParkedRead>> {
-        if self.ring.is_empty() || self.read.parked().is_some_and(ParkedRead::abandoned) {
-            return None;
+    /// **The DPC's half for a reader that drains in place**: `drain` fills the parked read, if
+    /// someone can collect it, and it is lent with the bytes, until [`Reader::owe`], only if it
+    /// was given some. A read is never lent with nothing to deliver, so an arrival finds it parked.
+    pub fn drain_parked(
+        &mut self,
+        drain: impl FnOnce(&mut R, &ParkedRead) -> usize,
+    ) -> Option<(Loan<ParkedRead>, usize)> {
+        let read = self.read.parked().filter(|r| !self.ring.is_empty() && !r.abandoned())?;
+        match drain(&mut self.ring, read) {
+            0 => None,
+            n => self.read.lend().map(|read| (read, n)),
         }
-        self.read.lend()
-    }
-
-    /// Park a lent read again that was given nothing: it waits as it did.
-    pub fn restore(&mut self, read: Loan<ParkedRead>) {
-        self.read.restore(read);
     }
 
     /// Hand a delivered read back for thread context to drop; done last, after use.
@@ -234,6 +234,20 @@ pub(crate) mod test_support {
     use std::time::Duration;
 
     type ReadFn<S> = fn(&S, &Ref<MemoryObject>, &Ref<PendingOperation>) -> Result<(), KError>;
+
+    /// **A driver's read beside one its reader let go of takes its place**, and is refused beside
+    /// one still held.
+    pub(crate) fn a_read_takes_the_place_of_an_abandoned_one<S>(state: S, read: ReadFn<S>, parked: fn(&S) -> bool) {
+        crate::mm::test_support::init_global_heap();
+        let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
+        let (gone, next) =
+            (Ref::new(PendingOperation::try_new().unwrap()), Ref::new(PendingOperation::try_new().unwrap()));
+        assert_eq!(read(&state, &buf, &gone), Ok(()), "the first reader's read parks");
+        assert_eq!(read(&state, &buf, &next), Err(KError::WouldBlock), "beside it while it is held");
+        drop(gone);
+        assert_eq!(read(&state, &buf, &next), Ok(()), "in its place once it is not");
+        assert!(parked(&state));
+    }
 
     pub(crate) fn a_read_waits_out_the_delivery_before_it<S: Send + Sync + 'static, T>(
         state: S,

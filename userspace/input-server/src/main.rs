@@ -21,7 +21,7 @@ use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering::Relaxed;
 use input_server::devices::{Arrival, Notice, Table, notice};
 use input_server::leaving::{Act, Leaving};
-use input_server::refused::{self, After, Refusals};
+use input_server::refused::{self, Next, Refusals, Submit};
 use input_server::{
     BATCH_MAX, Consumer, FRAME_MAX, MAX_DEVICES, MERGE_MAX, PER_DEVICE, batches, lights_request, merge,
 };
@@ -167,20 +167,21 @@ impl Device {
             offset: 0,
             length: (PER_DEVICE * INPUT_EVENT_LEN) as u64,
         };
-        match Op::submit(self.node.raw(), &io) {
+        let submit = match Op::submit(self.node.raw(), &io) {
             Ok(op) => {
                 self.op = Some(op);
-                self.refusals.clear();
+                Submit::Taken
             }
+            Err(e) if e.code() == KError::PeerClosed => Submit::PeerClosed,
+            Err(e) if e.code() == KError::WouldBlock => Submit::WouldBlock,
+            Err(_) => Submit::Failed,
+        };
+        match self.refusals.after(submit, now_ns().unwrap_or(0)) {
             // Its device has gone and its node has nothing left to read.
-            Err(e) if e.code() == KError::PeerClosed => self.peer_closed(),
-            // A dead holder's read, which the kernel takes over once its handles close.
-            Err(e) if e.code() == KError::WouldBlock && self.refusals.refused() == After::Retry => {}
+            Next::Closed => self.peer_closed(),
             // The device drops out of the wait set and may stop delivering; say so.
-            Err(_) => {
-                self.refusals.clear();
-                log::write(b"input-server: read submit FAILED -- device may stall\n");
-            }
+            Next::GiveUp | Next::Failed => log::write(b"input-server: read submit FAILED -- device may stall\n"),
+            Next::Wait | Next::Retry | Next::Quiet => {}
         }
     }
 

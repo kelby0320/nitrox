@@ -182,14 +182,14 @@ a held send's.
   read twice costs only the second wait: a lookup's handle is installed by the first read, and
   every later read reports the same handle. A second poll after `Ready` is an error and waits on
   nothing: the result, which may be a handle, is handed out once.
-- **`Drop`** closes the PO, **first waiting for an unfinished I/O**: nothing cancels one
-  (`io-cancel`), and the device may still be writing the buffer the dropped future borrowed,
-  which the caller would otherwise get back while it is written. A wait refused with
-  `OutOfMemory` (the PO's waiter queue full) is slept on and tried again; any other refusal is
+- **`Drop`** closes the PO, **first waiting for an unfinished I/O**: nothing cancels one that a
+  handle still names (`io-cancel`), and the device may still be writing the buffer the dropped
+  future borrowed, which the caller would otherwise get back while it is written. A wait refused
+  with `OutOfMemory` (the PO's waiter queue full) is slept on and tried again; any other refusal is
   for good. A lookup waits for nothing, since the kernel releases a lookup whose PO is closed
-  unread; but a wait that read the PO has installed its handle, so the drop polls once and
-  closes the handle a successful lookup reports. **An op that names no buffer**, a flush among
-  them, waits for nothing either, as it lends nothing.
+  unread; but a wait that read the PO has installed its handle, so the drop polls once and closes
+  the handle a successful lookup reports. **An op that names no buffer**, a flush among them, waits
+  for nothing either, as it lends nothing.
 - **`abandon(buffer)`** closes an unfinished I/O unwaited, taking the buffer it borrowed by value
   and closing it too: the kernel's operation holds its own references, so what it still touches
   is no one else's.

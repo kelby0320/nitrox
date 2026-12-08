@@ -474,7 +474,7 @@ that exists, handing each node to the owner of its class, is
 - `sys_device_map_mmio` / userspace drivers / IOMMU (with Tier 2).
 - ACPI `_PRT`-based interrupt routing (needs AML; AHCI takes MSI, with the
   IOAPIC-routed line as its fallback).
-- Device classes beyond `Block`, `Char` and `Other` (`Net`, …).
+- Device classes beyond `Block`, `Char`, `Net` and `Other`.
 
 ## Where to read more
 

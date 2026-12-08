@@ -227,9 +227,9 @@ impl ObjectRef {
         unsafe { self.header.as_ref() }
     }
 
-    /// **Whether this is the only reference**: no handle names the object and no one waits on it.
-    /// Both are made only from a reference someone holds, so a `true` stays `true`.
-    pub fn is_only(&self) -> bool {
+    /// Whether this is the object's only reference now. Racy for a type a [`Weak`] names, which
+    /// makes a reference from no reference; see `held_alone` for an operation.
+    pub(crate) fn refcount_is_one(&self) -> bool {
         self.header().refcount.load(Ordering::Acquire) == 1
     }
 
@@ -348,11 +348,6 @@ impl<T: KObject> Ref<T> {
     /// The object's pointer.
     pub fn as_ptr(&self) -> *mut T {
         self.object.header.as_ptr().cast()
-    }
-
-    /// Whether this is the object's only reference ([`ObjectRef::is_only`]).
-    pub fn is_only(&self) -> bool {
-        self.object.is_only()
     }
 }
 
