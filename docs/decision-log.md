@@ -40093,3 +40093,19 @@ Found on the way, and in the plan:
 - **The local QEMU is rebuilt with libslirp** (the maintainer's call), so every machine runs the
   gates on the same `user` network as CI's.
 - **The `pci` line ends with the revision**, so the laptop's own boot confirms its Realtek's.
+
+## 2026-12-08 — Phase 8 Part A.1: a node for a NIC
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § A.1, built on `phase-8/a-e1000e`.
+- **A `Net` node** (`DeviceClass` 3, kind `Network`) streams records: a frame, or the state with a
+  count of link changes. `drivers::net` is every NIC driver's, generic over its rings, so the
+  e1000 of A.2 plugs into a node already host-tested.
+- **No 64 KiB staging buffer, where the plan had one.** The review asked where a 64 KiB read is
+  staged, as a kernel stack is 16 KiB. A `MemoryObject`'s frames are written by atomic words with
+  no lock, so a read drains in place under the driver's lock, one record's bounce on the stack:
+  nothing to stage, and a read finding frames is served at once.
+- **`IoOpcode::Query`**, a device's state written at once, with `CharBackend::query`.
+- **A read or write no one can collect is taken over**, in the reader input nodes and the console
+  share as well: `ObjectRef::is_only`, a count read outside tests, stays true once true, as a
+  handle or a waiter's pin is made only from a reference someone holds. `input-server` asks a
+  refused read again a while, as an exit is reported before its handles close.
