@@ -39975,3 +39975,23 @@ segments may claim 16 MiB in all. A browser engine linked whole would likely pas
 image from the page cache, not dynamic linking, lifts them. The entry's triggers: a library of
 several MB that several programs link, memory pressure measured on the target, code loaded at run
 time, or software ported with shared libraries.
+
+## 2026-12-07 — Phase 7 Part H: Miri at the phase's end
+
+**Part H is done**: what Miri reports at Phase 7's end is triaged
+([`phase-7-portable-runtime.md`](planning/phase-7-portable-runtime.md) § Part H), on
+`phase-7/h-miri` from `main` at #485's merge, `0846d761`.
+
+- **The kernel and all thirty-four of the job's userspace targets** ran under Stacked Borrows, and
+  under Tree Borrows as well `libkern`, `libos` and the whole kernel, where the phase added
+  `unsafe`. **No undefined behaviour in either model**: 3,636 tests pass.
+- **CI's nightly kernel job failed twice since A.2 merged, on a test's own assumption**:
+  `word_waits` took `a`'s address plus four for a word with no waiter, and Miri lays locals out at
+  random. It now wakes a word of its own; 32 seeds pass, where two failed.
+- **The word table keeps a thread's address alone**, as it only compares it: the pointer it hands
+  back has no provenance, so Miri reports a follow, as a probe showed, where the cast let one pass.
+  The kernel's integer-to-pointer casts are at 41 sites, 38 at the phase's start: a user word's
+  load, a test's look at a frame, and an older thread deadline that A.3's tests now reach.
+- **The phase's `unsafe` that a host test reaches ran under both models**: `libos`'s detached
+  threads and thread-local blocks, and the kernel's read of a user word. The rest runs only on the
+  target.

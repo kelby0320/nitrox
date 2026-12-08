@@ -46,7 +46,7 @@ impl Word {
 }
 
 /// One thread's wait on a word, from its block to its wake or its own resumption. A `usize` keeps the
-/// table `Send`; the thread is only compared, never followed.
+/// table `Send`; the thread is only compared, never followed, so its address alone is kept.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Waiter {
     pid: u32,
@@ -78,13 +78,13 @@ impl WordWaiters {
 
     /// `thread` of process `pid` blocks on `word`.
     pub(super) fn add(&mut self, pid: u32, word: u64, thread: *const Thread) {
-        push_reserved(&mut self.list, Waiter { pid, word, thread: thread as usize }, "waits on words");
+        push_reserved(&mut self.list, Waiter { pid, word, thread: thread.addr() }, "waits on words");
         self.waits += 1;
     }
 
     /// Take `thread` out, if no wake has.
     pub(super) fn remove(&mut self, thread: *const Thread) {
-        if let Some(i) = self.list.iter().position(|w| w.thread == thread as usize) {
+        if let Some(i) = self.list.iter().position(|w| w.thread == thread.addr()) {
             self.list.remove(i);
         }
     }
@@ -92,7 +92,7 @@ impl WordWaiters {
     /// The first waiter on `pid`'s `word` at or past place `from`: its place, and its thread.
     fn next(&self, pid: u32, word: u64, from: usize) -> Option<(usize, *const Thread)> {
         let i = from + self.list.get(from..)?.iter().position(|w| (w.pid, w.word) == (pid, word))?;
-        Some((i, self.list[i].thread as *const Thread))
+        Some((i, core::ptr::without_provenance(self.list[i].thread)))
     }
 
     #[cfg(test)]

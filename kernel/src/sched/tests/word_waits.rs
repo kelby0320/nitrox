@@ -60,7 +60,8 @@ fn at(w: &AtomicU32) -> u64 {
 #[test]
 fn a_wake_takes_the_longest_waiting_on_its_word_in_its_process() {
     let mut st = state();
-    let (a, b) = (AtomicU32::new(5), AtomicU32::new(5));
+    // `none` is its own word: one past `a` may be `b`, as Miri lays locals out at random.
+    let (a, b, none) = (AtomicU32::new(5), AtomicU32::new(5), AtomicU32::new(5));
     let (on_a, on_b) = (word_at(&a, 5), word_at(&b, 5));
     let other_process = blocked_on(&mut st, (1, 8), &on_a, &[], u64::MAX);
     let first = blocked_on(&mut st, (2, 7), &on_a, &[], u64::MAX);
@@ -69,7 +70,7 @@ fn a_wake_takes_the_longest_waiting_on_its_word_in_its_process() {
     let third = blocked_on(&mut st, (5, 7), &on_a, &[], u64::MAX);
     assert_eq!(wake_word_in(&mut st, 7, at(&a), 0), 0, "a count of none");
     assert_eq!(wake_word_in(&mut st, 9, at(&a), 5), 0, "a process with no waiter");
-    assert_eq!(wake_word_in(&mut st, 7, at(&a) + 4, 5), 0, "a word with no waiter");
+    assert_eq!(wake_word_in(&mut st, 7, at(&none), 5), 0, "a word with no waiter");
     assert_eq!(st.blocked.len(), 5);
 
     assert_eq!(wake_word_in(&mut st, 7, at(&a), 2), 2);
