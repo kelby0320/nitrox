@@ -38,10 +38,14 @@ impl ParkedRead {
         ParkedRead { po: po.clone(), buffer: buffer.clone(), buf_offset, max_len }
     }
 
-    /// **No one can collect it**: its `PendingOperation` is held by this read alone, its reader's
-    /// process having exited or closed the handle, and no handle to it can be made again.
+    /// No one can collect it: its operation is held by this read alone, and stays so.
     pub fn abandoned(&self) -> bool {
         self.po.is_only()
+    }
+
+    /// Its buffer, the offset in it, and the most it takes.
+    pub fn target(&self) -> (&MemoryObject, u64, usize) {
+        (&self.buffer, self.buf_offset, self.max_len)
     }
 }
 
@@ -98,13 +102,15 @@ impl<R: Drain> Reader<R> {
     }
 
     /// **A read arriving**: drain whole records if the ring has any, else park the read `parked`
-    /// makes, once nothing is parked, lent or owed. **A parked read no one can collect is owed**
-    /// for thread context to drop, and the read asks again in its place: else a reader restarted
-    /// would be refused until an event completed the dead one's read.
+    /// makes, taking the place of one no one can collect: else a reader restarted would be
+    /// refused until an event completed the dead one's read.
     pub fn read_now(&mut self, out: &mut [u8], now_ns: u64, parked: impl FnOnce() -> ParkedRead) -> ReadNow {
-        if !self.ring.is_empty() {
-            ReadNow::Drained(self.ring.drain_into(out, now_ns))
-        } else if self.retired {
+        if !self.ring.is_empty() { ReadNow::Drained(self.ring.drain_into(out, now_ns)) } else { self.park(parked) }
+    }
+
+    /// [`read_now`](Self::read_now) without the drain, for a reader that drains in place.
+    pub fn park(&mut self, parked: impl FnOnce() -> ParkedRead) -> ReadNow {
+        if self.retired && self.ring.is_empty() {
             ReadNow::Gone
         } else if self.read.parked().is_some_and(ParkedRead::abandoned) {
             self.read.owe_parked();
@@ -124,8 +130,8 @@ impl<R: Drain> Reader<R> {
     }
 
     /// **The DPC's half**: lent the parked read if the ring has something for it, with what it
-    /// asked for drained into `scratch`, until [`Reader::owe`]. A read no one can collect is
-    /// passed over, and the events wait for the next reader.
+    /// asked for drained into `scratch`, until [`Reader::owe`]. One no one can collect is passed
+    /// over.
     pub fn take_ready(&mut self, scratch: &mut [u8], now_ns: u64) -> Option<(Loan<ParkedRead>, usize)> {
         if self.ring.is_empty() || self.read.parked().is_some_and(ParkedRead::abandoned) {
             return None;
@@ -134,6 +140,20 @@ impl<R: Drain> Reader<R> {
         let len = read.max_len.min(scratch.len());
         let n = self.ring.drain_into(&mut scratch[..len], now_ns);
         Some((read, n))
+    }
+
+    /// The DPC's half for a reader that drains in place: lent a parked read someone can collect,
+    /// until [`Reader::owe`], or [`Reader::restore`] if it was given nothing.
+    pub fn lend_live(&mut self) -> Option<Loan<ParkedRead>> {
+        if self.ring.is_empty() || self.read.parked().is_some_and(ParkedRead::abandoned) {
+            return None;
+        }
+        self.read.lend()
+    }
+
+    /// Park a lent read again that was given nothing: it waits as it did.
+    pub fn restore(&mut self, read: Loan<ParkedRead>) {
+        self.read.restore(read);
     }
 
     /// Hand a delivered read back for thread context to drop; done last, after use.
@@ -185,6 +205,11 @@ pub fn read_or_park(mut reclaim: impl FnMut(), mut attempt: impl FnMut() -> Read
 pub fn deliver(read: &ParkedRead, bytes: &[u8]) {
     read.buffer.copy_in(read.buf_offset as usize, bytes);
     crate::sched::complete_pending_op(&read.po, 0, bytes.len() as u64);
+}
+
+/// **Complete a read its device drained into in place** with the `n` bytes it wrote. No lock held.
+pub fn finish(read: &ParkedRead, n: usize) {
+    crate::sched::complete_pending_op(&read.po, 0, n as u64);
 }
 
 /// **Complete a parked read with `err`** and no bytes, for a device that has gone. No lock held.

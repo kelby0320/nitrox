@@ -52,7 +52,7 @@ pub const INIT_RIGHTS: Rights = Rights::WRITE.union(Rights::INSPECT);
 
 /// The power node's backend: no read, and a write that acts at once.
 pub const BACKEND: CharBackend =
-    CharBackend { submit_read: no_read, submit_write: None, ctx: core::ptr::null_mut(), act: Some(write) };
+    CharBackend { submit_read: no_read, submit_write: None, ctx: core::ptr::null_mut(), act: Some(write), query: None };
 
 fn no_read(_: &Ref<MemoryObject>, _: &Ref<PendingOperation>, _: u64, _: u64, _: u64, _: *mut ()) -> Result<(), KError> {
     Err(KError::Unsupported)

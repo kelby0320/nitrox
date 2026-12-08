@@ -40,6 +40,8 @@ pub enum DeviceKind {
     /// A USB device on a root port of the xHCI controller, its parent. `vendor` and `device`
     /// are its USB IDs, the class fields its class triple; `port` and `speed` say where it is.
     UsbDevice = 8,
+    /// A network interface: a `Net` node, a child of its PCI function.
+    Network = 9,
 }
 
 impl DeviceKind {
@@ -59,6 +61,7 @@ impl DeviceKind {
             6 => Self::Mouse,
             7 => Self::Console,
             8 => Self::UsbDevice,
+            9 => Self::Network,
             _ => Self::Unknown,
         }
     }
@@ -118,7 +121,7 @@ const _: () = assert!(offset_of!(RegistryHeader, generation) == 16);
 pub struct DeviceRecord {
     /// Its place in the table: `/dev/registry/<id>` is this node.
     pub id: u32,
-    /// Its `DeviceClass` discriminant: 0 other, 1 block, 2 char.
+    /// Its `DeviceClass` discriminant: 0 other, 1 block, 2 char, 3 net.
     pub class: u32,
     /// Its [`DeviceKind`] discriminant.
     pub kind: u32,

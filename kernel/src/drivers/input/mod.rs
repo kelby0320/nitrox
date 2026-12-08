@@ -110,12 +110,11 @@ mod tests {
     use crate::object::header::test_probe;
 
     std::thread_local! {
-        /// The readers' own holds on their reads' operations: each read here is a live reader's.
         static HELD: core::cell::RefCell<std::vec::Vec<Ref<PendingOperation>>> =
             const { core::cell::RefCell::new(std::vec::Vec::new()) };
     }
 
-    /// A live reader's read: the reader holds its operation until [`let_go`].
+    /// A live reader's read, its operation held until [`let_go`].
     fn read(max_len: usize) -> ParkedRead {
         let po = Ref::new(PendingOperation::try_new().unwrap());
         HELD.with(|held| held.borrow_mut().push(po.clone()));
@@ -123,14 +122,12 @@ mod tests {
         ParkedRead::new(&po, &buf, 0, max_len)
     }
 
-    /// A read whose reader has gone: its operation held by the read alone.
     fn abandoned_read(max_len: usize) -> ParkedRead {
         let po = Ref::new(PendingOperation::try_new().unwrap());
         let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
         ParkedRead::new(&po, &buf, 0, max_len)
     }
 
-    /// Every reader lets go of its operations, as an exiting process's handles close.
     fn let_go() {
         HELD.with(|held| held.borrow_mut().clear());
     }
@@ -270,8 +267,6 @@ mod tests {
         assert_eq!(test_probe::pending_op_destroys(), 1, "dropped by the reclaimer");
     }
 
-    /// **A read beside one no one can collect takes its place**, the old one owed to thread
-    /// context: a reader restarted is not refused until an event completes the dead one's read.
     #[test]
     fn a_read_beside_an_abandoned_read_takes_its_place() {
         init_global_heap();
@@ -291,7 +286,6 @@ mod tests {
         assert!(!r.borrow().read.parked().unwrap().abandoned(), "and the read parked is the live one");
     }
 
-    /// **The DPC delivers nothing into an abandoned read**: the events wait for the next reader.
     #[test]
     fn the_dpc_passes_over_an_abandoned_read() {
         init_global_heap();
@@ -306,8 +300,6 @@ mod tests {
         assert_eq!(InputEvent::read(&out).map(|e| e.code), Some(30));
     }
 
-    /// **A lent read whose reader goes is still delivered**: the DPC holds it, and no one else
-    /// drops it.
     #[test]
     fn a_read_abandoned_while_lent_is_delivered_and_owed() {
         init_global_heap();

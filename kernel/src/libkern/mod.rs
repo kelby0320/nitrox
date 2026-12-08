@@ -30,6 +30,7 @@ pub mod kstring;
 pub mod kvec;
 pub mod lockrank;
 pub mod memory;
+pub mod net;
 pub mod notification;
 pub mod pod;
 pub mod power;

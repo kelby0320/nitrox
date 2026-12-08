@@ -62,9 +62,29 @@ impl<T, const N: usize> Handoff<T, N> {
         })
     }
 
-    /// **Owe the first parked value to thread context** without lending it, for a value no one
-    /// will use again: thread context takes it with [`take_all`](Self::take_all) and drops it
-    /// outside the lock. Whether one was parked.
+    /// The first parked value, to change under the keeper's lock without lending it.
+    pub fn parked_mut(&mut self) -> Option<&mut T> {
+        self.slots.iter_mut().find_map(|s| match s {
+            Slot::Parked(value) => Some(value),
+            _ => None,
+        })
+    }
+
+    /// Park a loan again that was never used; one from elsewhere is leaked, as by `give_back`.
+    pub fn restore(&mut self, mut loan: Loan<T>) {
+        let value = loan.value.take();
+        let here = loan.from == self.address();
+        match self.slots.get_mut(loan.slot) {
+            Some(slot @ Slot::Lent) if here => *slot = value.map_or(Slot::Empty, Slot::Parked),
+            _ => {
+                core::mem::forget(value);
+                debug_assert!(false, "a loan restored where it was not lent");
+            }
+        }
+    }
+
+    /// Owe the first parked value, no one to use it again, for thread context to drop: whether
+    /// one was parked.
     pub fn owe_parked(&mut self) -> bool {
         let Some(slot) = self.slots.iter().position(|s| matches!(s, Slot::Parked(_))) else { return false };
         match core::mem::replace(&mut self.slots[slot], Slot::Empty) {

@@ -227,9 +227,8 @@ impl ObjectRef {
         unsafe { self.header.as_ref() }
     }
 
-    /// **Whether this is the object's only reference**: no handle names it and no one waits on
-    /// it. A handle or a waiter's pin is made only from a reference someone holds, so once this
-    /// is `true` it stays `true` while this reference lives.
+    /// **Whether this is the only reference**: no handle names the object and no one waits on it.
+    /// Both are made only from a reference someone holds, so a `true` stays `true`.
     pub fn is_only(&self) -> bool {
         self.header().refcount.load(Ordering::Acquire) == 1
     }

@@ -35,6 +35,8 @@ pub const IO_OPCODE_FLUSH: u32 = 2;
 pub const IO_OPCODE_RESCAN: u32 = 3;
 /// [`IoOpcode::Eject`]'s value.
 pub const IO_OPCODE_EJECT: u32 = 4;
+/// [`IoOpcode::Query`]'s value.
+pub const IO_OPCODE_QUERY: u32 = 5;
 
 /// **`IoOp::flags`: let the window's pages go once the op completes**, written back first if dirty:
 /// a file's `Read` or `Write`, and a copy's source too. A hint: they stay while anything uses them.
@@ -67,6 +69,9 @@ pub enum IoOpcode {
     /// `PeerClosed` until it is plugged in again. No buffer and no range, `WRITE` on the disk; a
     /// partition, and every disk but a USB one, answers `Unsupported`.
     Eject = IO_OPCODE_EJECT,
+    /// **What a device is now, written into the buffer at once**: a `Net` node's state record.
+    /// `READ` on the device, `MAP_WRITE` on the buffer, `offset` `0`.
+    Query = IO_OPCODE_QUERY,
 }
 
 impl IoOpcode {
@@ -78,6 +83,7 @@ impl IoOpcode {
             IO_OPCODE_FLUSH => Some(Self::Flush),
             IO_OPCODE_RESCAN => Some(Self::Rescan),
             IO_OPCODE_EJECT => Some(Self::Eject),
+            IO_OPCODE_QUERY => Some(Self::Query),
             _ => None,
         }
     }
@@ -106,6 +112,7 @@ mod tests {
         assert_eq!(IoOpcode::from_u32(2), Some(IoOpcode::Flush));
         assert_eq!(IoOpcode::from_u32(3), Some(IoOpcode::Rescan));
         assert_eq!(IoOpcode::from_u32(4), Some(IoOpcode::Eject));
-        assert_eq!(IoOpcode::from_u32(5), None, "the first value no opcode has");
+        assert_eq!(IoOpcode::from_u32(5), Some(IoOpcode::Query));
+        assert_eq!(IoOpcode::from_u32(6), None, "the first value no opcode has");
     }
 }

@@ -43,6 +43,8 @@ pub enum DeviceKind {
     /// and `device` are its USB IDs, its class fields its class triple, and its `port` and
     /// `speed` say where and how fast it is attached.
     UsbDevice = 8,
+    /// A network interface: a `Net` node, a child of its PCI function.
+    Network = 9,
 }
 
 impl DeviceKind {
@@ -63,6 +65,7 @@ impl DeviceKind {
             6 => Self::Mouse,
             7 => Self::Console,
             8 => Self::UsbDevice,
+            9 => Self::Network,
             _ => Self::Unknown,
         }
     }

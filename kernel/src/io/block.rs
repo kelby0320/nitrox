@@ -256,7 +256,7 @@ pub fn dispatch_block_irp(
         IoOpcode::Read => IrpOp::Read,
         IoOpcode::Write => IrpOp::Write,
         // Not transfers: `dispatch_block_control`.
-        IoOpcode::Flush | IoOpcode::Rescan | IoOpcode::Eject => return Err(KError::InvalidArgument),
+        IoOpcode::Flush | IoOpcode::Rescan | IoOpcode::Eject | IoOpcode::Query => return Err(KError::InvalidArgument),
     };
     let irp = Irp::new_block(
         op,
@@ -321,7 +321,9 @@ pub fn dispatch_block_irp_into_frames(
     let op = match opcode {
         IoOpcode::Read => IrpOp::Read,
         IoOpcode::Write => IrpOp::Write,
-        IoOpcode::Flush | IoOpcode::Rescan | IoOpcode::Eject => return Err(KError::InvalidArgument), // not transfers
+        IoOpcode::Flush | IoOpcode::Rescan | IoOpcode::Eject | IoOpcode::Query => {
+            return Err(KError::InvalidArgument); // not transfers
+        }
     };
     let irp = Irp::new_block(
         op,

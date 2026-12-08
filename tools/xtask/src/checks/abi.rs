@@ -119,6 +119,15 @@ const ABI_FAMILIES: &[AbiFamily] = &[
         one_sided: &[],
         closed: Some(""),
     },
+    // A `Net` node's records: the header, the kinds, the bounds, and the state's layout.
+    AbiFamily {
+        what: "network records",
+        kernel_file: "kernel/src/libkern/net.rs",
+        user_files: &["userspace/libkern/src/net.rs"],
+        shape: AbiShape::WireConst,
+        one_sided: &[],
+        closed: Some(""),
+    },
     // The `sys_io_submit` opcodes. The kernel
     // states each value once as an `IO_OPCODE_*` const and builds `IoOpcode` from them, so the
     // names pair with `libkern`'s; the other `u32` consts in `abi.rs` are never looked up.

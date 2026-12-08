@@ -7,6 +7,7 @@ pub mod console;
 pub mod gpt;
 pub mod hid;
 pub mod input;
+pub mod net;
 pub mod partitions;
 pub mod ps2;
 pub mod reader;

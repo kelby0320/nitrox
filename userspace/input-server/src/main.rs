@@ -119,7 +119,7 @@ struct Device {
     leaving: Leaving,
     /// Both its node and the manager have said it has gone: the serve loop retires its slot.
     retire_due: bool,
-    /// Its reads refused `WouldBlock` in a row: a dead holder's read, asked again a while.
+    /// Its reads refused `WouldBlock` in a row.
     refusals: Refusals,
 }
 
@@ -583,9 +583,8 @@ fn serve_loop(serve_end: &Endpoint, srv: &mut Server) -> ! {
                     watch(&mut set, &mut names, c, Waited::Consumer(slot));
                 }
             }
-            // Bounded only while something is owed or a refused read is to be asked again;
-            // otherwise an indefinite sleep. No clock means no deadline rather than one in the
-            // past, which would spin.
+            // Bounded only while something is owed or a refused read is to be asked again. No
+            // clock means no deadline rather than one in the past, which would spin.
             let retry = srv.devices.iter().flatten().any(|d| d.refusals.due());
             let bound = [owes_send(srv).then_some(FLUSH_INTERVAL_NS), retry.then_some(refused::RETRY_NS)];
             let deadline = match bound.into_iter().flatten().min().zip(now_ns()) {

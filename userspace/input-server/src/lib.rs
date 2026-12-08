@@ -298,11 +298,8 @@ pub mod leaving {
 }
 
 pub mod refused {
-    //! **A read refused `WouldBlock` is asked again**, a while. A node's one waiting read may be a
-    //! dead holder's: this server restarted, its last process's exit reported before that
-    //! process's handles closed. The kernel takes such a read over once no one holds it
-    //! (`io-operation.md` § *Byte-stream and record-stream char devices*), so a refusal at a
-    //! restart ends within moments; one that does not is given up and said.
+    //! **A read refused `WouldBlock` is asked again**, a while: at a restart it may meet a dead
+    //! holder's read, which the kernel takes over once that holder's handles close.
 
     /// How long a refused read waits before it is asked again.
     pub const RETRY_NS: u64 = 10_000_000;
@@ -318,7 +315,7 @@ pub mod refused {
     pub enum After {
         /// Ask again in [`RETRY_NS`].
         Retry,
-        /// Stop asking, and say so: it was refused [`RETRIES`] times.
+        /// Stop asking, and say so.
         GiveUp,
     }
 
@@ -334,12 +331,12 @@ pub mod refused {
             }
         }
 
-        /// A read was taken, or failed some other way: nothing to ask again.
+        /// Nothing to ask again.
         pub fn clear(&mut self) {
             self.0 = 0;
         }
 
-        /// Whether a read is to be asked again: the wait is bounded by [`RETRY_NS`] while it is.
+        /// Whether a read is to be asked again.
         pub fn due(self) -> bool {
             self.0 > 0
         }
