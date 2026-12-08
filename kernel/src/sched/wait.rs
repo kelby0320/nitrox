@@ -17,7 +17,12 @@ pub(super) fn make_runnable(g: &mut SchedState, thread: *const Thread) -> bool {
 
 /// Take `thread` out of `blocked`, or `None` if it is not there. Only compared, never followed.
 pub(super) fn take_blocked(g: &mut SchedState, thread: *const Thread) -> Option<Ref<Thread>> {
-    let i = g.blocked.iter().position(|r| core::ptr::eq(&**r, thread))?;
+    take_blocked_at(g, thread.addr())
+}
+
+/// [`take_blocked`] of the thread at address `thread`.
+pub(super) fn take_blocked_at(g: &mut SchedState, thread: usize) -> Option<Ref<Thread>> {
+    let i = g.blocked.iter().position(|r| core::ptr::from_ref::<Thread>(r).addr() == thread)?;
     Some(g.blocked.remove(i))
 }
 

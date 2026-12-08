@@ -60,7 +60,8 @@ fn at(w: &AtomicU32) -> u64 {
 #[test]
 fn a_wake_takes_the_longest_waiting_on_its_word_in_its_process() {
     let mut st = state();
-    let (a, b) = (AtomicU32::new(5), AtomicU32::new(5));
+    // `none` is its own word: one past `a` may be `b`, as Miri lays locals out at random.
+    let (a, b, none) = (AtomicU32::new(5), AtomicU32::new(5), AtomicU32::new(5));
     let (on_a, on_b) = (word_at(&a, 5), word_at(&b, 5));
     let other_process = blocked_on(&mut st, (1, 8), &on_a, &[], u64::MAX);
     let first = blocked_on(&mut st, (2, 7), &on_a, &[], u64::MAX);
@@ -69,7 +70,7 @@ fn a_wake_takes_the_longest_waiting_on_its_word_in_its_process() {
     let third = blocked_on(&mut st, (5, 7), &on_a, &[], u64::MAX);
     assert_eq!(wake_word_in(&mut st, 7, at(&a), 0), 0, "a count of none");
     assert_eq!(wake_word_in(&mut st, 9, at(&a), 5), 0, "a process with no waiter");
-    assert_eq!(wake_word_in(&mut st, 7, at(&a) + 4, 5), 0, "a word with no waiter");
+    assert_eq!(wake_word_in(&mut st, 7, at(&none), 5), 0, "a word with no waiter");
     assert_eq!(st.blocked.len(), 5);
 
     assert_eq!(wake_word_in(&mut st, 7, at(&a), 2), 2);
@@ -107,6 +108,21 @@ fn a_wake_after_the_deadline_goes_to_the_next_waiter() {
     fire_expired_deadlines(&mut st, 2_000);
     assert_eq!(wake_word_in(&mut st, 7, at(&a), 1), 0);
     assert!(matches!(answer(&mut st, &timed, &w, &[]), WaitResult::TimedOut));
+    assert_eq!(st.words.len(), 0);
+}
+
+/// **A thread that times out takes its own entry out**, not one that blocked before it.
+#[test]
+fn a_timed_out_wait_takes_out_only_its_own_entry() {
+    let mut st = state();
+    let a = AtomicU32::new(5);
+    let w = word_at(&a, 5);
+    let patient = blocked_on(&mut st, (1, 7), &w, &[], u64::MAX);
+    let timed = blocked_on(&mut st, (2, 7), &w, &[], 1_000);
+    fire_expired_deadlines(&mut st, 1_000);
+    assert!(matches!(answer(&mut st, &timed, &w, &[]), WaitResult::TimedOut));
+    assert_eq!(wake_word_in(&mut st, 7, at(&a), 1), 1, "the patient thread is still waiting");
+    assert!(woken(&answer(&mut st, &patient, &w, &[])));
     assert_eq!(st.words.len(), 0);
 }
 

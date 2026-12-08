@@ -7,7 +7,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
 Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built; C 2026-12-03; D.1 to D.5
-and D.6 2026-12-04, so Part D is built; E 2026-12-04; F 2026-12-07.**
+and D.6 2026-12-04, so Part D is built; E 2026-12-04; F 2026-12-07; G deferred 2026-12-07; H's
+Miri run triaged 2026-12-07.**
 
 ---
 
@@ -458,6 +459,10 @@ session's and application's from named members. The maintainer's call:
 
 ## Part G — Dynamic linking (may be deferred)
 
+**Deferred 2026-12-07** (the maintainer's call): measured, it would share 0.6 MB of toolkit code on
+a 256 MB machine, for a kernel change, a userspace `ld.so` and a `/lib`. Its entry in
+`deferred-decisions.md` holds the measurements and the triggers; the sub-parts below stay its shape.
+
 - **G.1 The kernel** accepts `ET_DYN` and `PT_INTERP`: it maps the interpreter at a random base
   and enters it.
 - **G.2 A userspace `ld.so`** maps segments over file-backed memory, walks the dependency graph,
@@ -473,6 +478,42 @@ session's and application's from named members. The maintainer's call:
 
 Over the job's targets the phase changes, the kernel's among them; Tree Borrows over the `unsafe`
 added. The ported crates are not in the job: their `unsafe` is theirs.
+
+**Run 2026-12-07, at `82b74fc3`**: the kernel and all thirty-four of the job's userspace targets
+under Stacked Borrows through `cargo xtask miri`, side by side: the kernel in 95 minutes, the
+thirty-four in 110. Under Tree Borrows as well, the code the phase added `unsafe` to: `libkern`
+and `libos` whole, and the kernel's tests of the scheduler, the syscalls, `mm`'s address spaces,
+user access and ELF loader, the kernel server and `arch`, 415 tests in 45 minutes. The whole kernel
+also ran under Tree Borrows, in 171 minutes. All three kernel runs came before the word table's
+change below; the scheduler's tests ran under both models after it.
+- **The targets the phase changed**, measured from #470's merge, `7713078f`: the kernel and thirteen
+  of the job's userspace targets, `libkern`, `libos`, `librsproto`, `libstream`, `libfs`,
+  `libfsserver`, `libsession`, `libviews`, `libinput`, `view-broker`, `compositor`, `coreutils`
+  and `nxsh`, each in code. The rest changed only in their build configuration, as B.2 moved the
+  link into the target's spec.
+- **No undefined behaviour in either model.** 3,636 tests pass, the kernel's 1,401 and userspace's
+  2,235. 24 are ignored with their reasons, one new in the phase: `libos`'s 256 MiB mapping, which
+  the model zeroes.
+- **One test's own fault, fixed.** `word_waits`' "a word with no waiter" woke `a`'s address plus
+  four, which Miri, laying locals out at random, sometimes made `b`'s. It failed CI's nightly kernel
+  job on 2026-12-03 and 2026-12-06, two of the five runs since A.2 merged (#475), and seeds 8 and
+  28 of 32 here. It now wakes a word of its own, and all 32 seeds pass.
+- **The kernel's integer-to-pointer casts are at 41 sites, 38 at the phase's start**; the runs
+  found 42, the word table's among them. Two of the new are addresses that are integers by nature:
+  a user word's load, and a test's look at a mapped frame. One is `timers.rs`'s thread deadline,
+  older, which A.3's tests now reach. Each of the 41 is followed. The word table's thread is only
+  compared, never followed: the table now keeps the address alone, through to the compare, so a
+  follow does not compile, where the cast let one pass. `libos`'s are addresses a syscall hands
+  over as integers: a mapping, a thread's start block, and a program's thread-local template.
+- **The phase's `unsafe` that a host test reaches ran under both models**: `libos`'s detached
+  threads and thread-local blocks, through its model, and the kernel's read of a user word, whose
+  host arm is an atomic load. The rest is the target's: the kernel's `FSGSBASE` and `FS`-base
+  writes, `libkern`'s and `libos`'s syscalls, and the entry points of `coreutils`' programs, which
+  the job's `--lib` does not build.
+- **Not run**, as the job leaves them out: the ported crates and our `std` patch, which build for
+  the target alone, and `test-harness`, a boot's.
+
+Part H's condition is met: what Miri reports at the phase's end is triaged.
 
 ---
 
