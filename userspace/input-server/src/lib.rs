@@ -297,6 +297,55 @@ pub mod leaving {
     }
 }
 
+pub mod refused {
+    //! **A read refused `WouldBlock` is asked again**, a while. A node's one waiting read may be a
+    //! dead holder's: this server restarted, its last process's exit reported before that
+    //! process's handles closed. The kernel takes such a read over once no one holds it
+    //! (`io-operation.md` § *Byte-stream and record-stream char devices*), so a refusal at a
+    //! restart ends within moments; one that does not is given up and said.
+
+    /// How long a refused read waits before it is asked again.
+    pub const RETRY_NS: u64 = 10_000_000;
+    /// How many times it is asked: a second, for a dead holder's handles to close.
+    pub const RETRIES: u32 = 100;
+
+    /// A device's refused reads in a row.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+    pub struct Refusals(u32);
+
+    /// What to do after a refusal.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum After {
+        /// Ask again in [`RETRY_NS`].
+        Retry,
+        /// Stop asking, and say so: it was refused [`RETRIES`] times.
+        GiveUp,
+    }
+
+    impl Refusals {
+        /// A read was refused `WouldBlock`.
+        pub fn refused(&mut self) -> After {
+            if self.0 < RETRIES {
+                self.0 += 1;
+                After::Retry
+            } else {
+                self.0 = 0;
+                After::GiveUp
+            }
+        }
+
+        /// A read was taken, or failed some other way: nothing to ask again.
+        pub fn clear(&mut self) {
+            self.0 = 0;
+        }
+
+        /// Whether a read is to be asked again: the wait is bounded by [`RETRY_NS`] while it is.
+        pub fn due(self) -> bool {
+            self.0 > 0
+        }
+    }
+}
+
 pub mod devices {
     //! The devices the manager hands over (`docs/spec/rsproto-devices-ops.md`): what each
     //! message is, and which slot each device holds. A slot is where a device lives in `main.rs`
@@ -412,6 +461,28 @@ pub mod devices {
         pub fn is_empty(&self) -> bool {
             self.len() == 0
         }
+    }
+}
+
+#[cfg(test)]
+mod refused_tests {
+    use super::refused::{After, RETRIES, Refusals};
+
+    /// **A refusal is asked again until the dead holder's read is taken over**, and a refusal that
+    /// lasts is given up rather than asked for ever.
+    #[test]
+    fn a_refused_read_is_asked_again_a_while_then_given_up() {
+        let mut r = Refusals::default();
+        assert!(!r.due(), "nothing refused, nothing to ask again");
+        for _ in 0..RETRIES {
+            assert_eq!(r.refused(), After::Retry);
+            assert!(r.due());
+        }
+        assert_eq!(r.refused(), After::GiveUp, "the hundred-and-first");
+        assert!(!r.due(), "given up: the wait is unbounded again");
+        assert_eq!(r.refused(), After::Retry, "a later refusal starts over");
+        r.clear();
+        assert!(!r.due(), "a read taken ends the retries");
     }
 }
 
