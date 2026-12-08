@@ -126,7 +126,7 @@ added to `libkern` alone, which is why the kernel is the canonical side.
   Resource servers map their internal error types onto this set — see `kerror` in
   `userspace/libfsserver/src/serve.rs`, both filesystem servers' mapping.
 - **`libos::ErrorKind`.** A coarse classification over these, named to match
-  `std::io::ErrorKind` so a future `std` facade maps straight onto it.
+  `std::io::ErrorKind`, onto which our `std` maps it straight (`decode_error_kind`).
 
 ## Where to read more
 

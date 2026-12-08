@@ -2,13 +2,13 @@
 
 Part of the [Nitrox Implementation Plan index](implementation-plan.md), which holds the
 current status, the full phase list, and the cross-cutting workstreams. This phase is
-**planned, not built** — nothing below describes current behaviour.
+**complete**; as a plan, nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-11-24, on `main` at #470's merge (`7713078f`):
 eight parts, A–H, a PR each; A.1 built 2026-11-30, A.2 2026-12-01, A.3 and A.4 2026-12-02, so
 Part A is built; B.1 2026-12-02, B.2 and B.3 2026-12-03, so Part B is built; C 2026-12-03; D.1 to D.5
 and D.6 2026-12-04, so Part D is built; E 2026-12-04; F 2026-12-07; G deferred 2026-12-07; H's
-Miri run triaged 2026-12-07.**
+Miri run triaged 2026-12-07; the Definition of Done checked 2026-12-08 — Phase 7 complete.**
 
 ---
 
@@ -536,3 +536,23 @@ Part H's condition is met: what Miri reports at the phase's end is triaged.
   when it is asked to.
 - **Dynamic linking** built, or deferred with its entry (the maintainer's call).
 - **Miri at the phase's end** triaged.
+
+### Checked 2026-12-08
+
+On `main` at #486's merge (`85f35318`), each item by the gate that holds it, run under KVM: all met.
+- **ripgrep**: met, as the maintainer's call of Part F has it. `test-interactive`'s `rg` steps pass,
+  and `--debug` says it walked on 4 threads. ripgrep's own source is as published; one of its 37
+  crates, `ignore`, carries `ports/ripgrep/ignore.diff`, two stubs given `walkdir`'s bodies.
+- **`std`'s areas**: met. `test-qemu` boots four CPUs, and boot-probe passes a check for each:
+  `std-files` for `fs`; `std-stdin` for `io`, fed and at a terminal; `std-threads` for `thread`
+  and `sync`, whose threads waited in the kernel 4,522 times and were woken 4,521, each past the
+  floor of 1,000; `std-env`; `std-clock` for `time`; and `std-process` for `process`, its
+  children fed, read and waited on, two at once, and asked to stop with it.
+- **Pipes, and a stop**: met. Bytes into a typed stage and out of one, at nxsh's prompt in
+  `test-qemu` (`std-filter a b c | count`, `open … | std-filter`, `std-filter a b | std-filter`) and
+  through `rg` in `test-interactive` (`list … | rg -F .1.md -`, `rg … | count`). A `std` program
+  asked to stop by its parent stops, `Ctrl-C` stops `std-child` at nxsh's prompt, and stops `rg`
+  mid-search.
+- **Dynamic linking**: deferred, the maintainer's call, with its entry and triggers in
+  `deferred-decisions.md`.
+- **Miri**: triaged, Part H above.

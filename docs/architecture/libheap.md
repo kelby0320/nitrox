@@ -41,9 +41,9 @@ syscalls, which are solid.
 2. **Grow on demand.** No fixed arena size baked in; the heap requests more backing
    memory from the kernel as needed.
 3. **Std-port-ready (the engine/registration split).** The allocator *engine* is
-   decoupled from the `#[global_allocator]` static that registers it, so a future
-   `std` port's `std::sys::alloc` can forward to the same engine instead of fighting
-   it for the single global-allocator slot. See "The std-port seam" below.
+   decoupled from the `#[global_allocator]` static that registers it, so our `std`'s
+   `std::sys::alloc` forwards to the same engine instead of fighting it for the single
+   global-allocator slot. See "The std-port seam" below.
 4. **Host-testable.** The freelist/size-class logic is exercised by host unit tests
    through an abstract backing source, with no kernel runtime — matching the project
    rule and init's bump-math precedent.
@@ -107,8 +107,8 @@ must stay std-portable, so a literal code share would couple the two wrongly.
 
 ## The std-port seam (engine ↔ registration split)
 
-To keep a future `std` port clean (see `docs/architecture/overview.md` and the
-2026-07-13 decision-log entry on deferring std), libheap is two layers:
+So that `std` could take it without a second allocator (see `docs/architecture/overview.md`
+and the 2026-07-13 decision-log entry on deferring std), libheap is two layers:
 
 ```rust
 // The engine: a reusable, thread-safe allocator. malloc-shaped; no global state
@@ -125,20 +125,17 @@ pub struct Heap;
 unsafe impl GlobalAlloc for Heap { /* forwards to the global HeapEngine */ }
 ```
 
-`#![no_std]` userspace registers `#[global_allocator] static A: Heap = Heap;`. When
-`std` eventually lands, `std::sys::alloc` for the `nitrox` target forwards to the
-same `HeapEngine` (std may own the `#[global_allocator]` slot and route its `System`
-allocator through the engine, or we register the engine and std routes to it) — no
-rewrite, no two-allocators-fighting-for-the-slot. **This split is the whole reason
-libheap is not simply an `impl GlobalAlloc`.**
+`#![no_std]` userspace registers `#[global_allocator] static A: Heap = Heap;`. A
+ported program's `System` allocator, our `std`'s `sys::alloc`, calls the same `Heap`
+([toolchain.md](toolchain.md)): no rewrite, no two allocators fighting for the slot.
+**This split is the whole reason libheap is not simply an `impl GlobalAlloc`.**
 
 ## Concurrency, reentrancy, initialization
 
 - **Locking.** The engine's arena list + freelists are guarded by a CAS-based
-  spinlock. Userspace today is single-threaded per process and Nitrox has **no
-  signals** (so no async reentry into an interrupted `malloc`), meaning the lock is
-  uncontended now — but it is a *real* lock so that future std OS-threads are correct
-  without a redesign.
+  spinlock, which a process's threads contend, `std`'s among them. It spins and never
+  sleeps, kept so when `std`'s threads came, as their gate passed with it as it is.
+  Nitrox has **no signals**, so nothing reenters an interrupted `malloc`.
 - **No self-reentrancy.** Growing the heap (create + map a new `MemoryObject`) must
   not allocate through libheap. The grow path uses only stack locals and syscalls;
   arena metadata is stored in-arena. This invariant is load-bearing — a heap-growth
@@ -201,10 +198,9 @@ pub trait ArenaSource {
 
 ## Panic strategy
 
-libheap is written **abort-only** (`panic = "abort"`), and the project intends to
-keep `panic = "abort"` even after a future `std` port (a supported std config), so
-the lock-holding paths never need retroactive unwind-safety. See the std-port
-conflict notes in `overview.md`.
+libheap is written **abort-only** (`panic = "abort"`), and our `std`'s panics abort
+too (a supported std config), so the lock-holding paths never need unwind-safety. See
+the std-port conflict notes in `overview.md`.
 
 ## ABI and dependencies
 
