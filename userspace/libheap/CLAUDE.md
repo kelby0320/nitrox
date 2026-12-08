@@ -15,8 +15,8 @@ init's fixed bump arena (slice 4). Full design: `docs/architecture/libheap.md`.
   engine is host-tested with a `std`-backed `ArenaSource`.
 - **`core` + `libkern` only. No `alloc`** — libheap *provides* alloc's backing, so it
   must not use it. **No external crates** (same rule as the kernel/libkern).
-- **Stable Rust only.** `panic = "abort"` (workspace profile); this stays true across a
-  future std port, so no unwind-safety obligations.
+- **Stable Rust only.** `panic = "abort"` (workspace profile), as under our `std`, whose
+  panics abort too, so no unwind-safety obligations.
 
 ## Layering
 

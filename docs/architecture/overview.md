@@ -1,11 +1,11 @@
 # Nitrox — Architecture Overview
 
-**Status:** Phases 0–6 complete (Phase 6 closed 2026-10-13) — the kernel, capability
-substrate, boot to userspace, the service ecosystem, **a usable windowed desktop**, bare metal and
-USB are all built and running. A release image boots to a graphical greeter, under QEMU and on the
-target laptop from its own disk; a login starts a session with
-a compositor, a shared toolkit, and three applications (`nxterm`, `nxfiles`, `nxedit`). The
-typed shell is built through Milestone 5 and the display arm through Milestone 15.
+**Status:** Phases 0–7 complete (Phase 7 closed 2026-12-08) — the kernel, capability
+substrate, boot to userspace, the service ecosystem, **a usable windowed desktop**, bare metal,
+USB and Rust's `std` are all built and running. A release image boots to a graphical greeter,
+under QEMU and on the target laptop from its own disk; a login starts a session with a compositor,
+a shared toolkit, and three applications (`nxterm`, `nxfiles`, `nxedit`). The typed shell is
+built through Milestone 5 and the display arm through Milestone 15.
 
 The sections below describing the display server, compositor and windowing **are no longer
 forward-looking** — an earlier version of this line said they were, and it stayed that way for
@@ -22,8 +22,13 @@ v2, and `ui-composition-model.md`'s ports are unscheduled — which is the patte
 boot or after it, on the target laptop as under QEMU. See [`usb.md`](usb.md). Before it came
 bare metal (Phase 5, [`phase-5-bare-metal.md`](../planning/phase-5-bare-metal.md)), the desktop
 refresh, and administration ([`administration.md`](../planning/administration.md)), whose Part B
-built the [device manager](device-manager.md). **The work before Phase 7 is current**
+built the [device manager](device-manager.md). The work before Phase 7 came after it
 ([`pre-phase-7.md`](../planning/pre-phase-7.md)).
+
+**Phase 7 — the portable runtime — is complete** (2026-12-08): programs that use Rust's `std`, ours,
+run on Nitrox, built from their published source; ripgrep is `/bin/rg`, and the shell pipes their
+bytes to and from its typed stages. See [`toolchain.md`](toolchain.md). Networking is next
+([`phase-8-networking.md`](../planning/phase-8-networking.md)).
 
 **Re-checked 2026-09-10: the Status line, the division-of-the-system diagram, the runtime-library
 list, and the phase pointers.** Named rather than left as an unqualified "Verified", because an
@@ -245,15 +250,15 @@ each crate's own `CLAUDE.md` its constraints.
 Each has (or will have) a design doc under `docs/architecture/`, sliced in just-in-time as the
 crate is built:
 
-- **libkern**: raw syscall wrappers, `#![no_std]`, no `alloc`. ABI types and unsafe `extern` declarations. Its calls are made by `libos`, which the libraries, the servers and the supervisors, `init` among them, reach the kernel through, and directly only by `eshell` and `libheap`, by choice, and the crates pre-Phase-7 Part E has still to move (`tools/xtask/raw-syscalls.toml`).
+- **libkern**: raw syscall wrappers, `#![no_std]`, no `alloc`. ABI types and unsafe `extern` declarations. Its calls are made by `libos`, which the libraries, the servers and the supervisors, `init` among them, reach the kernel through, and directly only by `eshell` and `libheap`, by choice, and the test harness's refusals, each a call that passes what a safe wrapper cannot (`tools/xtask/raw-syscalls.toml`).
 - **libheap**: the freeing userspace heap — the `#[global_allocator]` backing `alloc`. `#![no_std]`, no `alloc` (it provides it). See [libheap.md](libheap.md).
-- **libos**: typed `Handle<T, M>`, async executor built on `sys_wait`, and the type-system enforcement of access modes. In-process concurrency is `async` tasks on the single-threaded executor; a small `block_on` covers sequential callers. (Real OS threads — `std::thread` semantics — wait on the deferred kernel TLS/FPU work and land only when a workload needs multicore *within* a process.)
+- **libos**: typed `Handle<T, M>`, async executor built on `sys_wait`, and the type-system enforcement of access modes. In-process concurrency is `async` tasks on the single-threaded executor; a small `block_on` covers sequential callers. A process may also run threads (`libos::thread`), which `std::thread` is built on.
 - **libstream**: typed structured I/O, `#[derive(TypedRecord)]` procedural macro for automatic schema derivation, table reading and writing.
 - **librsproto**: the resource server wire protocol — message envelope, version negotiation, operation dispatch.
 
 There is deliberately **no `librt` / green-thread crate.** A Go-style fiber scheduler was considered and rejected: it adds no concurrency the `async` executor doesn't already provide (both multiplex over `sys_wait`), only a blocking-style syntax, while introducing a second non-standard concurrency runtime that fights a future `std` the same way `async` does (`thread_local!`, `std::sync`) with no upside — and Rust itself removed green threads pre-1.0 for these reasons. See the decision log (2026-07-13).
 
-A future `std` port will eventually provide `std::fs`, `std::thread`, `std::net` over the native handle-based interface, enabling the broader Rust ecosystem — and it is [Phase 7](../planning/phase-7-portable-runtime.md). It is built **on top of** these libraries, not as a separate reimplementation: only std's per-OS platform layer (`std::sys`) is written for Nitrox, and it forwards to the native stack. The libraries sort by how they relate to that port — some **feed the pal** (survive *below* std: libkern's syscall floor, libheap's allocator engine, libos's wait/notification plumbing), and some **provide what std never will** (survive *beside* std: libos's async runtime, libstream's typed I/O, librsproto). A crate that does neither — that std simply supersedes — is a stopgap and is not built as a durable library (this is why there is no standalone sync-wrapper crate: that role is `std::io`). Beyond the POSIX-semantics mismatch (ambient authority, synchronous I/O, signals), the port's main structural task is that `std` wants to *own* the process singletons — the global allocator, the entry point, the panic runtime, and TLS — which the native libraries also provide; the libraries are therefore built so those singletons are **swappable engines `std::sys` can adopt** rather than hard-wired statics (e.g. libheap's engine/registration split). The panic strategy stays `panic = "abort"` across the port.
+Our `std` provides `std::fs`, `std::thread`, `std::process` and the rest over the native handle-based interface, so programs from the broader Rust ecosystem build for Nitrox ([toolchain.md](toolchain.md)); `std::net` answers `Unsupported` until [Phase 8](../planning/phase-8-networking.md). It is built **on top of** these libraries, not as a separate reimplementation: only std's per-OS platform layer (`std::sys`) is written for Nitrox, and it forwards to the native stack. The libraries sort by how they relate to that port — some **feed the pal** (survive *below* std: libkern's syscall floor, libheap's allocator engine, libos's wait/notification plumbing), and some **provide what std never will** (survive *beside* std: libos's async runtime, libstream's typed I/O, librsproto). A crate that does neither — that std simply supersedes — is a stopgap and is not built as a durable library (this is why there is no standalone sync-wrapper crate: that role is `std::io`). Beyond the POSIX-semantics mismatch (ambient authority, synchronous I/O, signals), the port's main structural task is that `std` wants to *own* the process singletons — the global allocator, the entry point, the panic runtime, and TLS — which the native libraries also provide; the libraries are therefore built so those singletons are **swappable engines `std::sys` can adopt** rather than hard-wired statics (e.g. libheap's engine/registration split). The panic strategy stays `panic = "abort"` across the port.
 
 See: [libos](libos.md), [libheap](libheap.md). (`libstream` and `librsproto` do not yet have
 their own architecture docs; `librsproto`'s contracts are the `rsproto-*` specs.)

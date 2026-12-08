@@ -23,28 +23,29 @@ BSDs. aarch64 is designed in through the kernel's architecture layer, and not ye
 
 ## Where it stands
 
-**Pre-v0.1.** Phases 0–6 are built:
+**Pre-v0.1.** Phases 0–7 are built:
 - the kernel and its capability substrate;
 - the services;
 - a windowed desktop, with a graphical greeter, a compositor, a terminal, a file manager and an
   editor;
 - ext4 and FAT, read and written, each by a server of its own;
 - bare metal: the target laptop boots from its own disk, installed from a live USB stick;
-- USB keyboards, mice and sticks.
+- USB keyboards, mice and sticks;
+- Rust's `std`, on which programs built from their published source run: ripgrep is `/bin/rg`.
 
 The system call ABI, the wire formats and the kernel's internals are not yet stable. The plan is in
-[`implementation-plan.md`](docs/planning/implementation-plan.md): the work before Phase 7, then a
-port of Rust's `std`, networking, and a browser.
+[`implementation-plan.md`](docs/planning/implementation-plan.md): networking, then a browser.
 
 ## Building it
 
 It builds on a Linux host. The package names below are Debian's and Ubuntu's.
 
 **Rust, by [rustup](https://rustup.rs).** The kernel and the tools build on an exact stable;
-userspace builds on an exact nightly, used only to rebuild `core` and `alloc` for its hard-float
-target (`-Z build-std`), never for a nightly language feature. Each is pinned in a
-`rust-toolchain.toml`, and `rustup toolchain install`, run once in the repository's root and once
-in `userspace/`, installs the one pinned there.
+userspace builds on an exact nightly, used only to rebuild the standard library for its hard-float
+target (`-Z build-std`), `core` and `alloc`, and `std`, patched, for the programs ported to it;
+never for a nightly language feature. Each is pinned in a `rust-toolchain.toml`, and `rustup
+toolchain install`, run once in the repository's root and once in `userspace/`, installs the one
+pinned there. An image's first build fetches ripgrep and its crates from crates.io.
 
 **The image tools and QEMU**, as CI installs them:
 

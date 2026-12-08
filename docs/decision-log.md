@@ -39998,3 +39998,27 @@ time, or software ported with shared libraries.
 - **The phase's `unsafe` that a host test reaches ran under both models**: `libos`'s detached
   threads and thread-local blocks, and the kernel's read of a user word. The rest runs only on the
   target.
+
+## 2026-12-08 — Phase 7 complete: the Definition of Done checked
+
+#486 merged. [`phase-7-portable-runtime.md`](planning/phase-7-portable-runtime.md) § Definition of
+Done, checked against `main` at #486's merge, `85f35318` (§ Checked 2026-12-08), each item by the
+gate that holds it, `test-qemu` and `test-interactive` under KVM: all met.
+
+- **ripgrep 16.0.0 runs**, in `test-interactive`, and walks `/system/manual` on 4 threads by its
+  own `--debug`. "Built unmodified" holds as Part F's call has it: ripgrep's source as published,
+  and one of its crates, `ignore`, patched where its parallel walk was stubs.
+- **`std`'s areas each pass their program's checks**, in boot-probe on four CPUs: `std-files`,
+  `std-stdin`, `std-threads`, whose threads waited in the kernel 4,522 times and were woken 4,521,
+  past the floor of 1,000, `std-env`, `std-clock` and `std-process`.
+- **Ported and native programs pipe into each other both ways**, at nxsh's prompt in `test-qemu`
+  and through `rg` in `test-interactive`, and **a ported program stops when asked**: by its parent,
+  and by `Ctrl-C`, `rg` mid-search among them.
+- **Dynamic linking is deferred, and Miri triaged**: the two entries of 2026-12-07.
+
+**Phase 7 — the portable runtime — is complete**: eight parts, A–H, with G deferred. Programs that
+use Rust's `std`, ours, run on Nitrox, built from their published source. Left for later, as
+decided: `std::net`, with networking; unwinding; `fork` and a POSIX C shim; a child's narrower
+namespace (`TODO(std-narrower-namespace)`); waits on shared memory; and dynamic linking. The docs
+that still spoke of `std` as to come now describe it as built: the overview, the README,
+`libheap.md`, `libheap`'s rules and the error codes' reference. Phase 8, networking, is next.
