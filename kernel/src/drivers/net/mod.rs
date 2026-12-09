@@ -147,9 +147,16 @@ pub fn on_tx<R: Rx, T: Tx>(nic: &IrqSpinLock<Nic<R, T>>) {
     }
 }
 
-/// The link as the device now reports it; a change is served to a parked read at once.
-pub fn link<R: Rx, T: Tx>(nic: &IrqSpinLock<Nic<R, T>>, link_up: bool, full_duplex: bool, speed_mbps: u16) {
-    if nic.lock().reader.ring.set_link(link_up, full_duplex, speed_mbps) {
+/// **The link as `read` finds the device reporting it**: up, full duplex, Mbit/s. Read under the
+/// lock, as two of a DPC's instances may each read it, and the later read must be applied last. A
+/// change is served to a parked read at once.
+pub fn link<R: Rx, T: Tx>(nic: &IrqSpinLock<Nic<R, T>>, read: impl FnOnce() -> (bool, bool, u16)) {
+    let changed = {
+        let mut nic = nic.lock();
+        let (link_up, full_duplex, speed_mbps) = read();
+        nic.reader.ring.set_link(link_up, full_duplex, speed_mbps)
+    };
+    if changed {
         on_rx(nic);
     }
 }

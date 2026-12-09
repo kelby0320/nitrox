@@ -472,8 +472,8 @@ pub fn init(controller: &DeviceNode, usb_off: bool) -> Outcome {
     // nothing until `XHCI` is published below.
     let (msg, vector) = match unsafe { crate::arch::IrqInstall::install_msi(isr) } {
         Ok(installed) => installed,
-        Err(InstallError::PoolFull) => return declined("no device vector is free"),
         Err(InstallError::Unreachable) => return declined("this CPU cannot be named in an MSI message"),
+        Err(e) => return declined(e.says()),
     };
     // SAFETY: the handler for `msg.vector` is registered, so the device may raise it.
     if !unsafe { crate::pci::program_msi(&cfg, &msi, msg.address, msg.data) } {

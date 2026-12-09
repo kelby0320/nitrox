@@ -128,7 +128,8 @@ impl Rx for RxRing {
 
 /// **The transmit ring.** Frames are placed at `tail`, which `TDT` follows; the device sends
 /// them in order, and those from `clean` on are not yet given back. One descriptor stays empty, as
-/// a full ring and an empty one would read alike.
+/// a full ring and an empty one would read alike. A descriptor given back keeps the `DD` its send
+/// set, so only those in flight are looked at, and a placing clears it.
 pub struct TxRing {
     regs: Mmio<'static>,
     descs: Programmed,
@@ -159,7 +160,6 @@ impl TxRing {
 impl Tx for TxRing {
     fn reclaim(&mut self) {
         while self.in_flight > 0 && self.descs.read::<u8>(self.clean * DESC_LEN + STATUS_AT) & DD != 0 {
-            self.descs.write::<u8>(self.clean * DESC_LEN + STATUS_AT, 0);
             self.clean = (self.clean + 1) % RING_LEN;
             self.in_flight -= 1;
         }
@@ -176,6 +176,8 @@ impl Tx for TxRing {
         self.descs.write::<u8>(at + STATUS_AT, 0);
         self.tail = (self.tail + 1) % RING_LEN;
         self.in_flight += 1;
+        // TODO(dma-ordering): x86_64 orders the descriptor's writes before this doorbell, as it
+        // does a `DD` read before the reads after it; a weak-memory target needs a barrier at each.
         self.regs.write32(TDT, self.tail as u32);
         true
     }

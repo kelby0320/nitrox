@@ -40,6 +40,8 @@ pub enum InstallError {
     PoolFull,
     /// It cannot reach the boot CPU: its line has no route there, or the CPU no name in a message.
     Unreachable,
+    /// Its line is routed to another device's handler already, and a line serves one.
+    Shared,
 }
 
 impl InstallError {
@@ -48,6 +50,7 @@ impl InstallError {
         match self {
             InstallError::PoolFull => "no device vector is free",
             InstallError::Unreachable => "no interrupt can reach the boot CPU",
+            InstallError::Shared => "its interrupt line is another device's",
         }
     }
 }
@@ -74,7 +77,8 @@ pub trait ArchIrqInstall {
     /// Install a **PCI INTx** interrupt end to end: register `handler` for a
     /// fresh device vector, route `gsi` to it on the boot CPU with the PCI INTx
     /// convention (level-triggered, active-low), and unmask the line. Returns
-    /// the vector, which dropped masks the line and stays taken.
+    /// the vector, which dropped masks the line and stays taken; [`InstallError::Shared`]
+    /// if another device's handler has the line.
     ///
     /// # Safety
     /// Ring-0, after the router is up. `handler` must stay valid for the
@@ -118,5 +122,6 @@ mod tests {
     fn a_full_pool_says_so() {
         assert_eq!(InstallError::PoolFull.says(), "no device vector is free");
         assert_eq!(InstallError::Unreachable.says(), "no interrupt can reach the boot CPU");
+        assert_eq!(InstallError::Shared.says(), "its interrupt line is another device's");
     }
 }

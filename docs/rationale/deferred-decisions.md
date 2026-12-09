@@ -139,6 +139,13 @@ shared across functions.
 > the fallback for a function advertising no capability. Revisit when the first such device
 > appears, and if none does, retire this.
 
+> **The first such device has appeared, and a second on its line is refused** (2026-12-09). The
+> e1000 driver serves the 82540EM, which has no MSI: two of them on QEMU's `q35` at `00:04.0` and
+> `00:05.0` share GSI 10. A second install on a routed line had rewritten its entry to the new
+> vector, and the first NIC's interrupts reached the second's handler. Now the router refuses it
+> (`InstallError::Shared`), and the second function's driver declines, saying its interrupt line
+> is another device's. Trigger, narrowed: a machine whose functions to be served share a line.
+
 **IOMMU programming and userspace drivers.** Granting a `DeviceNode` /
 `InterruptObject` to a userspace driver process safely requires programming the
 IOMMU (VT-d / AMD-Vi / SMMU) to constrain the device's DMA to memory the driver
@@ -505,6 +512,18 @@ in a hundred times holds four hundred of them. Same trigger.
 would bring a transport, feature negotiation and virtqueues that serve only other virtio devices,
 of which Nitrox drives none. Trigger: a measured need for throughput under QEMU, or a second
 virtio device worth driving.
+
+**The e1000 reads its MAC as soon as its reset ends — `TODO(e1000-nvm-load)`.** After `CTRL.RST`
+clears, the device loads its NVM into `RAL0`/`RAH0` and more; Linux waits 5 ms for the 8254x and
+polls `EECD.AUTO_RD` for the 82574 first. QEMU loads at once, so no gate can tell the difference,
+and the driver reads at once: a real part could be declined, as holding no MAC address, or publish
+one half-loaded. Trigger: an Intel NIC on real hardware.
+
+**Descriptors are handed over in x86_64's order — `TODO(dma-ordering)`.** The e1000's rings, and
+AHCI's command issue, order their memory writes before a doorbell, and a done bit's read before
+what follows it, by x86_64's total store order alone. xHCI's rings fence theirs, but a CPU's fence
+orders what other CPUs see, not the device. A weak-memory target needs an architecture barrier at
+each handover. Trigger: the aarch64 port.
 
 ### Graphics
 

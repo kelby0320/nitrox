@@ -50,6 +50,7 @@ pub(crate) fn install(
             Err(InstallError::Unreachable) => {
                 crate::kprintln!("{}: MSI declined — this CPU cannot be named in a message; falling back", name)
             }
+            Err(e) => crate::kprintln!("{}: MSI declined — {}; falling back", name, e.says()),
         }
     }
     // The GSI is the PCI interrupt-line register's (ACPI `_PRT` routing is deferred).
@@ -60,6 +61,9 @@ pub(crate) fn install(
             match e {
                 InstallError::PoolFull => crate::kprintln!("{}: no device vector is free for GSI {}", name, gsi),
                 InstallError::Unreachable => crate::kprintln!("{}: GSI {} cannot be routed to the boot CPU", name, gsi),
+                InstallError::Shared => {
+                    crate::kprintln!("{}: GSI {} is another device's, and is not shared", name, gsi)
+                }
             }
             return Err(e);
         }

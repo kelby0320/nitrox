@@ -75,11 +75,13 @@ fn a_bad_frame_is_given_back_unread() {
     arrive(&ring, 2, 1519, 0b11, 0, 3);
     arrive(&ring, 3, 13, 0b11, 0, 4);
     arrive(&ring, 4, 14, 0b11, 0, 5);
+    arrive(&ring, 5, 1518, 0b11, 0, 6);
     assert_eq!(ring.next_len(), Some(14), "an error, a frame in pieces, one too long and one too short passed");
     assert_eq!(regs.read32(RDT), 3, "each given back");
     let mut out = [0u8; 14];
     ring.take(&mut out);
     assert_eq!(out, [5; 14]);
+    assert_eq!(ring.next_len(), Some(1518), "the longest frame taken");
 }
 
 #[test]
@@ -122,4 +124,58 @@ fn a_transmit_ring_takes_all_but_one_and_gives_back_what_was_sent() {
     assert!(ring.place(&[9; 60]) && ring.place(&[9; 60]), "two given back");
     assert!(!ring.place(&[9; 60]), "and no more");
     assert_eq!(regs.read32(TDT), 1, "the tail wrapped");
+}
+
+/// The device reporting the transmit descriptor `i` sent.
+fn sent(ring: &TxRing, i: usize) {
+    ring.memory().0.write::<u8>(i * 16 + 12, 1);
+}
+
+/// How many more frames `ring` takes before it is full.
+fn room(ring: &mut TxRing) -> usize {
+    (0..RING_LEN).take_while(|_| ring.place(&[0; 60])).count()
+}
+
+/// **A frame fills at most its descriptor's buffer**: one of 2,048 bytes is placed, one longer
+/// refused, as it would run into the next descriptor's.
+#[test]
+fn a_frame_longer_than_its_buffer_is_refused() {
+    init_global_heap();
+    let mut ring = TxRing::program(regs(), Memory::alloc().unwrap());
+    assert!(!ring.place(&[1; BUF_LEN + 1]));
+    assert!(ring.place(&[1; BUF_LEN]));
+    assert_eq!(ring.memory().0.read::<u16>(8) as usize, BUF_LEN);
+}
+
+/// **Only a descriptor in flight is given back**: a `DD` at `clean` with nothing placed, as a
+/// descriptor sent a lap before keeps, frees nothing.
+#[test]
+fn a_done_descriptor_with_nothing_in_flight_frees_nothing() {
+    init_global_heap();
+    let mut ring = TxRing::program(regs(), Memory::alloc().unwrap());
+    sent(&ring, 0);
+    ring.reclaim();
+    assert_eq!(room(&mut ring), RING_LEN - 1);
+}
+
+/// **A descriptor placed again a lap on is not taken for sent** by the `DD` its last send left,
+/// until the device reports it again.
+#[test]
+fn a_descriptor_placed_again_waits_for_its_new_send() {
+    init_global_heap();
+    let mut ring = TxRing::program(regs(), Memory::alloc().unwrap());
+    assert_eq!(room(&mut ring), RING_LEN - 1);
+    for i in 0..RING_LEN - 1 {
+        sent(&ring, i);
+    }
+    ring.reclaim();
+    assert!(ring.place(&[2; 60]));
+    sent(&ring, RING_LEN - 1);
+    ring.reclaim();
+    assert!(ring.place(&[3; 60]), "descriptor 0, sent a lap before");
+    ring.reclaim();
+    assert_eq!(room(&mut ring), RING_LEN - 2, "it is still in flight");
+    sent(&ring, 0);
+    ring.reclaim();
+    assert_eq!(room(&mut ring), 1, "and given back once sent");
 }

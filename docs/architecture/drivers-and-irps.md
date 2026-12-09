@@ -125,7 +125,9 @@ installing an interrupt spans both plus the handler registry.
   the part that does not survive contact with real hardware — and the reason MSI is preferred. An
   install the IOAPIC cannot route, for a GSI it has no entry for or a boot CPU whose x2APIC id is
   wider than an entry's eight bits, is refused before it takes a vector, and the driver declines the
-  function. A driver of a PCI function asks for either through one copy,
+  function. **So is one for a line another device's handler has** (`InstallError::Shared`): an
+  entry routes to one vector, and a second install would take the line from the first. A line
+  given back, masked, may be routed again. A driver of a PCI function asks for either through one copy,
   [`drivers::signal`](../../kernel/src/drivers/signal.rs), MSI first: the AHCI driver and the e1000
   do.
 
@@ -146,7 +148,8 @@ its way, whatever its taker asks. A claimed device commits its vector for good.
 
 **Deferred:** MSI-X, and shared PCI INTx (the "chain of handlers, each returns
 *mine* / *not mine*" model). Neither MSI nor MSI-X is ever shared, so the second
-matters only for a device that has neither.
+matters only for a device that has neither, such as the 82540EM: the second of two on one line is
+declined.
 
 ### `InterruptObject` — an IRQ source as a waitable
 
@@ -593,8 +596,14 @@ driver brings its rings:
 - **transmit**: 128 descriptors, one kept empty, given back as the device reports them sent.
 
 The ISR reads `ICR`, which clears it, and queues the card's DPC, which reports a link change, then
-serves a parked read and places more of a parked write. **`ITR` is never written**: QEMU's
+serves a parked read and places more of a parked write. The link is read under the node's lock, so
+of two instances of the DPC the later read is applied last. **`ITR` is never written**: QEMU's
 e1000e takes a small value, 0 among them, as throttling.
+
+**Bring-up gives the device its rings last**, as memory a device was given is never freed: every
+step that can fail comes first, the interrupt's install among them, and the card's state is
+allocated before the rings are made (`KBox::try_new_with`). Bus mastering is turned on only as
+receive and transmit are.
 
 ## Module tiers
 

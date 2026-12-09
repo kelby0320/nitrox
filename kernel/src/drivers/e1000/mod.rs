@@ -80,8 +80,9 @@ fn declined(why: &'static str) -> Outcome {
     Outcome::Declined { driver: DRIVER, why }
 }
 
-/// **Bring up the NIC at `function`** and publish its node: every step that can fail first, then
-/// the card published, its interrupt installed, and only then the device let interrupt.
+/// **Bring up the NIC at `function`** and publish its node: every step that can fail before the
+/// device is given its rings, which it keeps for good; then the card published, and only then the
+/// device let move frames and interrupt.
 pub fn init(function: &DeviceNode) -> Outcome {
     let Some(slot) = (0..MAX_NICS).find(|&i| CARDS[i].get().is_none()) else {
         return declined("four NICs are served already");
@@ -91,17 +92,19 @@ pub fn init(function: &DeviceNode) -> Outcome {
     if bar.kind != BAR_MMIO || bar.size < 0x8000 {
         return declined("its registers are not a memory window (BAR0)");
     }
-    // SAFETY: `bar` is the function's BAR0, a memory window sized by enumeration.
+    // SAFETY: `bar` is BAR0 of a function no driver has claimed, as this one is probing it: a
+    // memory window enumeration sized and placed, reached by nothing else; the registers used lie
+    // below 0x8000, which it spans.
     let Ok(regs) = (unsafe { kvmap::map_mmio(PhysAddr(bar.base), bar.size) }) else {
         return declined("its registers could not be mapped");
     };
-    let Ok(cfg) = crate::pci::Config::map(desc) else {
+    let Ok(cfg) = crate::pci::Config::map(desc).map(Some) else {
         return declined("its config space is unreachable");
     };
-    crate::pci::enable_bus_master(&cfg);
     if !reset(regs) {
         return declined("it did not come out of reset");
     }
+    // TODO(e1000-nvm-load): read only once the NVM's load after the reset is done.
     let Some(mac) = mac(regs.read32(RAL0), regs.read32(RAH0)) else {
         return declined("it holds no MAC address");
     };
@@ -118,21 +121,24 @@ pub fn init(function: &DeviceNode) -> Outcome {
     let Ok(node) = DeviceNode::try_new_net(ResourceDescriptor::ZERO, backend) else {
         return declined("no memory for its node");
     };
+    // Its interrupts are masked, and its handler ignores a slot not yet published.
+    let (signal, vector) = match super::signal::install(DRIVER, &cfg, desc.interrupt.line as u32, ISRS[slot]) {
+        Ok(installed) => installed,
+        Err(e) => return declined(e.says()),
+    };
     for i in 0..128 {
         regs.write32(MTA + i * 4, 0);
     }
     regs.write32(CTRL, regs.read32(CTRL) | CTRL_SLU | CTRL_ASDE);
-    let (rx, tx) = (RxRing::program(regs, rx), TxRing::program(regs, tx));
-    let (up, full, mbps) = link(regs.read32(STATUS));
-    let nic = IrqSpinLock::new(LockRank::Leaf, Nic::new(rx, tx, State::new(mac, up, full, mbps)));
-    let card = Card { regs, nic, causes: AtomicU32::new(0), dpc: Dpc::new(on_dpc, slot as *mut ()) };
-    let Ok(card) = KBox::try_new(card) else {
+    let Ok(card) = KBox::try_new_with(|| {
+        let (rx, tx) = (RxRing::program(regs, rx), TxRing::program(regs, tx));
+        let (up, full, mbps) = link(regs.read32(STATUS));
+        let nic = IrqSpinLock::new(LockRank::Leaf, Nic::new(rx, tx, State::new(mac, up, full, mbps)));
+        Card { regs, nic, causes: AtomicU32::new(0), dpc: Dpc::new(on_dpc, slot as *mut ()) }
+    }) else {
         return declined("no memory for its state");
     };
-    let (signal, vector) = match super::signal::install(DRIVER, &Some(cfg), desc.interrupt.line as u32, ISRS[slot]) {
-        Ok(installed) => installed,
-        Err(e) => return declined(e.says()),
-    };
+    // Refused only to a second probe of this slot, which the one probing thread never makes.
     if CARDS[slot].publish(card).is_err() {
         return declined("its slot was taken");
     }
@@ -140,11 +146,15 @@ pub fn init(function: &DeviceNode) -> Outcome {
         crate::kprintln!("e1000: no room to register its reclaim; finished reads wait for an exit's");
     }
     crate::device::register_net(Ref::new(node), desc, DRIVER);
+    if let Some(cfg) = &cfg {
+        crate::pci::enable_bus_master(cfg);
+    }
     regs.write32(TIPG, TIPG_COPPER);
     regs.write32(TCTL, TCTL_ON);
     regs.write32(RCTL, RCTL_ON);
     regs.write32(IMS, WANTED);
     vector.commit();
+    let (up, full, mbps) = link(regs.read32(STATUS));
     crate::kprintln!(
         "e1000: {:02x}:{:02x}.{} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {} {} Mbit/s{}",
         desc.bus,
@@ -219,8 +229,7 @@ fn on_dpc(ctx: *mut ()) {
     let Some(card) = CARDS.get(ctx as usize).and_then(Published::get) else { return };
     let causes = card.causes.swap(0, Ordering::AcqRel);
     if causes & ICR_LSC != 0 {
-        let (up, full, mbps) = link(card.regs.read32(STATUS));
-        net::link(&card.nic, up, full, mbps);
+        net::link(&card.nic, || link(card.regs.read32(STATUS)));
     }
     if causes & ICR_RX != 0 {
         net::on_rx(&card.nic);

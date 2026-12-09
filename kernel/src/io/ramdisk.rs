@@ -33,9 +33,10 @@
 //! 70) while holding Leaf (rank 90)` before the line prints.
 //!
 //! **The completion vector is one of sixteen device vectors** (`DEVICE_IRQ_COUNT`),
-//! shared by every ramdisk. A release boot uses five (AHCI, COM1, the i8042's
-//! two, this). A machine with more controllers could take them all: then the pool
-//! answers `PoolFull`, and a RAM disk's completions wait for the tick.
+//! shared by every ramdisk. `test-qemu`'s boot takes nine: the PIT's self-test, this,
+//! two NICs, the xHCI, AHCI, COM1 and the i8042's two. A machine with more controllers
+//! could take them all: then the pool answers `PoolFull`, and a RAM disk's completions
+//! wait for the tick.
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
