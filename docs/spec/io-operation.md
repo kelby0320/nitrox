@@ -246,9 +246,10 @@ Char devices come in two flavours, and the difference is visible to a caller:
 
 ### Net nodes
 
-*(Phase 8 Part A, 2026-12-08.)* A NIC's driver publishes a `Net` node, `DeviceClass` 3, whose
-registry kind is `Network` (9). **Its stream is records**, back to back, every `u16` in them
-little-endian, and every offset below a `libkern::net` constant on both sides of the boundary:
+*(Phase 8 Part A, 2026-12-08.)* A NIC's driver, the e1000 the first, publishes a `Net` node,
+`DeviceClass` 3, whose registry kind is `Network` (9), under its PCI function. **Its stream is
+records**, back to back, every `u16` in them little-endian, and every offset below a `libkern::net`
+constant on both sides of the boundary:
 - **the header**, 4 bytes: the payload's length (`u16`, at 0), its kind (`u8`, at 2) and a flags
   byte of zero (at 3), then the payload;
 - **a frame** (kind 0): an Ethernet frame without its FCS, 14 to 1,518 bytes;

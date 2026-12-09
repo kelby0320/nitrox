@@ -118,15 +118,16 @@ installing an interrupt spans both plus the handler registry.
   in [`pci`](../../kernel/src/pci/mod.rs) (`read_msi`, `program_msi`); the
   **message's contents** are architectural and come from `install_msi`. That
   split is why the arch half yields a message rather than programming a device.
-- **INTx**, the fallback for a function advertising no MSI capability. The
-  **IOAPIC**, located and configured from the ACPI **MADT**, routes a hardware
-  *Global System Interrupt* (GSI) to an IDT vector on a chosen CPU; the vector's
-  stub enters a registered kernel ISR. (`phase-2/ioapic`, building on
-  `phase-2/acpi-tables`.) The GSI comes from the PCI interrupt-line register,
-  which is the part that does not survive contact with real hardware — and the
-  reason MSI is preferred. An install the IOAPIC cannot route, for a GSI it has
-  no entry for or a boot CPU whose x2APIC id is wider than an entry's eight bits,
-  is refused before it takes a vector, and the AHCI driver declines the controller.
+- **INTx**, the fallback for a function advertising no MSI capability. The **IOAPIC**, located and
+  configured from the ACPI **MADT**, routes a hardware *Global System Interrupt* (GSI) to an IDT
+  vector on a chosen CPU; the vector's stub enters a registered kernel ISR. (`phase-2/ioapic`,
+  building on `phase-2/acpi-tables`.) The GSI comes from the PCI interrupt-line register, which is
+  the part that does not survive contact with real hardware — and the reason MSI is preferred. An
+  install the IOAPIC cannot route, for a GSI it has no entry for or a boot CPU whose x2APIC id is
+  wider than an entry's eight bits, is refused before it takes a vector, and the driver declines the
+  function. A driver of a PCI function asks for either through one copy,
+  [`drivers::signal`](../../kernel/src/drivers/signal.rs), MSI first: the AHCI driver and the e1000
+  do.
 
 - **A software vector**, for a backend with no hardware of its own whose completions must still
   run where a device's do. `install_software` registers a handler for a fresh device vector that
@@ -134,7 +135,8 @@ installing an interrupt spans both plus the handler registry.
   register). The one user is the RAM disk (§ "The RAM disk"): a completion DPC drains only at an
   interrupt tail, so without an interrupt it waited for the timer tick.
 
-**Each install takes a vector from a pool of eight** (`arch/x86_64/vectors.rs`), and a full pool
+**Each install takes a vector from a pool of sixteen** (`0x30..=0x3F`, `arch/x86_64/vectors.rs`),
+and a full pool
 answers `PoolFull` where it once halted the boot: a driver declines, the RAM disk waits for the
 tick. The vector comes back as a `DeviceVector`, which **gives it back when dropped only while
 nothing may raise it**: a software vector before its user commits it, and an MSI vector whose
@@ -579,11 +581,26 @@ attached once the node is registered — because a USB driver's slot goes to the
 arrive and a node never does. `/dev/registry/io` serves them, with the page cache's
 ([`device-node.md`](../spec/device-node.md) § *What the disks have done*).
 
+### A NIC
+
+*(Phase 8 Part A, 2026-12-09.)* The **e1000** driver takes Intel's 82574L and 82540EM (QEMU's
+`e1000e` and `e1000`), up to four NICs, and publishes each as a `Net` node under its PCI function
+([`io-operation.md`](../spec/io-operation.md) § *Net nodes*). What a node does with reads, writes
+and queries is every NIC driver's, in [`drivers::net`](../../kernel/src/drivers/net/mod.rs); a
+driver brings its rings:
+- **receive**: 128 legacy descriptors with 2 KiB buffers. The ring is the queue: a frame waits in
+  its buffer until a read drains it, and a bad one is given back unread;
+- **transmit**: 128 descriptors, one kept empty, given back as the device reports them sent.
+
+The ISR reads `ICR`, which clears it, and queues the card's DPC, which reports a link change, then
+serves a parked read and places more of a parked write. **`ITR` is never written**: QEMU's
+e1000e takes a small value, 0 among them, as throttling.
+
 ## Module tiers
 
 | Tier | Where | Examples | Phase 2 |
 |---|---|---|---|
-| **Tier 1** | compiled into the kernel ELF, gated by Cargo features | `pci` (always on), `ahci`, `gpt` (always on), `nvme` (later) | **yes** |
+| **Tier 1** | compiled into the kernel ELF, gated by Cargo features | `pci` (always on), `ahci`, `gpt` (always on), `e1000`, `nvme` (later) | **yes** |
 | **Tier 2** | loaded at runtime by a userspace driver manager (`SysCaps::LOAD_MODULE`) | a driver not every image should carry (Wi-Fi is the likely first), debug tools | **deferred** |
 
 **Rule:** a driver every image needs is Tier 1, whether its devices are there at boot or arrive
