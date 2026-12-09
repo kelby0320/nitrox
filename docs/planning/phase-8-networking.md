@@ -233,6 +233,8 @@ leaving a device polled. Each check is controlled against its mutation.
 - **Each exchange parks a read first, on an empty ring, then sends**, so its answer is served by
   the device's interrupt: a read sent after the request found the reply waiting, and passed with
   the ISR queueing no DPC.
+- **`test-qemu` sets each NIC's link down, then up**, over QMP, as boot-probe asks on the serial
+  line, so a link change's path through the DPC is held too.
 
 ## Part B — The netstack server
 

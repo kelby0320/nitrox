@@ -40134,3 +40134,10 @@ Found on the way, and in the plan:
   was read in the call that found it.
 - **The `pci` line ends with the function's revision**, so the laptop's own boot can say which
   Realtek it has.
+- **A second device on a routed INTx line is refused** (`InstallError::Shared`), from the PR's
+  review: a third e1000, at `00:05.0`, shares GSI 10 with the one at `00:04.0`, and its install
+  rewrote the line's entry, taking the first's interrupts. Its driver now declines; shared INTx
+  stays deferred.
+- **`test-qemu` takes each NIC's link down and brings it back** over QMP, as boot-probe asks on
+  the serial line, and each change must reach a read parked before it: nothing held the DPC's
+  link path before.
