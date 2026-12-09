@@ -261,6 +261,8 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     &["madt: lapic-nmi uid 0xff lint 1 flags 0x0"],
     &["pci 00:1f.2 8086:2922 class 01.06.01 pin 1 caps msi64"],
     &["drivers: 00:1f.2 claimed by ahci, MSI vec "],
+    // Every device vector the i8042 asks for is had: a pool run dry would leave a port polled.
+    &["ps2: ", " armed (kbd vec0x", ", aux vec0x"],
     // The xHCI, claimed, configured as the laptop's is (MSI, no MSI-X: [`XHCI_DEVICE`]). Its PCI
     // line is held to what QEMU 8.2 and 11 both say: CI runs the first, a workstation the second.
     &["pci 00:03.0 1033:0194 class 0c.03.30 ", "caps msi64"],

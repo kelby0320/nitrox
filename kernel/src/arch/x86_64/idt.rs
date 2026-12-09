@@ -425,8 +425,9 @@ fn reschedule_ipi_dispatch(_frame: &mut ExceptionFrame) {
 
 /// First device-IRQ vector. Above the timer (`0x20`) and the exception range.
 pub(super) const DEVICE_IRQ_BASE: u8 = 0x30;
-/// Number of device-IRQ vectors (`0x30..=0x37`); add stubs to `DEVICE_STUBS` for more.
-pub(super) const DEVICE_IRQ_COUNT: usize = 8;
+/// Number of device-IRQ vectors (`0x30..=0x3F`, below the TLB shootdown's `0x40`); add stubs to
+/// `DEVICE_STUBS` for more.
+pub(super) const DEVICE_IRQ_COUNT: usize = 16;
 
 irq_dispatcher! {
 /// Shared dispatcher for every device-IRQ vector: runs the registered handler, then signals
@@ -477,9 +478,19 @@ device_irq_stub!(dev_irq_34, 0x34);
 device_irq_stub!(dev_irq_35, 0x35);
 device_irq_stub!(dev_irq_36, 0x36);
 device_irq_stub!(dev_irq_37, 0x37);
+device_irq_stub!(dev_irq_38, 0x38);
+device_irq_stub!(dev_irq_39, 0x39);
+device_irq_stub!(dev_irq_3a, 0x3a);
+device_irq_stub!(dev_irq_3b, 0x3b);
+device_irq_stub!(dev_irq_3c, 0x3c);
+device_irq_stub!(dev_irq_3d, 0x3d);
+device_irq_stub!(dev_irq_3e, 0x3e);
+device_irq_stub!(dev_irq_3f, 0x3f);
 
-const DEVICE_STUBS: [extern "C" fn(); DEVICE_IRQ_COUNT] =
-    [dev_irq_30, dev_irq_31, dev_irq_32, dev_irq_33, dev_irq_34, dev_irq_35, dev_irq_36, dev_irq_37];
+const DEVICE_STUBS: [extern "C" fn(); DEVICE_IRQ_COUNT] = [
+    dev_irq_30, dev_irq_31, dev_irq_32, dev_irq_33, dev_irq_34, dev_irq_35, dev_irq_36, dev_irq_37, dev_irq_38,
+    dev_irq_39, dev_irq_3a, dev_irq_3b, dev_irq_3c, dev_irq_3d, dev_irq_3e, dev_irq_3f,
+];
 
 /// Entry stubs for CPU exception vectors 0-31, indexed by vector. Each `iretq`s on the ring-3
 /// `Resume` path (see [`exception_stub`]) and otherwise diverges, hence `extern "C" fn()`.
