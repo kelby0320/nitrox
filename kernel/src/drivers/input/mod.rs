@@ -1,90 +1,22 @@
-//! **A raw input node's reader side**, shared by every driver that publishes one: the event ring,
-//! the one read parked on it, and the hand-off of a finished read from the interrupt path to thread
-//! context (`docs/architecture/input-subsystem.md`). One copy, because the hand-off is the subtle
-//! part: an earlier version let another CPU drop a read the DPC was still using.
-//!
-//! A driver keeps one [`Reader`] per node, under a lock of its own (PS/2: one over its two).
-//! Everything here runs under that lock except [`deliver`] and the drop of a read
-//! [`Reader::take_owed`] hands back, which must not happen with a leaf lock held, or in a DPC at
-//! all.
-//!
-//! 1. **A read** ([`Reader::read_now`]) is satisfied from the ring at once, refused if another is
-//!    parked, or parked until events arrive, never beside an unreclaimed read ([`read_or_park`]).
-//! 2. **The interrupt path** pushes events, and its DPC takes a parked read that has something to
-//!    deliver ([`Reader::take_ready`]). **Taken out, it is the DPC's alone.**
-//! 3. The DPC delivers it ([`deliver`]) with no lock held, then hands it back ([`Reader::owe`]).
-//!    **The DPC never drops it**: a last-reference drop reaches `SlabCache::free`, whose plain
-//!    `SpinLock` is the same-CPU deadlock fixed for `io::block`.
-//! 4. Thread context takes it ([`Reader::take_owed`]) and drops it outside the lock: from
-//!    `sched::reap_pending` and before a new read parks.
-//!
-//! It also holds the key count the hardware report turns its pages on.
+//! **A raw input node's events**: the ring, the read lengths, a keyboard's lights, and the key
+//! count the hardware report turns its pages on. The reader they are read through is
+//! [`super::reader`]'s, which the console shares (`docs/architecture/input-subsystem.md`).
 
 pub mod ring;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use crate::libkern::handoff::{Handoff, Loan};
 use crate::libkern::input::{INPUT_EVENT_LEN, InputEvent};
-use crate::object::header::Ref;
-use crate::object::{MemoryObject, PendingOperation};
+use crate::object::MemoryObject;
 use crate::syscall::error::KError;
 use ring::EventRing;
 
+#[cfg(test)]
+pub(crate) use super::reader::test_support;
+pub use super::reader::{Drain, ParkedRead, ReadNow, Reader, Submitted, deliver, deliver_now, read_or_park, refuse};
+
 /// Scratch for one drain. Sized to the ring, so a large read is satisfied in one pass.
 pub const DRAIN_MAX: usize = ring::RING_EVENTS * INPUT_EVENT_LEN;
-
-/// A parked `sys_io_submit(Read)` waiting for events on one node.
-pub struct ParkedRead {
-    po: Ref<PendingOperation>,
-    buffer: Ref<MemoryObject>,
-    buf_offset: u64,
-    max_len: usize,
-}
-
-impl ParkedRead {
-    /// A read of up to `max_len` bytes into `buffer` at `buf_offset`, completing `po`.
-    pub fn new(po: &Ref<PendingOperation>, buffer: &Ref<MemoryObject>, buf_offset: u64, max_len: usize) -> ParkedRead {
-        ParkedRead { po: po.clone(), buffer: buffer.clone(), buf_offset, max_len }
-    }
-}
-
-/// What a read found.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum ReadNow {
-    /// This many bytes of records, drained into the caller's scratch.
-    Drained(usize),
-    /// Nothing in the ring, and no read parked: the read is parked.
-    Parked,
-    /// Another read is already parked. One reader per device.
-    Busy,
-    /// **The device has gone and its ring is drained**: the read is refused at submission with
-    /// `PeerClosed`, so a reader cannot spin on reads that each complete with an error.
-    Gone,
-    /// The read before is still being delivered, or is owed: reclaim and ask again.
-    Retry,
-}
-
-/// What a read's submission came to: [`ReadNow`] with its `Retry` waited out by [`read_or_park`].
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Submitted {
-    /// This many bytes drained into the caller's scratch.
-    Drained(usize),
-    /// The read is parked until events arrive.
-    Parked,
-    /// Another read is already parked.
-    Busy,
-    /// The device has gone and its ring is drained.
-    Gone,
-}
-
-/// **A node's ring**, as its reader drains it.
-pub trait Drain {
-    /// Whether it holds nothing to read.
-    fn is_empty(&self) -> bool;
-    /// Drain into `out` what fits, at `now_ns`: the bytes written.
-    fn drain_into(&mut self, out: &mut [u8], now_ns: u64) -> usize;
-}
 
 impl Drain for EventRing {
     fn is_empty(&self) -> bool {
@@ -93,15 +25,6 @@ impl Drain for EventRing {
     fn drain_into(&mut self, out: &mut [u8], now_ns: u64) -> usize {
         EventRing::drain_into(self, out, now_ns)
     }
-}
-
-/// **One node's reader side**: its ring, and the read parked on it, lent to the DPC or owed.
-pub struct Reader<R = EventRing> {
-    /// The node's events: the interrupt path pushes them, a read drains them.
-    pub ring: R,
-    read: Handoff<ParkedRead>,
-    /// The device has gone: what the ring holds is still read, and then nothing.
-    retired: bool,
 }
 
 impl Reader {
@@ -130,74 +53,6 @@ impl Reader {
     }
 }
 
-impl<R: Drain> Reader<R> {
-    /// An empty reader over `ring`.
-    pub const fn over(ring: R) -> Reader<R> {
-        Reader { ring, read: Handoff::new(), retired: false }
-    }
-
-    /// **A read arriving**: drain whole records if the ring has any, else park the read `parked`
-    /// makes, once nothing is parked, lent or owed.
-    pub fn read_now(&mut self, out: &mut [u8], now_ns: u64, parked: impl FnOnce() -> ParkedRead) -> ReadNow {
-        if !self.ring.is_empty() {
-            ReadNow::Drained(self.ring.drain_into(out, now_ns))
-        } else if self.retired {
-            ReadNow::Gone
-        } else if self.read.is_parked() {
-            ReadNow::Busy
-        } else if self.read.park_with(parked) {
-            ReadNow::Parked
-        } else {
-            ReadNow::Retry
-        }
-    }
-
-    /// Whether a read is parked: what an interrupt checks before queueing its DPC.
-    pub fn has_parked(&self) -> bool {
-        self.read.is_parked()
-    }
-
-    /// **The DPC's half**: lent the parked read if the ring has something for it, with what it
-    /// asked for drained into `scratch`, until [`Reader::owe`].
-    pub fn take_ready(&mut self, scratch: &mut [u8], now_ns: u64) -> Option<(Loan<ParkedRead>, usize)> {
-        if self.ring.is_empty() {
-            return None;
-        }
-        let read = self.read.lend()?;
-        let len = read.max_len.min(scratch.len());
-        let n = self.ring.drain_into(&mut scratch[..len], now_ns);
-        Some((read, n))
-    }
-
-    /// Hand a delivered read back for thread context to drop; done last, after use.
-    pub fn owe(&mut self, read: Loan<ParkedRead>) {
-        self.read.give_back(read);
-    }
-
-    /// The read owed to thread context, if any. **Drop it outside the lock**: it frees memory.
-    pub fn take_owed(&mut self) -> Option<ParkedRead> {
-        let [owed] = self.read.take_all();
-        owed
-    }
-
-    /// **The device has gone.** What the ring holds is still read, and a read after that is
-    /// [`ReadNow::Gone`]. The parked read is handed back, not owed: with what the ring answers it,
-    /// for the caller to [`deliver`], or to [`refuse`] on an empty ring. Thread context.
-    pub fn retire(&mut self, scratch: &mut [u8], now_ns: u64) -> (Option<(ParkedRead, usize)>, Option<ParkedRead>) {
-        self.retired = true;
-        let read = self.read.take_parked();
-        if self.ring.is_empty() {
-            return (None, read);
-        }
-        let ready = read.map(|read| {
-            let len = read.max_len.min(scratch.len());
-            let n = self.ring.drain_into(&mut scratch[..len], now_ns);
-            (read, n)
-        });
-        (ready, None)
-    }
-}
-
 impl Default for Reader {
     fn default() -> Self {
         Self::new()
@@ -211,39 +66,6 @@ impl Default for Reader {
 pub fn read_len(max_len: u64) -> Result<usize, KError> {
     let len = ((max_len as usize) / INPUT_EVENT_LEN * INPUT_EVENT_LEN).min(DRAIN_MAX);
     if len == 0 { Err(KError::InvalidArgument) } else { Ok(len) }
-}
-
-/// **A read's submission**: `attempt` until it is not [`ReadNow::Retry`], with `reclaim` before
-/// each, so a read waits out the delivery before it rather than parking beside it. Thread context.
-pub fn read_or_park(mut reclaim: impl FnMut(), mut attempt: impl FnMut() -> ReadNow) -> Submitted {
-    loop {
-        reclaim();
-        match attempt() {
-            ReadNow::Drained(n) => return Submitted::Drained(n),
-            ReadNow::Parked => return Submitted::Parked,
-            ReadNow::Busy => return Submitted::Busy,
-            ReadNow::Gone => return Submitted::Gone,
-            ReadNow::Retry => core::hint::spin_loop(),
-        }
-    }
-}
-
-/// **Copy `bytes` into a read's buffer and complete it**; no lock held, as completing takes the
-/// scheduler's.
-pub fn deliver(read: &ParkedRead, bytes: &[u8]) {
-    read.buffer.copy_in(read.buf_offset as usize, bytes);
-    crate::sched::complete_pending_op(&read.po, 0, bytes.len() as u64);
-}
-
-/// **Complete a parked read with `err`** and no bytes, for a device that has gone. No lock held.
-pub fn refuse(read: &ParkedRead, err: KError) {
-    crate::sched::complete_pending_op(&read.po, err as i32, 0);
-}
-
-/// Copy `bytes` into `buffer` at `buf_offset` and complete `po`: a read satisfied at once.
-pub fn deliver_now(buffer: &MemoryObject, po: &Ref<PendingOperation>, buf_offset: u64, bytes: &[u8]) {
-    buffer.copy_in(buf_offset as usize, bytes);
-    crate::sched::complete_pending_op(po, 0, bytes.len() as u64);
 }
 
 /// **The lights a write to a keyboard's node carries**: exactly one byte at `buf_offset`, of
@@ -284,12 +106,30 @@ mod tests {
     use crate::mm::PAGE_SIZE;
     use crate::mm::test_support::init_global_heap;
     use crate::object::PendingOperation;
+    use crate::object::header::Ref;
     use crate::object::header::test_probe;
 
+    std::thread_local! {
+        static HELD: core::cell::RefCell<std::vec::Vec<Ref<PendingOperation>>> =
+            const { core::cell::RefCell::new(std::vec::Vec::new()) };
+    }
+
+    /// A live reader's read, its operation held until [`let_go`].
     fn read(max_len: usize) -> ParkedRead {
+        let po = Ref::new(PendingOperation::try_new().unwrap());
+        HELD.with(|held| held.borrow_mut().push(po.clone()));
+        let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
+        ParkedRead::new(&po, &buf, 0, max_len)
+    }
+
+    fn abandoned_read(max_len: usize) -> ParkedRead {
         let po = Ref::new(PendingOperation::try_new().unwrap());
         let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
         ParkedRead::new(&po, &buf, 0, max_len)
+    }
+
+    fn let_go() {
+        HELD.with(|held| held.borrow_mut().clear());
     }
 
     fn key(n: u16) -> InputEvent {
@@ -422,8 +262,58 @@ mod tests {
         assert_eq!(test_probe::pending_op_destroys(), 0, "owed, not dropped");
         let owed = r.take_owed().expect("owed to thread context");
         assert!(r.take_owed().is_none(), "once");
+        let_go();
         drop(owed);
         assert_eq!(test_probe::pending_op_destroys(), 1, "dropped by the reclaimer");
+    }
+
+    #[test]
+    fn a_read_beside_an_abandoned_read_takes_its_place() {
+        init_global_heap();
+        test_probe::reset();
+        let mut r = Reader::new();
+        let mut out = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut out, 0, || read(INPUT_EVENT_LEN)), ReadNow::Parked);
+        assert_eq!(r.read_now(&mut out, 0, || read(1)), ReadNow::Busy, "its reader still holds it");
+        let_go();
+        let r = core::cell::RefCell::new(r);
+        let found = read_or_park(
+            || drop(r.borrow_mut().take_owed()),
+            || r.borrow_mut().read_now(&mut out, 0, || read(INPUT_EVENT_LEN)),
+        );
+        assert_eq!(found, Submitted::Parked, "the new read parked in its place");
+        assert_eq!(test_probe::pending_op_destroys(), 1, "the dead read dropped by thread context");
+        assert!(!r.borrow().read.parked().unwrap().abandoned(), "and the read parked is the live one");
+    }
+
+    #[test]
+    fn the_dpc_passes_over_an_abandoned_read() {
+        init_global_heap();
+        let mut r = Reader::new();
+        let mut scratch = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut scratch, 0, || abandoned_read(INPUT_EVENT_LEN)), ReadNow::Parked);
+        r.ring.push(key(30));
+        assert!(r.take_ready(&mut scratch, 0).is_none(), "passed over");
+        assert!(!r.ring.is_empty(), "its event kept");
+        let mut out = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut out, 0, || read(1)), ReadNow::Drained(INPUT_EVENT_LEN), "for the next reader");
+        assert_eq!(InputEvent::read(&out).map(|e| e.code), Some(30));
+    }
+
+    #[test]
+    fn a_read_abandoned_while_lent_is_delivered_and_owed() {
+        init_global_heap();
+        test_probe::reset();
+        let mut r = Reader::new();
+        let mut scratch = [0u8; DRAIN_MAX];
+        assert_eq!(r.read_now(&mut scratch, 0, || read(INPUT_EVENT_LEN)), ReadNow::Parked);
+        r.ring.push(key(30));
+        let (lent, _) = r.take_ready(&mut scratch, 0).unwrap();
+        let_go();
+        assert_eq!(r.read_now(&mut scratch, 0, || read(1)), ReadNow::Retry, "lent, not taken over");
+        r.owe(lent);
+        drop(r.take_owed());
+        assert_eq!(test_probe::pending_op_destroys(), 1, "dropped once, by thread context");
     }
 
     #[test]
@@ -444,42 +334,5 @@ mod tests {
         assert_eq!(read_len(INPUT_EVENT_LEN as u64), Ok(INPUT_EVENT_LEN));
         assert_eq!(read_len(INPUT_EVENT_LEN as u64 - 1), Err(KError::InvalidArgument));
         assert_eq!(read_len(u32::MAX as u64), Ok(DRAIN_MAX));
-    }
-}
-
-/// **Drives a driver's own read through the race**: a second read must not park beside the first.
-#[cfg(test)]
-pub(crate) mod test_support {
-    use crate::mm::PAGE_SIZE;
-    use crate::object::header::Ref;
-    use crate::object::{MemoryObject, PendingOperation};
-    use crate::syscall::error::KError;
-    use std::sync::{Arc, mpsc};
-    use std::time::Duration;
-
-    type ReadFn<S> = fn(&S, &Ref<MemoryObject>, &Ref<PendingOperation>) -> Result<(), KError>;
-
-    pub(crate) fn a_read_waits_out_the_delivery_before_it<S: Send + Sync + 'static, T>(
-        state: S,
-        read: ReadFn<S>,
-        take: fn(&S) -> T,
-        owe: fn(&S, T),
-        parked: fn(&S) -> bool,
-    ) {
-        crate::mm::test_support::init_global_heap();
-        let state = Arc::new(state);
-        let buf = Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap());
-        let po = || Ref::new(PendingOperation::try_new().unwrap());
-        assert_eq!(read(&state, &buf, &po()), Ok(()));
-        let first = take(&state);
-        let (done, answer) = mpsc::channel();
-        let (second, buf2, po2) = (state.clone(), buf.clone(), po());
-        std::thread::spawn(move || done.send(read(&second, &buf2, &po2)).unwrap());
-        crate::mm::test_support::settle();
-        assert!(!parked(&state), "parked beside a delivery in flight");
-        owe(&state, first);
-        let r = answer.recv_timeout(Duration::from_secs(10)).expect("still waiting once the first was handed back");
-        assert_eq!(r, Ok(()));
-        assert!(parked(&state), "parked once the first was reclaimed");
     }
 }

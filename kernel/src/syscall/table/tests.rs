@@ -14,6 +14,7 @@ mod installs;
 mod joins;
 mod numbers;
 mod object_casts;
+mod query;
 mod tls;
 mod words;
 

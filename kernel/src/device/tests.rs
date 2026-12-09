@@ -35,7 +35,8 @@ fn block(desc: ResourceDescriptor, kind: BlockKind, name: &[u8], blocks: u64) ->
 }
 
 fn char_node() -> Ref<DeviceNode> {
-    let backend = CharBackend { submit_read: no_read, submit_write: None, ctx: core::ptr::null_mut(), act: None };
+    let backend =
+        CharBackend { submit_read: no_read, submit_write: None, ctx: core::ptr::null_mut(), act: None, query: None };
     Ref::new(DeviceNode::try_new_char(ResourceDescriptor::ZERO, backend).unwrap())
 }
 
@@ -476,6 +477,15 @@ fn a_change_read_is_refused_short_answered_behind_and_refused_a_fifth_place() {
         assert!(!crate::sched::pending_op_is_signaled(p), "5 is not past 5: it waits");
     }
     assert_eq!(read(&po(), 5, 8), Err(KError::WouldBlock), "a fifth place to wait");
+    let [gone, kept @ ..] = ahead;
+    drop(gone);
+    let next = po();
+    assert_eq!(read(&next, 5, 8), Ok(()), "a dead reader's place taken");
+    assert!(waiting.lock().take_where(|r| core::ptr::eq(r.po.as_ptr(), next.as_ptr())).is_some(), "by the new read");
+    let filler = po();
+    assert_eq!(read(&filler, 5, 8), Ok(()), "into the place this test just emptied");
+    assert_eq!(read(&po(), 5, 8), Err(KError::WouldBlock), "and the four live readers keep theirs");
+    drop((kept, filler));
 }
 
 #[test]

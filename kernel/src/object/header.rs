@@ -227,6 +227,12 @@ impl ObjectRef {
         unsafe { self.header.as_ref() }
     }
 
+    /// Whether this is the object's only reference now. Racy for a type a [`Weak`] names, which
+    /// makes a reference from no reference; see `held_alone` for an operation.
+    pub(crate) fn refcount_is_one(&self) -> bool {
+        self.header().refcount.load(Ordering::Acquire) == 1
+    }
+
     /// The type-erased object pointer.
     pub fn as_ptr(&self) -> *mut () {
         self.header.as_ptr().cast()

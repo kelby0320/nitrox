@@ -502,7 +502,13 @@ pub fn init() {
     drop(table);
     ENUMERATED.store(count, Ordering::Release);
     crate::kprintln!("device: {} node(s) registered", count);
-    let backend = CharBackend { submit_read: changes_read, submit_write: None, ctx: core::ptr::null_mut(), act: None };
+    let backend = CharBackend {
+        submit_read: changes_read,
+        submit_write: None,
+        ctx: core::ptr::null_mut(),
+        act: None,
+        query: None,
+    };
     match DeviceNode::try_new_char(ResourceDescriptor::ZERO, backend) {
         Ok(node) => *CHANGES.lock() = Some(Ref::new(node)),
         Err(_) => crate::kprintln!("device: no memory for /dev/registry/changes; nothing will learn of a change"),
@@ -735,6 +741,12 @@ impl<T> Waiters<T> {
         }
     }
 
+    /// The first item `gone` says no one waits for, taken out to be dropped.
+    pub fn take_where(&mut self, gone: impl Fn(&T) -> bool) -> Option<T> {
+        let slot = self.slots.iter_mut().find(|s| s.as_ref().is_some_and(|(_, item)| gone(item)))?;
+        slot.take().map(|(_, item)| item)
+    }
+
     /// **Every item `generation` is past**, taken out to be answered; the rest go on waiting.
     pub fn take_passed(&mut self, generation: u64) -> [Option<T>; WAITERS_MAX] {
         let mut out = [const { None }; WAITERS_MAX];
@@ -785,7 +797,8 @@ fn answer(buffer: &MemoryObject, po: &Ref<PendingOperation>, buf_offset: u64, ge
 
 /// [`CharBackend::submit_read`] for `/dev/registry/changes`: **answer at once if the table is past
 /// `offset`, the generation the reader holds, or wait until it is.** At least eight bytes, or
-/// `InvalidArgument`; a fifth reader waiting is refused, `WouldBlock`.
+/// `InvalidArgument`; a fifth reader waiting is refused, `WouldBlock`, unless a read no one can
+/// collect gives up its place.
 fn changes_read(
     buffer: &Ref<MemoryObject>,
     po: &Ref<PendingOperation>,
@@ -813,7 +826,7 @@ fn read_changes(
     }
     enum Then {
         Answer(u64),
-        Waiting,
+        Waiting(Option<WaitingRead>),
         Full(WaitingRead),
     }
     let then = {
@@ -822,9 +835,16 @@ fn read_changes(
         if generation > offset {
             Then::Answer(generation)
         } else {
-            match waiting.park(offset, WaitingRead { po: po.clone(), buffer: buffer.clone(), buf_offset }) {
-                Ok(()) => Then::Waiting,
-                Err(read) => Then::Full(read),
+            let read = WaitingRead { po: po.clone(), buffer: buffer.clone(), buf_offset };
+            match waiting.park(offset, read) {
+                Ok(()) => Then::Waiting(None),
+                Err(read) => match waiting.take_where(|r| r.po.held_alone()) {
+                    Some(gone) => match waiting.park(offset, read) {
+                        Ok(()) => Then::Waiting(Some(gone)),
+                        Err(read) => Then::Full(read),
+                    },
+                    None => Then::Full(read),
+                },
             }
         }
     };
@@ -833,7 +853,11 @@ fn read_changes(
             answer(buffer, po, buf_offset, generation);
             Ok(())
         }
-        Then::Waiting => Ok(()),
+        Then::Waiting(gone) => {
+            // Dropped here, with the lock let go: its references may be the last.
+            drop(gone);
+            Ok(())
+        }
         Then::Full(read) => {
             // Dropped here, with the lock let go: its references may be the last.
             drop(read);

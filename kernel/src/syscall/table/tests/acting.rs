@@ -41,7 +41,8 @@ fn a_submit_to_a_node_that_acts_runs_its_act_and_makes_no_operation() {
     ) -> Result<(), KError> {
         Err(KError::Unsupported)
     }
-    let backend = CharBackend { submit_read: read, submit_write: None, ctx: core::ptr::null_mut(), act: Some(act) };
+    let backend =
+        CharBackend { submit_read: read, submit_write: None, ctx: core::ptr::null_mut(), act: Some(act), query: None };
     let node = DeviceNode::try_new_char(ResourceDescriptor::ZERO, backend).unwrap();
     let node_h = global::get().install(PID, ObjectRef::new(node), Rights::WRITE).unwrap();
     let page = global::get().install(PID, ObjectRef::new(MemoryObject::try_new(4096).unwrap()), Rights::MAP_READ);
@@ -71,7 +72,8 @@ fn a_write_that_acts_does_so_before_any_operation_and_only_with_bytes_to_write()
     ) -> Result<(), KError> {
         Err(KError::Unsupported)
     }
-    let backend = CharBackend { submit_read: read, submit_write: None, ctx: core::ptr::null_mut(), act: Some(act) };
+    let backend =
+        CharBackend { submit_read: read, submit_write: None, ctx: core::ptr::null_mut(), act: Some(act), query: None };
     let acting = DeviceNode::try_new_char(ResourceDescriptor::ZERO, backend).unwrap();
     let plain = DeviceNode::try_new_char(ResourceDescriptor::ZERO, CharBackend { act: None, ..backend }).unwrap();
     let buffer = MemoryObject::try_new(4096).unwrap();

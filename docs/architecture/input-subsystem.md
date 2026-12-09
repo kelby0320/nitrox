@@ -15,7 +15,8 @@ interrupt to a keystroke arriving in a widget runs on every boot:
 |---|---|
 | i8042 controller, keyboard + mouse, one driver | `kernel/src/drivers/ps2/` |
 | USB HID boot keyboards and mice: bound and polled by the xHCI driver; their reports decoded | `kernel/src/drivers/xhci/hid.rs`, `kernel/src/drivers/hid/` |
-| Per-device lossy ring with a `SYN_DROPPED` marker, the parked read and its hand-off — shared by every input driver since Phase 6 Part B.1, and by the serial console over a ring of bytes | `kernel/src/drivers/input/` |
+| Per-device lossy ring with a `SYN_DROPPED` marker — every input driver's since Phase 6 Part B.1 | `kernel/src/drivers/input/` |
+| The parked read and its hand-off, a read no one can collect taken over — the input drivers', the serial console's over a ring of bytes, and a NIC's | `kernel/src/drivers/reader.rs` |
 | The `InputEvent` record crossing the kernel boundary | `kernel/src/libkern/input.rs` |
 | Raw device nodes at `/dev/input/raw/<n>` | `kernel/src/object/kernel_server.rs` |
 | Each keyboard and mouse handed to the input server | `userspace/device-mgr/` |
@@ -406,7 +407,9 @@ Nothing changes in the compositor: the releases are ordinary events.
   [`rsproto-devices-ops.md`](../spec/rsproto-devices-ops.md)).
   The exclusivity is kept at the manager as well: **a class has one owner at a time**, so a
   second subscriber is refused while the input server holds `input`, where a second reader of a
-  raw node would drain events meant for the first. The server serves from `Settled` with
+  raw node would drain events meant for the first. A read the server left parked when it exited
+  is taken over by its successor's (`io-operation.md` § *Byte-stream and record-stream char
+  devices*). The server serves from `Settled` with
   whatever arrived — with no devices, or a keyboard alone, where it used to exit — and **there
   is no fallback to the raw paths**: a path that runs only when the first is broken is a path
   nobody tests.

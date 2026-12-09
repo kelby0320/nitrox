@@ -194,16 +194,17 @@ Initiates the [`IoOp`](io-operation.md) `*op` against `resource` and returns a
 `PendingOperation` handle (positive value); it **never blocks**, but for one write: the power node's
 (§ Power). `resource` is a
 [`DeviceNode`](device-node.md), or a `FileObject`, which takes `Read` and `Write` a page at a time
-through its page cache, and a copy from another file
-([`io-operation.md`](io-operation.md) § *A file as the resource*). A block device's opcodes are
-`Read`/`Write`/`Flush`/`Rescan`/`Eject`; the last three name no buffer and no range, and a
-`Flush` completes once the device's cache is on its medium. **A `Flush` on a `FileObject`** puts
-every page of the file on the device instead: it needs `MAP_WRITE`, as a writable mapping does,
-and runs on a kernel thread of its own, as a mount's flush does (`sys_ns_lookup`, below), counted
-in the same budget. The operation's outcome is delivered through the PO: `sys_wait`
-writes `IoResult.status` (`0` = success, negative `KError` on a device/medium
-error) and `IoResult.result` (bytes transferred). A zero-length or cache-hit
-request returns a **pre-signalled** PO, so callers have one code path.
+through its page cache, and a copy from another file ([`io-operation.md`](io-operation.md) § *A file
+as the resource*). A `Net` node takes `Read`, `Write` and `Query`, the last its state written at
+once (§ *Net nodes* there). A block device's opcodes are `Read`/`Write`/`Flush`/`Rescan`/`Eject`;
+the last three name no buffer and no range, and a `Flush` completes once the device's cache is on
+its medium. **A `Flush` on a `FileObject`** puts every page of the file on the device instead: it
+needs `MAP_WRITE`, as a writable mapping does, and runs on a kernel thread of its own, as a mount's
+flush does (`sys_ns_lookup`, below), counted in the same budget. The operation's outcome is
+delivered through the PO: `sys_wait` writes `IoResult.status` (`0` = success, negative `KError` on a
+device/medium error) and `IoResult.result` (bytes transferred). A zero-length or cache-hit request
+returns a **pre-signalled** PO, so callers have one code path; a `Query`, whose length bounds an
+answer, refuses a zero-length one.
 
 *Argument*, *permission*, and *allocation* failures (bad/under-righted
 `resource`, malformed/misaligned `IoOp`, an unusable `buffer`, PO/handle
@@ -212,7 +213,8 @@ exhaustion) return a negative `KError` **synchronously**, with no PO created;
 namespace lookup. (Syscall number `27`.)
 
 **Nothing cancels an operation once it is submitted** (`TODO(io-cancel)`): a waiter may give up
-its wait, and the operation runs to its end.
+its wait, and the operation runs to its end, but for a stream device's read or a `Net` node's write
+that no one can collect, which is passed over and taken over (`io-operation.md`).
 
 ```rust
 fn sys_ns_enumerate(ns: RawHandle, index: u64, out: UserMutPtr<NsEntry>, count: u64) -> isize

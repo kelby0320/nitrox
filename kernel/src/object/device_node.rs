@@ -142,6 +142,8 @@ pub enum DeviceClass {
     Block = 1,
     /// A character/stream device: accepts byte-stream `Read` I/O, with no block alignment.
     Char = 2,
+    /// A network interface: records of frames and its state (`io-operation.md` § *Net nodes*).
+    Net = 3,
 }
 
 impl DeviceClass {
@@ -151,6 +153,7 @@ impl DeviceClass {
             0 => Some(Self::Other),
             1 => Some(Self::Block),
             2 => Some(Self::Char),
+            3 => Some(Self::Net),
             _ => None,
         }
     }
@@ -172,7 +175,12 @@ pub struct CharBackend {
     pub act: Option<CharAct>,
     /// Device context passed back to `submit_read` and `submit_write` (e.g. the console state).
     pub ctx: *mut (),
+    /// What the device is now, for `IoOpcode::Query`; `None` answers `Unsupported`.
+    pub query: Option<CharQuery>,
 }
+
+/// A device's answer to a query, written into `buffer` at `buf_offset` within `len` bytes.
+pub type CharQuery = fn(buffer: &MemoryObject, buf_offset: u64, len: u64, ctx: *mut ()) -> Result<u64, KError>;
 
 /// A char device's read of up to `max_len` bytes into `buffer` at `buf_offset`, completing
 /// `po`. **`offset` is the read's own**: a stream ignores it; the registry's change node reads
@@ -289,6 +297,14 @@ impl DeviceNode {
             char_backend: Some(backend),
             io: IoStats::new(),
         })
+    }
+
+    /// Allocate a [`DeviceClass::Net`] node backed by `backend`, for a NIC's driver: its stream is
+    /// read and written through the char entry points, and it answers a query.
+    pub fn try_new_net(descriptor: ResourceDescriptor, backend: CharBackend) -> Result<KBox<Self>, AllocError> {
+        let mut node = Self::try_new_char(descriptor, backend)?;
+        node.class = DeviceClass::Net;
+        Ok(node)
     }
 
     /// Allocate a [`DeviceClass::Block`] node backed by `backend`, for a driver publishing a disk.
@@ -419,7 +435,8 @@ mod tests {
         assert_eq!(DeviceClass::from_u32(0), Some(DeviceClass::Other));
         assert_eq!(DeviceClass::from_u32(1), Some(DeviceClass::Block));
         assert_eq!(DeviceClass::from_u32(2), Some(DeviceClass::Char));
-        assert_eq!(DeviceClass::from_u32(3), None);
+        assert_eq!(DeviceClass::from_u32(3), Some(DeviceClass::Net));
+        assert_eq!(DeviceClass::from_u32(4), None, "the first value no class has");
     }
 
     #[test]

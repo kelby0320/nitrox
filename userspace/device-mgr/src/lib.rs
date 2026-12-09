@@ -37,6 +37,8 @@ pub mod names {
             // After its id, never its port: a port is reused when one device leaves and another
             // arrives, while the first's record stays. The id is never reused.
             DeviceKind::UsbDevice => format!("usb-{}", r.id),
+            // A NIC serves no path of its own: its node is reached by its id, never reused.
+            DeviceKind::Network => format!("net-{}", r.id),
             DeviceKind::Unknown => format!("dev-{}", r.id),
         }
     }
@@ -47,7 +49,7 @@ pub mod names {
             DeviceKind::Disk | DeviceKind::Partition | DeviceKind::RamDisk => Some(format!("/dev/blk/{}", r.served)),
             DeviceKind::Keyboard | DeviceKind::Mouse => Some(format!("/dev/input/raw/{}", r.served)),
             DeviceKind::Console => Some(String::from("/dev/console")),
-            DeviceKind::PciFunction | DeviceKind::UsbDevice | DeviceKind::Unknown => None,
+            DeviceKind::PciFunction | DeviceKind::UsbDevice | DeviceKind::Network | DeviceKind::Unknown => None,
         }
     }
 
@@ -63,6 +65,7 @@ pub mod names {
             DeviceKind::Mouse => "mouse",
             DeviceKind::Console => "console",
             DeviceKind::UsbDevice => "usb",
+            DeviceKind::Network => "network",
         }
     }
 }
@@ -98,7 +101,12 @@ pub mod classes {
                 DeviceKind::Disk | DeviceKind::Partition | DeviceKind::RamDisk => Some(Class::Block),
                 // A USB device is no class's until a driver binds an interface of it: what is
                 // handed out then is the keyboard or the disk, not the device.
-                DeviceKind::Console | DeviceKind::PciFunction | DeviceKind::UsbDevice | DeviceKind::Unknown => None,
+                // A NIC is no class's until the network stack's server takes one.
+                DeviceKind::Console
+                | DeviceKind::PciFunction
+                | DeviceKind::UsbDevice
+                | DeviceKind::Network
+                | DeviceKind::Unknown => None,
             }
         }
 

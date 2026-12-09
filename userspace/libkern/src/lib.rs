@@ -23,6 +23,7 @@ pub mod debug;
 pub mod device;
 pub mod error;
 pub mod handle;
+pub mod net;
 pub mod syscall;
 pub mod syscaps;
 

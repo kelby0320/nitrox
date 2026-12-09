@@ -93,7 +93,7 @@ pub const INIT_RIGHTS: Rights = Rights::WRITE.union(Rights::INSPECT).union(Right
 
 /// The clock node's backend: no read, and a write that sets the clock.
 pub const BACKEND: CharBackend =
-    CharBackend { submit_read: no_read, submit_write: Some(write), ctx: core::ptr::null_mut(), act: None };
+    CharBackend { submit_read: no_read, submit_write: Some(write), ctx: core::ptr::null_mut(), act: None, query: None };
 
 fn no_read(_: &Ref<MemoryObject>, _: &Ref<PendingOperation>, _: u64, _: u64, _: u64, _: *mut ()) -> Result<(), KError> {
     Err(KError::Unsupported)

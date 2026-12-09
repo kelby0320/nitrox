@@ -346,6 +346,9 @@ pub const IO_OPCODE_RESCAN: u32 = 3;
 /// `IoOpcode::Eject` — stop a removable disk's medium; every later request on it is refused
 /// `PeerClosed` until it is plugged in again. As for a rescan: no buffer, no range, `WRITE`.
 pub const IO_OPCODE_EJECT: u32 = 4;
+/// `IoOpcode::Query` — what a device is now, written into the buffer at once: a `Net` node's state
+/// record. `READ` on the device, `MAP_WRITE` on the buffer, `offset` `0`.
+pub const IO_OPCODE_QUERY: u32 = 5;
 
 /// **`IoOp::flags`: let the window's pages go once the op completes**, written back first if dirty:
 /// a file's `Read` or `Write`, and a copy's source too. A hint: they stay while anything uses them.

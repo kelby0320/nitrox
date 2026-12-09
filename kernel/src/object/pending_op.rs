@@ -163,6 +163,14 @@ impl Drop for PendingOperation {
     }
 }
 
+impl crate::object::header::Ref<PendingOperation> {
+    /// **Whether no one can collect the operation**: no handle names it and no waiter pins it. A
+    /// `true` stays `true`: no `Weak` names an operation, and a handle or a pin is made from a handle.
+    pub fn held_alone(&self) -> bool {
+        self.as_object().refcount_is_one()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +181,20 @@ mod tests {
     fn fresh() -> (KBox<PendingOperation>, SchedToken) {
         init_global_heap();
         (PendingOperation::try_new().unwrap(), SchedToken::for_test())
+    }
+
+    #[test]
+    fn an_operation_is_held_alone_once_its_handle_closes() {
+        use crate::handle::HandleTable;
+        use crate::object::header::Ref;
+        init_global_heap();
+        let table = HandleTable::try_new(0x1234_5678_9ABC_DEF0).unwrap();
+        let po = Ref::new(PendingOperation::try_new().unwrap());
+        assert!(po.held_alone(), "made, and held by this reference only");
+        let h = table.install(7, po.clone().erase(), Rights::WAIT).unwrap();
+        assert!(!po.held_alone(), "a handle names it");
+        drop(table.close(h, 7).unwrap());
+        assert!(po.held_alone(), "its handle closed");
     }
 
     #[test]

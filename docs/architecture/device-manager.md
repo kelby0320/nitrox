@@ -153,6 +153,7 @@ reach it:
 - keyboards and mice are `input-<n>` for `/dev/input/raw/<n>`;
 - the console is `console`;
 - a PCI function is `pci-<bus>.<dev>.<fn>`;
+- a network interface is `net-<id>`, after its registry id, with no path (Phase 8 Part A);
 - a USB device is `usb-<id>`, after its registry id (Phase 6 Part A.3). It has no path, and **not
   its port**: a port goes to the next device when one leaves, while the record stays, and a
   connector has two port numbers, a USB 2 one and a USB 3 one. The id is never reused.

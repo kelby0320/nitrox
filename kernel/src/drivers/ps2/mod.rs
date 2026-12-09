@@ -495,7 +495,13 @@ pub fn init() {
         if !present {
             continue;
         }
-        let backend = CharBackend { submit_read, submit_write: Some(submit_write), ctx: index as *mut (), act: None };
+        let backend = CharBackend {
+            submit_read,
+            submit_write: Some(submit_write),
+            ctx: index as *mut (),
+            act: None,
+            query: None,
+        };
         match DeviceNode::try_new_char(ResourceDescriptor::ZERO, backend) {
             Ok(node) => {
                 // **Owned by the device table**, which `/dev/input/raw/<n>` resolves through.
@@ -559,6 +565,15 @@ mod tests {
                 g.devices[DEV_KEYBOARD].take_ready(&mut [0u8; DRAIN_MAX], 0).unwrap().0
             },
             |ps2, first| ps2.lock().devices[DEV_KEYBOARD].owe(first),
+            |ps2| ps2.lock().devices[DEV_KEYBOARD].has_parked(),
+        );
+    }
+
+    #[test]
+    fn a_keyboard_read_takes_the_place_of_an_abandoned_one() {
+        input::test_support::a_read_takes_the_place_of_an_abandoned_one(
+            IrqSpinLock::new(LockRank::Leaf, Inner::new()),
+            |ps2, buf, po| read(ps2, DEV_KEYBOARD, buf, po, 0, INPUT_EVENT_LEN),
             |ps2| ps2.lock().devices[DEV_KEYBOARD].has_parked(),
         );
     }

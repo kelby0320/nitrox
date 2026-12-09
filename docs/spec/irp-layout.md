@@ -104,8 +104,9 @@ pub enum IrpOp {
 }
 ```
 
-The set mirrors [`IoOpcode`](io-operation.md#ioopcode) (the two are kept
-numerically aligned for a trivial translation). `Flush`, `Rescan` and `Eject` carry an empty
+The set mirrors [`IoOpcode`](io-operation.md#ioopcode)'s transfers and controls (the two are kept
+numerically aligned for a trivial translation). `IoOpcode::Query` (5) is answered at submission and
+never becomes an IRP, so no `IrpOp` takes 5. `Flush`, `Rescan` and `Eject` carry an empty
 buffer (`count` `0`, a null `frags`), which a driver turns into an empty slice rather
 than one built from the null pointer. **A driver names every op it handles** and
 refuses the rest; one that read "a write, else a read" would take a flush for a read.

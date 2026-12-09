@@ -21,6 +21,7 @@ use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering::Relaxed;
 use input_server::devices::{Arrival, Notice, Table, notice};
 use input_server::leaving::{Act, Leaving};
+use input_server::refused::{self, Next, Refusals, Submit};
 use input_server::{
     BATCH_MAX, Consumer, FRAME_MAX, MAX_DEVICES, MERGE_MAX, PER_DEVICE, batches, lights_request, merge,
 };
@@ -118,6 +119,8 @@ struct Device {
     leaving: Leaving,
     /// Both its node and the manager have said it has gone: the serve loop retires its slot.
     retire_due: bool,
+    /// Its reads refused `WouldBlock` in a row.
+    refusals: Refusals,
 }
 
 impl Device {
@@ -126,7 +129,20 @@ impl Device {
         let mem = Handle::<Memory, MapReadWrite>::create(PAGE).ok()?;
         let map = mem.map(PAGE).ok()?;
         let leaving = Leaving::Present;
-        Some(Self { op: None, lights: None, lights_owed: false, map, mem, node, kind, id, leaving, retire_due: false })
+        let refusals = Refusals::default();
+        Some(Self {
+            op: None,
+            lights: None,
+            lights_owed: false,
+            map,
+            mem,
+            node,
+            kind,
+            id,
+            leaving,
+            retire_due: false,
+            refusals,
+        })
     }
 
     /// Its node answered `PeerClosed`: not read again, logged once.
@@ -151,12 +167,21 @@ impl Device {
             offset: 0,
             length: (PER_DEVICE * INPUT_EVENT_LEN) as u64,
         };
-        match Op::submit(self.node.raw(), &io) {
-            Ok(op) => self.op = Some(op),
+        let submit = match Op::submit(self.node.raw(), &io) {
+            Ok(op) => {
+                self.op = Some(op);
+                Submit::Taken
+            }
+            Err(e) if e.code() == KError::PeerClosed => Submit::PeerClosed,
+            Err(e) if e.code() == KError::WouldBlock => Submit::WouldBlock,
+            Err(_) => Submit::Failed,
+        };
+        match self.refusals.after(submit, now_ns().unwrap_or(0)) {
             // Its device has gone and its node has nothing left to read.
-            Err(e) if e.code() == KError::PeerClosed => self.peer_closed(),
+            Next::Closed => self.peer_closed(),
             // The device drops out of the wait set and may stop delivering; say so.
-            Err(_) => log::write(b"input-server: read submit FAILED -- device may stall\n"),
+            Next::GiveUp | Next::Failed => log::write(b"input-server: read submit FAILED -- device may stall\n"),
+            Next::Wait | Next::Retry | Next::Quiet => {}
         }
     }
 
@@ -559,10 +584,12 @@ fn serve_loop(serve_end: &Endpoint, srv: &mut Server) -> ! {
                     watch(&mut set, &mut names, c, Waited::Consumer(slot));
                 }
             }
-            // Bounded only while something is owed; otherwise an indefinite sleep. No clock
-            // means no deadline rather than one in the past, which would spin.
-            let deadline = match owes_send(srv).then(now_ns).flatten() {
-                Some(t) => Deadline::at(t.saturating_add(FLUSH_INTERVAL_NS)),
+            // Bounded only while something is owed or a refused read is to be asked again. No
+            // clock means no deadline rather than one in the past, which would spin.
+            let retry = srv.devices.iter().flatten().any(|d| d.refusals.due());
+            let bound = [owes_send(srv).then_some(FLUSH_INTERVAL_NS), retry.then_some(refused::RETRY_NS)];
+            let deadline = match bound.into_iter().flatten().min().zip(now_ns()) {
+                Some((ns, t)) => Deadline::at(t.saturating_add(ns)),
                 None => Deadline::NEVER,
             };
             set.wait(deadline)

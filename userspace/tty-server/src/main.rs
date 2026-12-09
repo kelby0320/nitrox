@@ -466,6 +466,8 @@ impl Server {
                 offset: 0,
                 length: READ_CHUNK,
             };
+            // TODO(tty-refused-read): a read refused `WouldBlock`, a dead holder's still parked, is
+            // not asked again until the loop wakes for something else.
             self.read = Op::submit(self.console.raw(), &op).ok();
         }
     }

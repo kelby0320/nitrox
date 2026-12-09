@@ -46,6 +46,7 @@ pub enum DeviceClass {
     Other = 0,    // a PCI function, claimed or not; a USB device
     Block = 1,    // accepts block Read/Write IoOps via sys_io_submit
     Char = 2,     // stream Read IoOps, and a keyboard's lights as a Write: console, input
+    Net = 3,      // a NIC's records, frames and its state, read and written whole, and Query
 }
 ```
 
@@ -53,8 +54,9 @@ A **block-class** node is the resource a block `sys_io_submit` targets (see
 § "Block devices"). A driver publishes its own node with its class — AHCI a `Block` node per
 disk, the console and the i8042 a `Char` node each — and a PCI function stays `Other` whether a
 driver claims it or not. A USB device is `Other` too, with the zero descriptor: what it is lives
-in the device table beside it, and reaches userspace in its record (§ "The registry"). `Net` and
-others arrive with their first driver. The class is coarse: the console, the keyboard and the
+in the device table beside it, and reaches userspace in its record (§ "The registry"). A NIC's
+driver publishes a `Net` node, a child of its PCI function ([`io-operation.md`](io-operation.md)
+§ *Net nodes*). The class is coarse: the console, the keyboard and the
 mouse are all `Char`, which is why the registry adds a **kind** (§ "The registry").
 
 ## Resource descriptor
@@ -328,7 +330,8 @@ it here, as the storage service does, rather than read the disk's table itself: 
 table can disagree on an entry the kernel published.
 
 `DeviceKind`: `Unknown` 0, `PciFunction` 1, `Disk` 2, `Partition` 3, `RamDisk` 4, `Keyboard` 5,
-`Mouse` 6, `Console` 7, `UsbDevice` 8. A value a reader does not name reads as `Unknown`.
+`Mouse` 6, `Console` 7, `UsbDevice` 8, `Network` 9. A value a reader does not name reads as
+`Unknown`.
 
 **A `UsbDevice` record** (Phase 6 Part A.3) is a device on one of the xHCI controller's root
 ports:
@@ -471,7 +474,7 @@ that exists, handing each node to the owner of its class, is
 - `sys_device_map_mmio` / userspace drivers / IOMMU (with Tier 2).
 - ACPI `_PRT`-based interrupt routing (needs AML; AHCI takes MSI, with the
   IOAPIC-routed line as its fallback).
-- Device classes beyond `Block`, `Char` and `Other` (`Net`, …).
+- Device classes beyond `Block`, `Char`, `Net` and `Other`.
 
 ## Where to read more
 

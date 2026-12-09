@@ -5,7 +5,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
-parts, A–G, a PR each; Part A detailed 2026-12-08.**
+parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08.**
 
 ---
 
@@ -144,6 +144,18 @@ Measured on `main` at `0d6b6fe0`:
     console;
   - the DPC passing over an abandoned read;
   - a write parked for room.
+
+**Built 2026-12-08** ([`io-operation.md`](../spec/io-operation.md) § *Net nodes*). Where it departs:
+- **No staging buffer**: a `MemoryObject`'s frames are reached without a lock, so a read drains in
+  place, under the driver's lock, straight into the reader's buffer, through one record's bounce on
+  the stack. A read that finds frames waiting is served at once, as an input node's is.
+- **A read given only bad frames stays parked**, as a completion of 0 bytes reads as an end: the DPC
+  drains into a read while it is parked, and lends it only with bytes to deliver.
+- **`drivers::net` is every NIC driver's**, generic over its receive and transmit rings, and
+  host-tested over fakes; the shared reader moved to `drivers::reader` for it.
+- **`input-server` asks a refused read again every 10 ms for a second**, however often its loop
+  runs, then says once that it gave up; `tty-server` does not yet (`TODO(tty-refused-read)`).
+- **The registry change node takes over a dead reader's place** among its four, the same rule.
 
 ### A.2 The driver
 
