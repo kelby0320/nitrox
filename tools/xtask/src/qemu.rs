@@ -205,3 +205,13 @@ fn firmware_pflash_args(firmware: &Firmware) -> R<Vec<String>> {
         }
     }
 }
+
+/// **QEMU's `user` network**, which `test-qemu`'s NICs are on: refused, saying why, by a QEMU
+/// built without libslirp.
+pub(crate) fn require_user_network() -> R<()> {
+    let out = Command::new("qemu-system-x86_64").args(["-netdev", "help"]).output()?;
+    if String::from_utf8_lossy(&out.stdout).lines().any(|l| l.trim() == "user") {
+        return Ok(());
+    }
+    Err("this QEMU has no `user` network (`-netdev help` lists none): build it with libslirp".into())
+}

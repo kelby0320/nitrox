@@ -113,6 +113,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
         .arg("-smp")
         .arg("4")
         .arg("-no-reboot");
+    gate_nics(&mut cmd)?;
     test_qemu_usb_args(&mut cmd)?;
 
     cmd.stdout(std::process::Stdio::piped());
@@ -261,6 +262,20 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     &["madt: lapic-nmi uid 0xff lint 1 flags 0x0"],
     &["pci 00:1f.2 8086:2922 class 01.06.01 pin 1 caps msi64"],
     &["drivers: 00:1f.2 claimed by ahci, MSI vec "],
+    // The two NICs [`gate_nics`] gives the machine: the 82574L over MSI, the 82540EM over INTx,
+    // each published, and each reaching QEMU's network from boot-probe.
+    &["pci 00:02.0 8086:10d3 class 02.00.00 pin 1 caps msi64"],
+    &["drivers: 00:02.0 claimed by e1000, MSI vec "],
+    &["e1000: 00:02.0 52:54:00:4e:58:01, link up 1000 Mbit/s full duplex"],
+    &["pci 00:04.0 8086:100e class 02.00.00 pin 1 "],
+    &["drivers: 00:04.0 claimed by e1000, INTx GSI "],
+    &["e1000: 00:04.0 52:54:00:4e:58:02, link up "],
+    &[
+        "boot-probe: net: 52:54:00:4e:58:01 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over ok",
+    ],
+    &[
+        "boot-probe: net: 52:54:00:4e:58:02 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over ok",
+    ],
     // Every device vector the i8042 asks for is had: a pool run dry would leave a port polled.
     &["ps2: ", " armed (kbd vec0x", ", aux vec0x"],
     // The xHCI, claimed, configured as the laptop's is (MSI, no MSI-X: [`XHCI_DEVICE`]). Its PCI
@@ -586,5 +601,17 @@ fn check_login_chain(transcript: &[u8]) -> R<()> {
             .into());
     }
     println!("xtask: the login chain came up (session-mgr holds its endpoints) ✓");
+    Ok(())
+}
+
+/// **The machine's two NICs**, each on a `user` network of its own: an `e1000e` where QEMU's
+/// default NIC sits, over MSI, and an `e1000`, over INTx, at the addresses boot-probe exchanges
+/// frames on (`bootprobe/net.rs`). Their slots are given, so the xHCI keeps `00:03.0`.
+fn gate_nics(cmd: &mut Command) -> R<()> {
+    crate::qemu::require_user_network()?;
+    for (i, model, slot) in [(1, "e1000e", "02.0"), (2, "e1000", "04.0")] {
+        cmd.arg("-netdev").arg(format!("user,id=nic{i}"));
+        cmd.arg("-device").arg(format!("{model},netdev=nic{i},mac=52:54:00:4e:58:0{i},addr={slot}"));
+    }
     Ok(())
 }
