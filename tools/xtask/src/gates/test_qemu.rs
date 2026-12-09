@@ -162,12 +162,14 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(TIMEOUT_SECS as u64);
     let mut timed_out = false;
     let mut hot = HotPlug::default();
+    let mut flaps = LinkFlaps::default();
     let status = loop {
         match child.try_wait().map_err(|e| format!("wait qemu: {e}"))? {
             Some(st) => break st,
             None => {
                 if let Ok(g) = captured.lock() {
                     hot.step(&g, &qmp_sock);
+                    flaps.step(&g, &qmp_sock, &mut hot.qmp);
                 }
                 if std::time::Instant::now() >= deadline {
                     timed_out = true;
@@ -221,12 +223,18 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
             check_power_node(&transcript)?;
             check_hardware_facts(&transcript)?;
             check_hot_plug(&transcript, &hot)?;
+            check_link_flaps(&flaps)?;
             check_usb_listed(&transcript)?;
             check_past_two_tib()?;
             println!("\nxtask: integration tests PASSED (qemu exit {code})");
             Ok(())
         }
-        Some(code) => Err(format!("integration tests FAILED (qemu exit {code}; expected {PASS_EXIT})").into()),
+        Some(code) => {
+            if let Some(why) = flaps.failed() {
+                println!("xtask: a NIC's link could not be set: {why}");
+            }
+            Err(format!("integration tests FAILED (qemu exit {code}; expected {PASS_EXIT})").into())
+        }
         None => Err("qemu terminated by a signal with no exit code".into()),
     }
 }
@@ -263,7 +271,8 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     &["pci 00:1f.2 8086:2922 class 01.06.01 pin 1 caps msi64"],
     &["drivers: 00:1f.2 claimed by ahci, MSI vec "],
     // The two NICs [`gate_nics`] gives the machine: the 82574L over MSI, the 82540EM over INTx,
-    // each published, and each reaching QEMU's network from boot-probe.
+    // each published, each reaching QEMU's network from boot-probe, and each link taken down and
+    // brought back, which only an interrupt's DPC reports.
     &["pci 00:02.0 8086:10d3 class 02.00.00 pin 1 caps msi64"],
     &["drivers: 00:02.0 claimed by e1000, MSI vec "],
     &["e1000: 00:02.0 52:54:00:4e:58:01, link up 1000 Mbit/s full duplex"],
@@ -271,10 +280,10 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     &["drivers: 00:04.0 claimed by e1000, INTx GSI "],
     &["e1000: 00:04.0 52:54:00:4e:58:02, link up "],
     &[
-        "boot-probe: net: 52:54:00:4e:58:01 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over ok",
+        "boot-probe: net: 52:54:00:4e:58:01 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over, its link goes down and comes back ok",
     ],
     &[
-        "boot-probe: net: 52:54:00:4e:58:02 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over ok",
+        "boot-probe: net: 52:54:00:4e:58:02 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over, its link goes down and comes back ok",
     ],
     // Every device vector the i8042 asks for is had: a pool run dry would leave a port polled.
     &["ps2: ", " armed (kbd vec0x", ", aux vec0x"],
@@ -601,17 +610,5 @@ fn check_login_chain(transcript: &[u8]) -> R<()> {
             .into());
     }
     println!("xtask: the login chain came up (session-mgr holds its endpoints) ✓");
-    Ok(())
-}
-
-/// **The machine's two NICs**, each on a `user` network of its own: an `e1000e` where QEMU's
-/// default NIC sits, over MSI, and an `e1000`, over INTx, at the addresses boot-probe exchanges
-/// frames on (`bootprobe/net.rs`). Their slots are given, so the xHCI keeps `00:03.0`.
-fn gate_nics(cmd: &mut Command) -> R<()> {
-    crate::qemu::require_user_network()?;
-    for (i, model, slot) in [(1, "e1000e", "02.0"), (2, "e1000", "04.0")] {
-        cmd.arg("-netdev").arg(format!("user,id=nic{i}"));
-        cmd.arg("-device").arg(format!("{model},netdev=nic{i},mac=52:54:00:4e:58:0{i},addr={slot}"));
-    }
     Ok(())
 }

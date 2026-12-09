@@ -1,10 +1,13 @@
 //! **NICs as `Net` nodes** (`io-operation.md` § *Net nodes*): each one queried, and on `test-qemu`'s
-//! own two, frames exchanged with QEMU's user network and a read no one can collect taken over.
+//! own two, frames exchanged with QEMU's user network, a read no one can collect taken over, and
+//! the link taken down and brought back by QEMU when this asks, on the serial line.
 
 use super::*;
-use libkern::net::{NET_HEADER_LEN, NET_KIND_FRAME, NET_KIND_STATE, NET_STATE_LEN, NET_STATE_RECORD_LEN};
+use libkern::net::{
+    NET_HEADER_LEN, NET_KIND_FRAME, NET_KIND_STATE, NET_STATE_LEN, NET_STATE_LINK_AT, NET_STATE_RECORD_LEN,
+};
 use libkern::{IO_OPCODE_QUERY, IO_OPCODE_READ, IO_OPCODE_WRITE, IoOp, KError};
-use libos::Op;
+use libos::{Op, Signalled};
 
 /// The addresses `test-qemu` gives its NICs: frames are exchanged on these alone, as that gate's is
 /// the only network known to answer. Every other NIC, a gate's default, is queried only.
@@ -13,6 +16,8 @@ const GATEWAY: [u8; 4] = [10, 0, 2, 2];
 const OFFERED: [u8; 4] = [10, 0, 2, 15];
 const BUF: usize = 4096;
 const WAIT_MS: u64 = 5_000;
+/// What a line asking `test-qemu` to set a NIC's link says after its MAC, then `down` or `up`.
+const LINK_ASK: &[u8] = b" asks for its link ";
 
 /// **Every NIC answers a query with its state, and `test-qemu`'s two reach QEMU's network.**
 pub(super) fn net_test(root: Root<'_>) -> bool {
@@ -41,10 +46,12 @@ pub(super) fn net_test(root: Root<'_>) -> bool {
         let arp = exchange(&node, &arp_request(&mac), |f| arp_reply(f, &mac));
         let dhcp = exchange(&node, &dhcp_discover(&mac), |f| dhcp_offer(f, &mac));
         let taken = a_read_takes_the_place_of_an_abandoned_one(&node);
-        match (arp, dhcp, taken) {
-            (true, true, true) => {
-                line.s(b", 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over ok").end()
-            }
+        let flap = the_link_goes_down_and_comes_back(&node, &mac);
+        match (arp, dhcp, taken, flap) {
+            (true, true, true, true) => line
+                .s(b", 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over, its link")
+                .s(b" goes down and comes back ok")
+                .end(),
             _ => {
                 line.s(b": arp ")
                     .u(arp as u64)
@@ -52,6 +59,8 @@ pub(super) fn net_test(root: Root<'_>) -> bool {
                     .u(dhcp as u64)
                     .s(b" take-over ")
                     .u(taken as u64)
+                    .s(b" link ")
+                    .u(flap as u64)
                     .s(b" FAIL")
                     .end();
                 ok = false;
@@ -70,16 +79,19 @@ fn io(opcode: u32, buffer: &Handle<Memory, MapReadWrite>, length: usize) -> IoOp
     IoOp { opcode, flags: 0, buffer: buffer.raw().0, buf_offset: 0, offset: 0, length: length as u64 }
 }
 
-/// Wait out `op` to [`WAIT_MS`]: its bytes, or `None`, the operation abandoned with its buffer.
+/// What `op` signalled within `ms`, or `None` if it could not be waited on.
+fn wait_on(op: &Op, ms: u64) -> Option<Signalled<1>> {
+    let mut set = WaitSet::<1>::new();
+    set.add_op(op).ok()?;
+    set.wait(super::words::within(ms)).ok()
+}
+
+/// Wait out `op` to [`WAIT_MS`]: its bytes, or `None`. **One not finished is abandoned with its
+/// buffer**, as dropping it would wait for it for good.
 fn finish(mut op: Op, buffer: Handle<Memory, MapReadWrite>) -> Option<(usize, Handle<Memory, MapReadWrite>)> {
-    let signalled = {
-        let mut set = WaitSet::<1>::new();
-        set.add_op(&op).ok()?;
-        set.wait(Deadline::at(clock_ns() + WAIT_MS * MS))
-    };
-    match signalled.map(|s| op.completion_in(&s)) {
-        Ok(Some(Ok(done))) => Some((done.result as usize, buffer)),
-        Ok(Some(Err(_))) => None,
+    match wait_on(&op, WAIT_MS).map(|s| op.completion_in(&s)) {
+        Some(Some(Ok(done))) => Some((done.result as usize, buffer)),
+        Some(Some(Err(_))) => None,
         _ => {
             op.abandon(buffer);
             None
@@ -124,8 +136,18 @@ fn send(node: &Handle<Resource, ReadWrite>, frame: &[u8]) -> bool {
 /// `wanted`**: the parked read is served by the device's interrupt, as a read finding frames
 /// waiting is served in its own call.
 fn exchange(node: &Handle<Resource, ReadWrite>, frame: &[u8], wanted: impl Fn(&[u8]) -> bool) -> bool {
+    answered(node, || send(node, frame), |kind, frame| kind == NET_KIND_FRAME && wanted(frame))
+}
+
+/// **`act` done with a read parked first on an empty ring, then records read until one is
+/// `wanted`**, given its kind and its payload.
+fn answered(
+    node: &Handle<Resource, ReadWrite>,
+    act: impl FnOnce() -> bool,
+    wanted: impl Fn(usize, &[u8]) -> bool,
+) -> bool {
     let Some((op, buf)) = park(node) else { return false };
-    if !send(node, frame) {
+    if !act() {
         op.abandon(buf);
         return false;
     }
@@ -145,14 +167,14 @@ fn exchange(node: &Handle<Resource, ReadWrite>, frame: &[u8], wanted: impl Fn(&[
     false
 }
 
-/// Whether the `n` bytes of records in `buf` hold a frame that is `wanted`.
-fn holds(buf: &Handle<Memory, MapReadWrite>, n: usize, wanted: &impl Fn(&[u8]) -> bool) -> bool {
+/// Whether the `n` bytes of records in `buf` hold one that is `wanted`.
+fn holds(buf: &Handle<Memory, MapReadWrite>, n: usize, wanted: &impl Fn(usize, &[u8]) -> bool) -> bool {
     let Some(read) = bytes(buf, n) else { return false };
     let mut at = 0;
     while at + NET_HEADER_LEN <= read.len() {
         let len = u16::from_le_bytes([read[at], read[at + 1]]) as usize;
         let payload = read.get(at + NET_HEADER_LEN..at + NET_HEADER_LEN + len).unwrap_or(&[]);
-        if read[at + 2] as usize == NET_KIND_FRAME && wanted(payload) {
+        if wanted(read[at + 2] as usize, payload) {
             return true;
         }
         at += NET_HEADER_LEN + len;
@@ -166,14 +188,13 @@ fn park(node: &Handle<Resource, ReadWrite>) -> Option<(Op, Handle<Memory, MapRea
     (0..16).find_map(|_| {
         let buf = buffer()?;
         let mut op = Op::submit(node.raw(), &io(IO_OPCODE_READ, &buf, BUF)).ok()?;
-        let signalled = {
-            let mut set = WaitSet::<1>::new();
-            set.add_op(&op).ok()?;
-            set.wait(Deadline::at(clock_ns() + 50 * MS)).ok()?
-        };
-        match op.completion_in(&signalled) {
-            Some(_) => None,
-            None => Some((op, buf)),
+        match wait_on(&op, 50).map(|s| op.completion_in(&s)) {
+            Some(None) => Some((op, buf)),
+            Some(Some(_)) => None,
+            None => {
+                op.abandon(buf);
+                None
+            }
         }
     })
 }
@@ -183,8 +204,18 @@ fn park(node: &Handle<Resource, ReadWrite>) -> Option<(Op, Handle<Memory, MapRea
 fn a_read_takes_the_place_of_an_abandoned_one(node: &Handle<Resource, ReadWrite>) -> bool {
     let read = |buf: &Handle<Memory, MapReadWrite>| Op::submit(node.raw(), &io(IO_OPCODE_READ, buf, BUF));
     let Some((first, first_buf)) = park(node) else { return false };
-    let Some(beside) = buffer() else { return false };
-    let refused = matches!(read(&beside), Err(e) if e.code() == KError::WouldBlock);
+    let Some(beside) = buffer() else {
+        first.abandon(first_buf);
+        return false;
+    };
+    let refused = match read(&beside) {
+        Err(e) => e.code() == KError::WouldBlock,
+        Ok(op) => {
+            op.abandon(beside);
+            first.abandon(first_buf);
+            return false;
+        }
+    };
     first.abandon(first_buf);
     let next = read(&beside);
     let taken = next.is_ok();
@@ -192,6 +223,18 @@ fn a_read_takes_the_place_of_an_abandoned_one(node: &Handle<Resource, ReadWrite>
         op.abandon(beside);
     }
     refused && taken
+}
+
+/// **Its link taken down and brought back**, each asked of `test-qemu` on the serial line once a
+/// read is parked, which the change must serve as a state record.
+fn the_link_goes_down_and_comes_back(node: &Handle<Resource, ReadWrite>, mac: &[u8; 6]) -> bool {
+    [false, true].into_iter().all(|up| {
+        let ask = || {
+            Line::new().s(b"boot-probe: net: ").s(&hex_mac(mac)).s(LINK_ASK).s(if up { b"up" } else { b"down" }).end();
+            true
+        };
+        answered(node, ask, |kind, state| kind == NET_KIND_STATE && state.get(NET_STATE_LINK_AT) == Some(&(up as u8)))
+    })
 }
 
 fn hex_mac(mac: &[u8; 6]) -> Vec<u8> {
