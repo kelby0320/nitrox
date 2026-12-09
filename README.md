@@ -53,10 +53,11 @@ pinned there. An image's first build fetches ripgrep and its crates from crates.
 sudo apt install qemu-system-x86 ovmf gdisk mtools dosfstools e2fsprogs
 ```
 
-`curl` fetches the pinned [Limine](https://github.com/limine-bootloader/limine) release the first
-time an image is built. QEMU's UEFI firmware is looked for where the common distributions put it;
-`NITROX_OVMF` names it otherwise. **`--kvm` is worth having**: it is faster, and needed with a QEMU
-older than 9.0, whose software emulation lacks the x2APIC the kernel requires.
+`test-qemu` needs QEMU's `user` network, which Ubuntu's package has; a QEMU built from source needs
+libslirp. `curl` fetches the pinned [Limine](https://github.com/limine-bootloader/limine) release
+the first time an image is built. QEMU's UEFI firmware is looked for where the common distributions
+put it; `NITROX_OVMF` names it otherwise. **`--kvm` is worth having**: it is faster, and needed with
+a QEMU older than 9.0, whose software emulation lacks the x2APIC the kernel requires.
 
 ## Running it
 

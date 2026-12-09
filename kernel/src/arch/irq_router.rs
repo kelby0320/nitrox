@@ -53,7 +53,8 @@ pub trait ArchIrqRouter {
     /// x86, a SPI number on aarch64); resolving a legacy/device IRQ to that line
     /// number is the architecture's own concern. Any CPU may call it, or `mask`
     /// and `unmask`, an ISR included: the router serialises its own registers.
-    /// Returns `false`, changing nothing, for a line without an entry or a `dest` it cannot name.
+    /// Returns `false`, changing nothing, for a line without an entry, a `dest` it cannot name, or a
+    /// line routed and unmasked already.
     ///
     /// # Safety
     /// Ring-0 only; valid after [`init`](ArchIrqRouter::init). The caller must

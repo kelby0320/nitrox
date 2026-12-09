@@ -176,7 +176,7 @@ fn decode_function<C: Cfg>(cfg: &C, seg: u16, bus: u8, dev: u8, func: u8) -> Res
 fn log_function(desc: &ResourceDescriptor, caps: &Capabilities) {
     let id = &desc.identity;
     crate::kprintln!(
-        "pci {:02x}:{:02x}.{} {:04x}:{:04x} class {:02x}.{:02x}.{:02x} pin {} {}",
+        "pci {:02x}:{:02x}.{} {:04x}:{:04x} class {:02x}.{:02x}.{:02x} pin {} {} rev {:02x}",
         desc.bus,
         desc.dev,
         desc.func,
@@ -186,7 +186,8 @@ fn log_function(desc: &ResourceDescriptor, caps: &Capabilities) {
         id.subclass,
         id.prog_if,
         desc.interrupt.pin,
-        caps
+        caps,
+        id.revision
     );
     let mut i = 0;
     while i < desc.bars.len() {

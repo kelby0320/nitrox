@@ -34,6 +34,12 @@ impl<T> KBox<T> {
     /// Aborts the kernel if called before `mm::slab::slab_init` has run: a use-before-init
     /// bug, not an out-of-memory condition — see [`kmalloc`](crate::mm::slab::kmalloc).
     pub fn try_new(val: T) -> Result<Self, AllocError> {
+        Self::try_new_with(|| val)
+    }
+
+    /// [`try_new`](Self::try_new), the `T` made by `make` **only once its space is had**: for a
+    /// value whose making cannot be undone, such as a device given memory.
+    pub fn try_new_with(make: impl FnOnce() -> T) -> Result<Self, AllocError> {
         let ptr = if mem::size_of::<T>() == 0 {
             // A zero-sized `T` needs no storage; a dangling-but-aligned pointer will do.
             NonNull::<T>::dangling()
@@ -44,8 +50,8 @@ impl<T> KBox<T> {
         // SAFETY: `ptr` is aligned for `T` and addresses `size_of::<T>()`
         // writable bytes that nothing else aliases — a no-op write target
         // for a ZST, freshly allocated storage otherwise. The write moves
-        // `val` in, initialising the allocation.
-        unsafe { ptr::write(ptr.as_ptr(), val) };
+        // the value in, initialising the allocation.
+        unsafe { ptr::write(ptr.as_ptr(), make()) };
         Ok(KBox { ptr })
     }
 
@@ -151,6 +157,24 @@ mod tests {
         init_global_heap();
         let b = KBox::try_new(42u32).unwrap();
         assert_eq!(*b, 42);
+    }
+
+    /// **A value made with `try_new_with` is made only once its space is had**: one aligned past
+    /// what the heap serves is refused unmade.
+    #[test]
+    fn try_new_with_makes_nothing_it_has_no_space_for() {
+        init_global_heap();
+        #[repr(align(8192))]
+        #[allow(dead_code, reason = "a byte, so the type has a size; never read")]
+        struct Aligned(u8);
+        let made = core::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            Aligned(1)
+        };
+        assert!(KBox::try_new_with(make).is_err());
+        assert_eq!(made.get(), 0, "refused, unmade");
+        assert_eq!(*KBox::try_new_with(|| 7u8).unwrap(), 7);
     }
 
     #[test]

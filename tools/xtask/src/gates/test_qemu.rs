@@ -113,6 +113,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
         .arg("-smp")
         .arg("4")
         .arg("-no-reboot");
+    gate_nics(&mut cmd)?;
     test_qemu_usb_args(&mut cmd)?;
 
     cmd.stdout(std::process::Stdio::piped());
@@ -161,12 +162,14 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(TIMEOUT_SECS as u64);
     let mut timed_out = false;
     let mut hot = HotPlug::default();
+    let mut flaps = LinkFlaps::default();
     let status = loop {
         match child.try_wait().map_err(|e| format!("wait qemu: {e}"))? {
             Some(st) => break st,
             None => {
                 if let Ok(g) = captured.lock() {
                     hot.step(&g, &qmp_sock);
+                    flaps.step(&g, &qmp_sock, &mut hot.qmp);
                 }
                 if std::time::Instant::now() >= deadline {
                     timed_out = true;
@@ -220,12 +223,18 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
             check_power_node(&transcript)?;
             check_hardware_facts(&transcript)?;
             check_hot_plug(&transcript, &hot)?;
+            check_link_flaps(&flaps)?;
             check_usb_listed(&transcript)?;
             check_past_two_tib()?;
             println!("\nxtask: integration tests PASSED (qemu exit {code})");
             Ok(())
         }
-        Some(code) => Err(format!("integration tests FAILED (qemu exit {code}; expected {PASS_EXIT})").into()),
+        Some(code) => {
+            if let Some(why) = flaps.failed() {
+                println!("xtask: a NIC's link could not be set: {why}");
+            }
+            Err(format!("integration tests FAILED (qemu exit {code}; expected {PASS_EXIT})").into())
+        }
         None => Err("qemu terminated by a signal with no exit code".into()),
     }
 }
@@ -261,6 +270,23 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     &["madt: lapic-nmi uid 0xff lint 1 flags 0x0"],
     &["pci 00:1f.2 8086:2922 class 01.06.01 pin 1 caps msi64"],
     &["drivers: 00:1f.2 claimed by ahci, MSI vec "],
+    // The two NICs [`gate_nics`] gives the machine: the 82574L over MSI, the 82540EM over INTx,
+    // each published, each reaching QEMU's network from boot-probe, and each link taken down and
+    // brought back, which only an interrupt's DPC reports.
+    &["pci 00:02.0 8086:10d3 class 02.00.00 pin 1 caps msi64"],
+    &["drivers: 00:02.0 claimed by e1000, MSI vec "],
+    &["e1000: 00:02.0 52:54:00:4e:58:01, link up 1000 Mbit/s full duplex"],
+    &["pci 00:04.0 8086:100e class 02.00.00 pin 1 "],
+    &["drivers: 00:04.0 claimed by e1000, INTx GSI "],
+    &["e1000: 00:04.0 52:54:00:4e:58:02, link up "],
+    &[
+        "boot-probe: net: 52:54:00:4e:58:01 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over, its link goes down and comes back ok",
+    ],
+    &[
+        "boot-probe: net: 52:54:00:4e:58:02 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over, its link goes down and comes back ok",
+    ],
+    // Every device vector the i8042 asks for is had: a pool run dry would leave a port polled.
+    &["ps2: ", " armed (kbd vec0x", ", aux vec0x"],
     // The xHCI, claimed, configured as the laptop's is (MSI, no MSI-X: [`XHCI_DEVICE`]). Its PCI
     // line is held to what QEMU 8.2 and 11 both say: CI runs the first, a workstation the second.
     &["pci 00:03.0 1033:0194 class 0c.03.30 ", "caps msi64"],

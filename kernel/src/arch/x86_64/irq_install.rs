@@ -50,7 +50,7 @@ impl ArchIrqInstall for X86IrqInstall {
     }
 
     /// No router involvement. The destination is checked **before** a vector is taken, so a
-    /// refusal costs nothing from the pool of eight.
+    /// refusal costs the pool nothing.
     unsafe fn install_msi(handler: extern "C" fn()) -> Result<(MsiMessage, DeviceVector), InstallError> {
         let dest = crate::arch::Irq::id();
         if dest > MSI_MAX_DEST {

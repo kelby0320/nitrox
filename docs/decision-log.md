@@ -40114,3 +40114,30 @@ Found on the way, and in the plan:
 - **The DPC drains into a read while it is parked**, and lends it only with bytes to deliver. The
   first build lent it, drained, and parked it again when given nothing: an arrival between found it
   lent, and was not served until the next interrupt, after a link-down perhaps never (the review).
+
+## 2026-12-09 — Phase 8 Part A built: the e1000, and two NICs on QEMU's network
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § Part A, built on `phase-8/a2-e1000`.
+- **One driver for the 82574L and the 82540EM**, published as `Net` nodes under their PCI
+  functions, its rings implementing what `drivers::net` asks of a NIC. The MAC is read from
+  `RAL0`/`RAH0`; `ITR` is never written.
+- **AHCI's MSI-else-INTx install moved to `drivers::signal`**, as the e1000 needs the same. Its lines
+  keep their words, each driver's name first.
+- **The device vector pool is sixteen**: a `test-qemu` boot took seven, and two NICs probed before
+  the console and the i8042 left the i8042's aux port polled. `test-qemu` now requires its `armed`
+  line; a pool of six fails it.
+- **`test-qemu` boots an e1000e over MSI and an e1000 over INTx**, each on a `user` network of its
+  own, which xtask requires of QEMU. boot-probe exchanges frames on them alone, known by their MACs:
+  an ARP request answered by `10.0.2.2` and a DHCP discover answered by an offer of `10.0.2.15`,
+  each with a read parked first, so the device's interrupt serves the answer. **The first version
+  read after sending, and passed with the ISR queueing no DPC**: the reply was already waiting, and
+  was read in the call that found it.
+- **The `pci` line ends with the function's revision**, so the laptop's own boot can say which
+  Realtek it has.
+- **A second device on a routed INTx line is refused** (`InstallError::Shared`), from the PR's
+  review: a third e1000, at `00:05.0`, shares GSI 10 with the one at `00:04.0`, and its install
+  rewrote the line's entry, taking the first's interrupts. Its driver now declines; shared INTx
+  stays deferred.
+- **`test-qemu` takes each NIC's link down and brings it back** over QMP, as boot-probe asks on
+  the serial line, and each change must reach a read parked before it: nothing held the DPC's
+  link path before.

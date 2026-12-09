@@ -54,6 +54,8 @@ struct IoApic {
     regs: Mmio<'static>,
     gsi_base: u32,
     entries: u32,
+    /// The entries routed and unmasked, a bit each: a line one device listens on.
+    live: [u64; 4],
 }
 
 impl IoApic {
@@ -88,7 +90,28 @@ impl IoApic {
             let low = self.read(REG_REDTBL_BASE + 2 * idx);
             let low = if masked { low | 1 << 16 } else { low & !(1 << 16) };
             self.write(REG_REDTBL_BASE + 2 * idx, low);
+            self.set_live(idx, !masked);
         }
+    }
+
+    fn is_live(&self, idx: u32) -> bool {
+        self.live[idx as usize / 64] & 1 << (idx % 64) != 0
+    }
+
+    fn set_live(&mut self, idx: u32, live: bool) {
+        let (word, bit) = (idx as usize / 64, 1 << (idx % 64));
+        self.live[word] = if live { self.live[word] | bit } else { self.live[word] & !bit };
+    }
+
+    /// **Entry `idx` given `vector` on `dest`, unmasked**, unless a device already listens on it:
+    /// whether it was, as a level line's second device would rewrite the first's vector.
+    fn claim(&mut self, idx: u32, vector: u8, dest: u8, trigger: TriggerMode, polarity: Polarity) -> bool {
+        if self.is_live(idx) {
+            return false;
+        }
+        self.write_entry(idx, encode_rte(vector, dest, polarity, trigger, false));
+        self.set_live(idx, true);
+        true
     }
 }
 
@@ -167,7 +190,7 @@ impl ArchIrqRouter for X86IoApic {
 
         // SAFETY: `io.addr` is the IOAPIC's MMIO frame from the MADT, the kernel's for good.
         let regs = unsafe { kvmap::map_mmio(io.addr, IOWIN + 4) }?;
-        let mut ioapic = IoApic { regs, gsi_base: io.gsi_base, entries: 0 };
+        let mut ioapic = IoApic { regs, gsi_base: io.gsi_base, entries: 0, live: [0; 4] };
         ioapic.entries = ((ioapic.read(REG_VER) >> 16) & 0xFF) + 1;
         let masked = encode_rte(0, 0, Polarity::ActiveHigh, TriggerMode::Edge, true);
         for idx in 0..ioapic.entries {
@@ -191,8 +214,7 @@ impl ArchIrqRouter for X86IoApic {
         let mut guard = IOAPIC.lock();
         let Some(io) = guard.as_mut() else { return false };
         let Some((idx, dest)) = io.names(irq, dest) else { return false };
-        io.write_entry(idx, encode_rte(vector, dest, polarity, trigger, false));
-        true
+        io.claim(idx, vector, dest, trigger, polarity)
     }
 
     unsafe fn mask(irq: u32) {
@@ -274,7 +296,7 @@ pub(crate) unsafe fn install_isa_irq(isa_irq: u8, handler: extern "C" fn()) -> R
 }
 
 /// **Route `gsi` to `dest` on a vector from `pool` for `handler`**, which dropped masks the line and
-/// stays taken; an error, taking none, if it cannot.
+/// stays taken; an error, taking none, if it cannot, or if another device's handler has the line.
 ///
 /// # Safety
 /// As [`install_isa_irq`].
@@ -286,15 +308,16 @@ pub(super) unsafe fn install(
     trigger: TriggerMode,
     polarity: Polarity,
 ) -> Result<DeviceVector, InstallError> {
-    if !IOAPIC.lock().as_ref().is_some_and(|io| io.names(gsi, dest).is_some()) {
-        return Err(InstallError::Unreachable);
+    let mut guard = IOAPIC.lock();
+    let io = guard.as_mut().ok_or(InstallError::Unreachable)?;
+    let (idx, dest) = io.names(gsi, dest).ok_or(InstallError::Unreachable)?;
+    if io.is_live(idx) {
+        return Err(InstallError::Shared);
     }
     let vector = pool.take(handler, Held::Idle)?;
-    // SAFETY: forwarded from this fn's contract; the handler for `vector` was just
-    // registered, so the routed interrupt has somewhere to land.
-    if !unsafe { X86IoApic::route(gsi, vector.vector(), dest, trigger, polarity) } {
-        return Err(InstallError::Unreachable);
-    }
+    // The handler for `vector` was just registered, so the routed interrupt has somewhere to land.
+    io.claim(idx, vector.vector(), dest, trigger, polarity);
+    drop(guard);
     Ok(vector.routed(gsi))
 }
 
@@ -302,6 +325,7 @@ pub(super) unsafe fn install(
 mod tests {
     use super::*;
     use crate::arch::x86_64::acpi::SourceOverride;
+    use crate::arch::x86_64::idt::DEVICE_IRQ_COUNT;
 
     #[test]
     fn encode_rte_bit_layout() {
@@ -330,31 +354,32 @@ mod tests {
     /// **An IOAPIC serves the GSIs from its base to its count**, and neither neighbour.
     #[test]
     fn an_ioapic_serves_its_gsis_and_neither_neighbour() {
-        let io = IoApic { regs: fake_regs(), gsi_base: 24, entries: 24 };
+        let io = IoApic { regs: fake_regs(), gsi_base: 24, entries: 24, live: [0; 4] };
         assert_eq!(io.entry(23), None);
         assert_eq!(io.entry(24), Some(0));
         assert_eq!(io.entry(47), Some(23));
         assert_eq!(io.entry(48), None);
-        assert_eq!(IoApic { regs: fake_regs(), gsi_base: u32::MAX, entries: 24 }.entry(0), None);
+        assert_eq!(IoApic { regs: fake_regs(), gsi_base: u32::MAX, entries: 24, live: [0; 4] }.entry(0), None);
     }
 
     /// **A destination wider than the entry's eight bits is refused**, not truncated.
     #[test]
     fn a_destination_wider_than_the_entry_is_refused_rather_than_truncated() {
-        let io = IoApic { regs: fake_regs(), gsi_base: 0, entries: 24 };
+        let io = IoApic { regs: fake_regs(), gsi_base: 0, entries: 24, live: [0; 4] };
         assert_eq!(io.names(9, 0xFF), Some((9, 0xFF)));
         assert_eq!(io.names(9, 0x100), None);
         assert_eq!(io.names(24, 0), None);
     }
 
     /// **A refused install takes no vector**, and one that routes takes one, which dropped masks its
-    /// line and stays taken: an interrupt may be on its way.
+    /// line and stays taken: an interrupt may be on its way. **A line a device listens on is refused
+    /// to a second**, whose vector would replace the first's, until the first lets it go.
     #[test]
     fn a_refused_install_takes_no_vector_and_a_dropped_route_is_masked_and_kept() {
         extern "C" fn handler() {}
         static POOL: VectorPool = VectorPool::new();
         let regs = fake_regs();
-        *IOAPIC.lock() = Some(IoApic { regs, gsi_base: 0, entries: 24 });
+        *IOAPIC.lock() = Some(IoApic { regs, gsi_base: 0, entries: 24, live: [0; 4] });
         let install = |gsi, dest| {
             // SAFETY: a host test, where nothing delivers the interrupt.
             unsafe { install(&POOL, gsi, dest, handler, TriggerMode::Level, Polarity::ActiveLow) }
@@ -375,6 +400,13 @@ mod tests {
         assert_eq!(regs.read32(IOREGSEL), REG_REDTBL_BASE + 2 * 10, "entry 10's low dword written last");
         assert_ne!(regs.read32(IOWIN) & 1 << 16, 0, "a route given back is masked");
         assert_ne!(POOL.handler(slot), 0, "and its vector kept");
+        let first = install(11, 0).expect("routed");
+        let taken = (0..DEVICE_IRQ_COUNT).filter(|&i| POOL.handler(i) != 0).count();
+        assert_eq!(install(11, 0).err(), Some(InstallError::Shared), "a line a device listens on");
+        assert_eq!((0..DEVICE_IRQ_COUNT).filter(|&i| POOL.handler(i) != 0).count(), taken, "took no vector");
+        assert_eq!(regs.read32(IOWIN) & 0xFF, first.vector() as u32, "the first's vector kept");
+        drop(first);
+        install(11, 0).expect("a line masked when its device let go is routed again").commit();
         *IOAPIC.lock() = None;
     }
 

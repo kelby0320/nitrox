@@ -5,7 +5,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
-parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08.**
+parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 to A.4 built
+2026-12-09 — Part A built.**
 
 ---
 
@@ -220,6 +221,20 @@ boot-probe, in `test-qemu`, finds each `Net` node in the registry, and on each:
 
 `test-qemu` also requires the i8042's `armed` line, so a vector pool run dry fails it rather than
 leaving a device polled. Each check is controlled against its mutation.
+
+**A.2 to A.4 built 2026-12-09** ([`drivers-and-irps.md`](../architecture/drivers-and-irps.md)
+§ *A NIC*). Where they depart:
+- **AHCI's interrupt install is every PCI driver's**, moved to `drivers::signal`, its lines the
+  driver's name's, as a gate matches `ahci: irq via MSI`.
+- **`test-qemu`'s NICs are known by their MACs**, `52:54:00:4e:58:01` and `:02`: boot-probe
+  exchanges frames on those alone and queries any other, as every gate's machine has QEMU's default
+  NIC and only `test-qemu`'s network is known to answer. Their slots are given, `02.0` and `04.0`, so
+  the xHCI keeps `00:03.0`.
+- **Each exchange parks a read first, on an empty ring, then sends**, so its answer is served by
+  the device's interrupt: a read sent after the request found the reply waiting, and passed with
+  the ISR queueing no DPC.
+- **`test-qemu` sets each NIC's link down, then up**, over QMP, as boot-probe asks on the serial
+  line, so a link change's path through the DPC is held too.
 
 ## Part B — The netstack server
 

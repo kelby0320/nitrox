@@ -415,6 +415,7 @@ guarantees it, so no xAPIC fallback is carried), which puts a floor on the host:
 | TCG (default) | **QEMU ≥ 9.0** — TCG only emulates x2APIC from 9.0 |
 | KVM (`--kvm`) | `/dev/kvm`; any QEMU, since KVM's in-kernel APIC has long supported x2APIC |
 | A gate with a QMP socket | QEMU's `log` trace backend, its default build's: `Qmp::connect` refuses one without |
+| `test-qemu` | QEMU's `user` network (libslirp), which Ubuntu's package has: `xtask` refuses one without, saying so |
 
 On an older QEMU under TCG the guest panics with `CPU lacks x2APIC`, which reads
 like a kernel bug and is not one. `xtask` **preflights** this: it checks the QEMU
@@ -445,7 +446,7 @@ each time.
 |---|---|---|---|
 | `check-images` | `images` | 147 | A test or live image differing from the release one in anything new: a build-mode feature changing a program's bytes, or the live root not the release root. |
 | `check-shutdown` | `images` | 76 | `with power shutdown`'s sequence, the root left clean on the host, and the clock set and kept across a reboot. |
-| `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI. |
+| `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI; two NICs, an e1000e over MSI and an e1000 over INTx, each answered by QEMU's network through its interrupt, and its link taken down and brought back over QMP. |
 | `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — `OSC 7` back to `nxterm`, and the PS/2 locks and lights read from QEMU's trace. |
 | `check-fbcon` | `harness` | 35 | A machine with no serial port: the boot and a panic read off the screen with the kernel's own glyphs. |
 | `test-interactive` | `release` | 120 / 32 | The release image's serial login and shell, its 70 steps through the real `login()` and `tty` layer, a Ctrl-C at `nitrox login:` among them. |
@@ -496,7 +497,11 @@ written bytes and the page cache's write-backs in `/dev/devices/io.tsm` by at le
 and, since Part H.4, by no more than 40 writes, its data a run of pages an IRP and its zeroes
 64 KiB a write, with no read a page: what a grow added fills as zero without one, and the server
 reads its metadata once. A file the build put there reads back as written in at most eight reads,
-each fill reading up to 31 pages ahead.
+each fill reading up to 31 pages ahead. Since Phase 8 Part A.2 **two NICs**, an e1000e over MSI and
+an e1000 over INTx, each on a `user` network of its own: `boot-probe` queries each node's state,
+sends an ARP request and a DHCP discover, each answer served by the interrupt to a read parked
+before it was sent, takes a dead read over, and **asks for each link down, then up**, on the serial
+line. The host answers each over QMP with `set_link`, and the change must reach a parked read.
 
 `cargo xtask test-interactive` is the serial column's gate on the **release image**. It types at
 the real prompt over the serial console and matches on what comes back — 70 steps,

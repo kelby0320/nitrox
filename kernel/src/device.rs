@@ -294,6 +294,29 @@ impl Registry {
         self.push(entry).then_some(id)
     }
 
+    /// Append a NIC's node under the PCI function at `function`'s address: its id, or `None`.
+    pub fn add_net(
+        &mut self,
+        node: Ref<DeviceNode>,
+        function: &ResourceDescriptor,
+        driver: &'static str,
+    ) -> Option<u32> {
+        let (parent, id) = (self.pci_parent(function), self.entries.len() as u32);
+        let kind = DeviceKind::Network;
+        let entry = Entry {
+            node,
+            kind,
+            served: NOT_SERVED,
+            parent,
+            driver,
+            usb: None,
+            departed: false,
+            boot: false,
+            guid: [0; 16],
+        };
+        self.push(entry).then_some(id)
+    }
+
     /// The index of the PCI function at `desc`'s address, if `desc` names one.
     fn pci_parent(&self, desc: &ResourceDescriptor) -> u32 {
         // `0xFFFF` is `ResourceDescriptor::ZERO`'s vendor: no PCI device, and its all-zero
@@ -575,6 +598,16 @@ pub fn register_usb(
     let id = DEVICES.lock().add_usb(node, controller, driver, facts);
     if id.is_none() {
         crate::kprintln!("device: table full; dropping a USB device");
+    }
+    announce();
+    id
+}
+
+/// Append a NIC's node under its PCI `function`: its id, or `None` when the table could not take it.
+pub fn register_net(node: Ref<DeviceNode>, function: &ResourceDescriptor, driver: &'static str) -> Option<u32> {
+    let id = DEVICES.lock().add_net(node, function, driver);
+    if id.is_none() {
+        crate::kprintln!("device: table full; dropping a NIC");
     }
     announce();
     id

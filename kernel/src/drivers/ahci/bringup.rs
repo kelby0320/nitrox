@@ -105,7 +105,7 @@ pub fn init(controller: &DeviceNode) -> Outcome {
         give_back(&mut disk);
         return declined("the disk's device node could not be allocated");
     };
-    let (signal, vector) = match install_signal(&cfg, desc.interrupt.line as u32) {
+    let (signal, vector) = match crate::drivers::signal::install(DRIVER, &cfg, desc.interrupt.line as u32, isr) {
         Ok(installed) => installed,
         Err(e) => {
             give_back(&mut disk);
@@ -128,62 +128,6 @@ pub fn init(controller: &DeviceNode) -> Outcome {
     disk.counted.attach(&r);
     vector.commit();
     Outcome::Claimed { driver: DRIVER, signal }
-}
-
-/// **The controller's interrupt**: MSI, which needs no interrupt-line register (UEFI often leaves
-/// it meaningless), else INTx from `gsi`; INTx's refusal, logged, if neither is had.
-fn install_signal(cfg: &Option<crate::pci::Config>, gsi: u32) -> Result<(Signal, DeviceVector), InstallError> {
-    if let Some(cfg) = cfg
-        && let Some(msi) = crate::pci::read_msi(cfg)
-    {
-        // SAFETY: ring-0, post-Irq::init; `isr` stays valid for the kernel's
-        // lifetime, and nothing can be delivered until the message is written.
-        match unsafe { crate::arch::IrqInstall::install_msi(isr) } {
-            // SAFETY: the handler for `msg.vector` was just registered, so
-            // the device may write the message from here on.
-            Ok((msg, vector)) if unsafe { crate::pci::program_msi(cfg, &msi, msg.address, msg.data) } => {
-                // MSI does not suppress INTx, and a device able to do both
-                // would assert a line nothing is listening on.
-                crate::pci::set_intx_disabled(cfg, true);
-                crate::kprintln!(
-                    "ahci: irq via MSI (vec {:#04x}, addr {:#x}, data {:#06x}, {}-bit cap at {:#04x})",
-                    msg.vector,
-                    msg.address,
-                    msg.data,
-                    if msi.addr64 { 64 } else { 32 },
-                    msi.off
-                );
-                return Ok((Signal::Msi { vector: msg.vector }, vector));
-            }
-            Ok((_, vector)) => {
-                vector.give_back();
-                crate::kprintln!("ahci: MSI declined — the capability cannot hold the message address; falling back")
-            }
-            Err(InstallError::PoolFull) => {
-                crate::kprintln!("ahci: MSI declined — no device vector is free; falling back")
-            }
-            Err(InstallError::Unreachable) => {
-                crate::kprintln!("ahci: MSI declined — this CPU cannot be named in a message; falling back")
-            }
-        }
-    }
-    // The GSI is the PCI interrupt-line register's (ACPI `_PRT` routing is deferred).
-    // SAFETY: ring-0, post-IrqRouter::init; `isr` stays valid for the kernel's lifetime.
-    let vector = match unsafe { crate::arch::IrqInstall::install_intx(gsi, isr) } {
-        Ok(vector) => vector,
-        Err(e) => {
-            match e {
-                InstallError::PoolFull => crate::kprintln!("ahci: no device vector is free for GSI {}", gsi),
-                InstallError::Unreachable => crate::kprintln!("ahci: GSI {} cannot be routed to the boot CPU", gsi),
-            }
-            return Err(e);
-        }
-    };
-    if let Some(cfg) = cfg {
-        crate::pci::set_intx_disabled(cfg, false);
-    }
-    crate::kprintln!("ahci: irq via INTx (GSI {}, vec {:#04x})", gsi, vector.vector());
-    Ok((Signal::Intx { gsi, vector: vector.vector() }, vector))
 }
 
 /// A claimed disk, and its name's bytes and length.

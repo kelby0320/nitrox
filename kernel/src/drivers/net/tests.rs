@@ -143,14 +143,25 @@ fn a_read_takes_the_state_then_whole_frames() {
     assert_eq!(delivered(&buf, &op), std::vec![(NET_KIND_FRAME, frame(600, 2))], "the second, no state owed");
 }
 
+/// **The link is read under the lock**, so of two DPC instances the later read is applied last.
+#[test]
+fn the_link_is_read_under_the_lock() {
+    let nic = nic(0);
+    link(&nic, || {
+        assert!(nic.try_lock().is_none(), "read with the lock held");
+        (false, false, 0)
+    });
+    assert!(!nic.lock().reader.ring.state().link_up, "and applied");
+}
+
 #[test]
 fn link_changes_coalesce_into_the_latest_state_and_count() {
     let nic = nic(0);
     let (buf, op) = (buffer(), po());
     assert_eq!(read(&nic, &buf, &op, 0, 2048), Ok(()), "the state at bring-up");
-    link(&nic, false, false, 0);
-    link(&nic, true, true, 100);
-    link(&nic, true, true, 100);
+    link(&nic, || (false, false, 0));
+    link(&nic, || (true, true, 100));
+    link(&nic, || (true, true, 100));
     let (buf, op) = (buffer(), po());
     assert_eq!(read(&nic, &buf, &op, 0, 2048), Ok(()));
     let got = delivered(&buf, &op);
@@ -175,7 +186,7 @@ fn a_read_given_only_bad_frames_stays_parked_and_a_link_change_serves_it() {
     on_rx(&nic);
     assert!(!pending_op_is_signaled(&op), "a bad frame alone gives the read nothing");
     assert!(nic.lock().reader.read.parked().is_some(), "and it stays parked, never lent");
-    link(&nic, false, false, 0);
+    link(&nic, || (false, false, 0));
     let got = delivered(&buf, &op);
     assert_eq!((got.len(), got[0].0, got[0].1[6]), (1, NET_KIND_STATE, 0), "the link down, at once");
     reclaim(&nic);
@@ -347,7 +358,7 @@ fn a_query_answers_the_state_now() {
     let nic = nic(0);
     let buf = buffer();
     assert_eq!(query(&nic, &buf, 0, 15), Err(KError::InvalidArgument));
-    link(&nic, false, true, 0);
+    link(&nic, || (false, true, 0));
     assert_eq!(query(&nic, &buf, 0, 16), Ok(16));
     let mut bytes = [0u8; 16];
     buf.copy_out(0, &mut bytes);

@@ -4,6 +4,7 @@
 
 pub mod ahci;
 pub mod console;
+pub mod e1000;
 pub mod gpt;
 pub mod hid;
 pub mod input;
@@ -11,6 +12,7 @@ pub mod net;
 pub mod partitions;
 pub mod ps2;
 pub mod reader;
+pub mod signal;
 pub mod xhci;
 
 use crate::arch::cpu::ArchCpu;
@@ -36,6 +38,8 @@ pub fn probe(flags: &crate::cmdline::Flags) {
             crate::device::record_outcome(node.descriptor(), ahci::init(node));
         } else if class == xhci::PCI_CLASS {
             crate::device::record_outcome(node.descriptor(), xhci::init(node, flags.usb_off));
+        } else if e1000::matches(id.vendor, id.device) {
+            crate::device::record_outcome(node.descriptor(), e1000::init(node));
         }
     }
 
