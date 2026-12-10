@@ -12,8 +12,9 @@ of 2026-12-09.
   among them. `git log -p -- third_party/smoltcp` shows each change.
 - **Upstream closes a pull request with LLM-written content** (its template, 2026-11-13), and
   Nitrox's code is written that way, so these fixes stay here.
-- **Each change is held by a test in `userspace/netstack`**, at smoltcp's public API, which fails
-  without it.
+- **Each change is held by a test that fails without it**: a fix by one in `userspace/netstack`, at
+  smoltcp's public API.
 
 | Change | Upstream | The test |
 |---|---|---|
+| **`alloc` names `managed/alloc` alone**, in `Cargo.toml`, not `defmt?/alloc` too: a weak dependency feature, it put `defmt` and eight crates under it in our lockfile, which nothing builds | ours | the licence check (`cargo xtask test`), which fails on `defmt` with it back |
