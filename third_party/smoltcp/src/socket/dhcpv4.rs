@@ -497,10 +497,16 @@ impl<'a> Socket<'a> {
                 dns_servers.push(*a).ok();
             });
 
+        // A router is reached through the neighbour cache, which asserts a unicast address, so
+        // one that is not, or is off the leased subnet, is dropped as a DNS server is. Nitrox's
+        // fix for smoltcp #1225.
+        let address = Ipv4Cidr::new(dhcp_repr.your_ip, prefix_len);
+        let router = dhcp_repr.router.filter(|r| r.x_is_unicast() && address.contains_addr(r));
+
         let config = Config {
             server,
-            address: Ipv4Cidr::new(dhcp_repr.your_ip, prefix_len),
-            router: dhcp_repr.router,
+            address,
+            router,
             dns_servers,
             packet: None,
         };

@@ -102,3 +102,17 @@ fn a_dhcp_answer_from_no_address_is_refused() {
     assert_eq!(lease(PEER_IP, Some(PEER_IP)), Some(Some(PEER_IP)), "a server at an address");
     assert_eq!(lease(Ipv4Address::UNSPECIFIED, Some(PEER_IP)), None, "one at none");
 }
+
+/// **A lease's router is kept only if it is unicast and on the leased subnet**: 0.14.0 kept
+/// any, and a route through one that is not panicked at the neighbour cache's assertion.
+#[test]
+fn a_lease_keeps_only_a_router_on_its_subnet() {
+    for router in [
+        Ipv4Address::UNSPECIFIED,
+        Ipv4Address::BROADCAST,
+        Ipv4Address::new(224, 0, 0, 1),
+        Ipv4Address::new(10, 9, 8, 7),
+    ] {
+        assert_eq!(lease(PEER_IP, Some(router)), Some(None), "{router} dropped");
+    }
+}
