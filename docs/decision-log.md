@@ -40141,3 +40141,32 @@ Found on the way, and in the plan:
 - **`test-qemu` takes each NIC's link down and brings it back** over QMP, as boot-probe asks on
   the serial line, and each change must reach a read parked before it: nothing held the DPC's
   link path before.
+
+## 2026-12-09 — Phase 8 Part B detailed: smoltcp vendored, and a server for every NIC
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § Part B, on `main` at #491's merge
+(`6f3f85bb`). Researched in smoltcp's source at `v0.14.0` and its tracker, and checked against
+`main`. The maintainer's calls:
+
+- **smoltcp is vendored in the repository**, at `third_party/smoltcp/`: 0.14.0 as crates.io
+  published it, then each of our fixes as a commit of its own. The plan said "as ripgrep's `ignore`
+  is", but that works only because ripgrep builds in a workspace of its own in the build cache. A
+  `[patch]` from `userspace/` into the cache would break CI's clippy, host tests and Miri on a
+  fresh runner, and the licence check, which counts registry crates, would not ship its licence.
+  Fetching it in a step before every cargo run, or a fork on GitHub, were the other ways.
+- **The server drives every NIC**, each an interface with its own lease. It owns the new `net`
+  class, so it is handed every NIC, and a node takes one read at a time. So Part A's raw frame
+  checks in `test-qemu` move onto the server: both NICs leased, each link down and back in its
+  table, and a restart re-leasing both, which takes the dead server's reads over at boot.
+
+Found on the way, and in the plan:
+- **More than #1266 is a panic a peer can cause**: #1223, fixed upstream since 0.14.0; #1225's two
+  in DHCP; #1261's; and #1227's, which a receive buffer under 64 KiB avoids: at 65,536 bytes
+  smoltcp's window shift is 1, at 65,535 it is 0. B.1 carries all but the last, each with a host
+  test at smoltcp's API.
+- **Two features are off without being asked for**: replies to pings (`auto-icmp-echo-reply`) and
+  congestion control (`socket-tcp-reno`). CUBIC does not build `no_std` at 0.14.0.
+- **smoltcp's DHCP client leaves the lease to its caller**, router included, unchecked: the server
+  checks it before installing it.
+- **The server is restarted when it exits**, and is not `essential`: its clients see connections
+  fail, rather than being stranded, and a restart is what the take-over was built for.

@@ -6,7 +6,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
 parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 to A.4 built
-2026-12-09 — Part A built.**
+2026-12-09 — Part A built; Part B detailed 2026-12-09.**
 
 ---
 
@@ -34,8 +34,10 @@ in one plan would mean two half-finished things for longer.
    RTL8168 family, so a check on the laptop holds it, not CI.
 3. **The stack is smoltcp 0.14.0, behind a socket protocol entirely ours.** The netstack server
    runs it as its engine, and no smoltcp type crosses IPC, so the engine can be replaced.
-   - **Patched here, as ripgrep's `ignore` is.** Its upstream closes a PR with LLM-written content
-     (its PR template, 2026-11-13), so our fixes stay ours. The first are the three defects of its
+   - **Patched here, vendored in the repository with our fixes** (B.1, the maintainer's call,
+     2026-12-09): ripgrep's way, a diff applied in the build cache, does not reach a dependency of
+     a workspace's crate. Its upstream closes a PR with LLM-written content (its PR template,
+     2026-11-13), so our fixes stay ours. The first are the three defects of its
      #1266 (2026-12-07): two panics on crafted segments and a `poll` that never returns.
    - **Our own TCP engine is deferred**, with triggers (§ *Deferred*). Writing it now would put
      TCP's long tail of correctness, and a harness to hold it, before the first fetch.
@@ -238,15 +240,192 @@ leaving a device polled. Each check is controlled against its mutation.
 
 ## Part B — The netstack server
 
-- **B.1 smoltcp 0.14.0**, fetched from crates.io and patched as ripgrep's `ignore` is, by a diff
-  kept here. #1266's three defects come first, each with a host test that fails without its fix.
-- **B.2 The server**: a userspace resource server, supervised by `service-mgr`, holding the `Net`
-  node. Its loop waits on its held read, its clients' channels, and a timer at smoltcp's
-  `poll_at`. IPv4, ARP and ICMP echo.
-- **B.3 DHCP in the server**, by smoltcp's DHCPv4 client: an address, a gateway and DNS servers,
-  readable in the namespace. The old plan's separate client would have needed raw sockets and a
-  broadcast from no address.
-- **Gate**: the server takes a lease from QEMU's DHCP, and its address and gateway are read back.
+**Detailed 2026-12-09**, on `main` at #491's merge (`6f3f85bb`). No kernel or ABI change: a device
+class in device-mgr, smoltcp vendored with our fixes, the server, and the gate moved onto it. One
+spec changes, `rsproto-devices-ops.md`, which gains the `net` class: a path, with no new constant
+on the wire. **The
+maintainer's calls: smoltcp is vendored in the repository, and the server drives every NIC.**
+
+### Where B starts
+
+Measured on `main` at `6f3f85bb`, and in smoltcp's source at its `v0.14.0` tag:
+- **A NIC is no class's.** device-mgr's classes are `Input` and `Block`, and it maps `Network` to
+  none. A class's owner is whoever subscribes to `/svc/devices/<class>` first: it is handed each
+  device's node in an `Arrived`, then a `Settled`.
+- **A NIC's node opens to anyone with the root namespace**, and takes one read at a time.
+  `test-qemu`'s boot-probe reads both its NICs raw today, so a server driving them takes those
+  frames.
+- **A patched crate cannot sit in the build cache, as ripgrep's does**: ripgrep builds in a
+  workspace of its own there. A `[patch]` from `userspace/` into the cache would break CI's clippy,
+  `cargo xtask test` and Miri on a fresh runner, which run before anything fills it. And the licence
+  check counts only crates with a registry source, so a path crate's licence would not ship.
+- **service-mgr routes at most 14 endpoints** (`MAX_ROUTES`), servers' and those derived for
+  sessions: a release image uses 11 and a test image 12, and the server makes them 12 and 13. A
+  `WaitSet` holds at most 32 handles.
+- **smoltcp 0.14.0** was published 2026-08-17, under 0BSD, for edition 2024 and Rust 1.91
+  (userspace's nightly is 1.99). It builds `no_std` with `alloc`, and denies `unsafe_code`.
+  - With its default features off it takes `managed` (0BSD), `byteorder`, `bitflags` 1, `cfg-if`
+    and `heapless` 0.9, which takes `hash32` and `stable_deref_trait`: each MIT, Apache-2.0 or the
+    Unlicense.
+  - **It answers a ping only with `auto-icmp-echo-reply`**, and controls congestion only with
+    `socket-tcp-reno` or `socket-tcp-cubic`; CUBIC does not build `no_std` at 0.14.0.
+  - **Its DHCP client hands the lease to its caller**, who installs the address and the default
+    route. It copies the router option unchecked.
+  - **Remote panics and a hang in 0.14.0**:
+    - #1266's three, reported 2026-12-07, which no upstream change touches;
+    - #1223's, in a window computed at a FIN, fixed on upstream's `main` since, though in no
+      release;
+    - #1225's two, in DHCP: a router not unicast, and a server answering from `0.0.0.0`;
+    - #1261's, at a segment exactly 2^31 from the window;
+    - #1227's, with a receive buffer of 64 KiB or more and a peer that scales its window: a
+      buffer of 65,536 bytes makes smoltcp's window shift 1, and 65,535 bytes make it 0.
+
+### B.1 smoltcp, vendored with our fixes
+
+- **`third_party/smoltcp/` holds 0.14.0 as crates.io published it**, in one commit, with the
+  `.crate`'s SHA-256 recorded. Each fix is a commit of its own on top.
+  `third_party/smoltcp/PATCHES.md` lists them: what each fixes, upstream's issue, and the test that
+  holds it.
+  - `userspace/Cargo.toml` points `[patch.crates-io]` at it, so the server names
+    `smoltcp = "0.14.0"` as any crate would.
+  - It is not a workspace member: its own tests and dev-dependencies stay out of our lock, and
+    clippy and `cargo fmt` reach only our crates.
+  - **xtask's checks of our code pass over `third_party/`**: sizes, comments, docs, deferrals,
+    nightly features. Our changes inside it are read in review, and held by their tests.
+  - **Its licence ships**: the licence check counts a vendored crate from a list, as it counts
+    ripgrep's, and `assets/licenses/smoltcp/` holds its 0BSD text. The registry crates under it get
+    theirs, as every crate does.
+- **Features**: `alloc`, `medium-ethernet`, `proto-ipv4`, `proto-dhcpv4`, `socket-dhcpv4` and
+  `auto-icmp-echo-reply`; for Part C, `socket-tcp`, `socket-tcp-reno`, `socket-udp` and
+  `socket-icmp`. No `std` and no `log`. DNS waits for C.2.
+- **The fixes carried, each a panic or a hang a peer can cause in what B and C serve**:
+  - #1266's three, in `socket/tcp.rs`:
+    - a listener's RST in SYN-RECEIVED that keeps the old window's edge;
+    - FIN-WAIT-2 with the zero-window probe still armed, where `poll` never returns;
+    - a window that ends before it starts once a FIN fills it;
+  - #1223, upstream's own, taken from `main`: the scaled window saturating;
+  - #1261: a segment 2^31 from the window, where sequence numbers compare either way. It is carried
+    only if a crafted input still reaches it once #1266's three are in, its test then failing
+    with #1261's fix alone reverted. If none does, `PATCHES.md` says #1266's fixes close its paths; <!-- check-docs: allow-missing -->
+  - #1225's two: a lease's router used only if unicast and in the leased subnet, and an answer
+    whose server is `0.0.0.0` refused.
+- **Each fix has a host test in the server's crate, at smoltcp's public API**: a crafted segment or
+  DHCP packet through an `Interface` over a fake device, which panics or hangs without its fix.
+- **#1227 is not patched**: Part C keeps every receive buffer under 64 KiB, at most 65,535 bytes,
+  where our window shift is 0. A buffer of exactly 64 KiB makes it 1, which the panic needs.
+- **Not carried**: the correctness issues opened since 0.14.0 (#1215, #1228, #1231 to #1234 among
+  them) wait until a gate meets one. Each later fix is a commit with its test, and a re-vendored
+  release drops what upstream fixed.
+
+### B.2 The server
+
+- **`netstack`, a resource server at `/svc/net`**, declared after device-mgr. It holds no syscaps.
+- **It is restarted when it exits**, `always` with backoff, and is not `essential`. A crash, from a
+  segment no fix foresaw, ends its connections, and a new server takes the NICs over (A.1). Its
+  clients see their connections fail, as a network program can, and are not stranded.
+- **device-mgr gains the `net` class**: `Network` records become its devices, named `net-<id>` as
+  now. The server subscribes to `/svc/devices/net` and is handed each NIC's node. It asks again for
+  a second after a refusal `AlreadyExists`: a restarted owner can meet its predecessor's
+  subscription.
+- **Every NIC is an interface of its own**: its MAC from a `Query`, its own smoltcp `Interface` and
+  socket set, and a DHCP client. A NIC that arrives later is added. One that departs is dropped, its
+  operations abandoned.
+- **A NIC's node is smoltcp's `Device`**:
+  - **One read is held, 64 KiB, mapped.** A completed read's records are walked in place: a state
+    record sets the link, and frames are handed to smoltcp one at a time. The read is armed again
+    once every frame has been handed over; meanwhile the device's ring is the queue (A.1).
+  - **Two 64 KiB write buffers**, one staged into while the other is written. A frame smoltcp
+    transmits is staged as a record, and after each poll a staged buffer is written if no write is
+    in flight.
+  - **A full stage refuses `transmit`**, which smoltcp tries again at its next poll, **and
+    `receive`**, which must hand over a token to reply with. That interface then waits on its write,
+    not on its `poll_at`, which reads "now" while a TCP socket has data to send. The other
+    interfaces keep theirs.
+  - **A write refused at submission**, for memory or beside a parked write another holds, keeps
+    its stage and is asked again in 10 ms, so the interface always has an operation or a deadline.
+    One refused `InvalidArgument` is the server's own fault: its stage is dropped, and said.
+  - **Medium Ethernet**, a maximum frame of 1,514 bytes with its header, and checksums computed in
+    software.
+- **Time is the monotonic clock**, in microseconds. **smoltcp's seed**, for its ISNs and DHCP's
+  transaction ids, is 8 bytes of `/dev/entropy` for each interface, waited for until the pool is
+  seeded: an `Interface` seeds its own generator, and two given one seed would draw alike. smoltcp
+  chooses no TCP or UDP port, and refuses a local port of 0, so C.1 says how the server picks one.
+- **One loop**:
+  - **a `WaitSet`** of the control channel, the subscription, the endpoint, and each NIC's read and
+    write, with a deadline at the earliest `poll_at`;
+  - **each pass** harvests what completed, polls each interface, applies DHCP's events, arms the
+    reads, and only then writes what was staged. So an answer comes to a read already parked,
+    through the NIC's interrupt, as boot-probe's exchanges taught (A.2 to A.4);
+  - **four NICs take 11 of the set's 32**. Part C says how its clients are waited on beyond that.
+- **A refused first read** (`WouldBlock`, a dead server's read parked for a moment) is asked again
+  every 10 ms for a second, then the refusal is said once, as `input-server` does.
+- **What a person or a test reads**: `/svc/net/interfaces.tsm`, a TSM1 table with a row for each
+  interface:
+  - its name, MAC, link, speed and duplex, and the count of link changes;
+  - its state: `down`, `discovering` or `leased`;
+  - its address and prefix, its router, its DNS servers, and the lease's seconds left.
+
+  The log has a line for each lease and each loss. Sessions read the table once C.3 binds it in
+  theirs.
+- **Pings are answered by smoltcp**, through `auto-icmp-echo-reply`. QEMU's user network sends none
+  in, so a host test holds it.
+- **`Shutdown`** on the control channel abandons each NIC's operations, and the server exits.
+- **Docs**:
+  - `docs/architecture/networking.md`, with a Status line; <!-- check-docs: allow-missing -->
+  - its section of `services(8)`;
+  - the `net` class in `device-manager.md` and `rsproto-devices-ops.md`.
+
+### B.3 DHCP
+
+- **smoltcp's DHCPv4 client on each interface**, with its defaults kept: a discover every 10 s,
+  renewal at half the lease, and rebinding at seven eighths.
+- **The server applies a lease**:
+  - its address, one for each interface;
+  - a default route through its router, checked unicast and in the leased subnet, as B.1's fix
+    also checks inside smoltcp;
+  - its DNS servers, up to three, kept for C.2.
+
+  A lease lost, at its end or by a NAK, removes them.
+- **A link down drops the lease**, with its address and route, and resets the client; a link up
+  discovers afresh. **So does a count of changes moved**, link up or not: a bounce read late is one
+  state record (A.1), and the network beyond it may be another. smoltcp has no INIT-REBOOT, so an address is asked for again, not reclaimed.
+- **Two NICs on one subnet, as `test-qemu`'s are, each hold the same lease** from their own
+  network. An interface's address is its own, and C says which interface a connection leaves by.
+
+### The gate, moved onto the server
+
+Part A's raw checks read frames from both of `test-qemu`'s NICs, which the server now drives. In
+boot-probe they become the server's:
+- **Both NICs leased.** boot-probe reads `interfaces.tsm` until each gate NIC, known by its MAC,
+  shows `leased`, `10.0.2.15/24`, router `10.0.2.2` and DNS `10.0.2.3`. Each lease's offer and
+  acknowledgement came in through its NIC's interrupt: MSI on one, INTx on the other.
+- **Each link down and back.** boot-probe asks on the serial line, as now. The table shows the link
+  down and no address, then a lease again, with the count of changes moved by two.
+- **A restart takes the NICs over.** boot-probe asks service-mgr to restart `netstack`, as it
+  restarts `clipboard-server`. Its restarts in `/svc/services/all.tsm` move by one, and **both NICs
+  are leased again within 5 s** of the answer: the dead server's reads were taken over at boot, as
+  A.1 has them. The bound is under DHCP's 10 s discover: without the take-over, the first offer
+  completes the dead read, and a lease waits for the next discover.
+- **Each node still answers a `Query`** with its MAC and link, which takes no read.
+- **What leaves boot-probe**: the raw ARP and DHCP exchanges, and the refusal of a read beside a
+  live one. The refusal and the take-over stay held by `drivers::net`'s and `drivers::reader`'s
+  host tests, `a_read_takes_the_place_of_an_abandoned_one` in each.
+- **Every gate's machine has QEMU's default NIC on its user network**, so the release image's server
+  takes a lease in each. Only `test-qemu` checks it.
+
+Each check is controlled against its mutation: a lease not applied, the link's records ignored, the
+kernel's take-over removed, and the ISR queueing no DPC.
+
+**Host tests**:
+- the records of a read walked into frames and state, and frames staged into a write;
+- the `Device` over a fake node: an ARP request answered, and a ping;
+- DHCP against a fake server: the lease applied, a router off the subnet refused, and a link down
+  dropping the lease;
+- each carried fix's crafted input;
+- the table's encoding.
+
+The server has no `unsafe` of its own, and smoltcp denies it, so Miri leaves it out, with that
+reason.
 
 ## Part C — Sockets as capabilities
 

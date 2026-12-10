@@ -2435,8 +2435,8 @@ again, on the laptop or in a gate.
 
 **POSIX compatibility shim.** Optional future. Translates POSIX calls to handle-based equivalents. Enables ported C software without native rewrites. Not a design constraint; the native interface design doesn't bend to accommodate POSIX. Trigger: a must-have C dependency (target the pure-Rust ecosystem first — see the 2026-07-20 std stance).
 
-**A TCP engine of our own.** Phase 8's netstack server runs smoltcp 0.14.0, patched here,
-behind a socket protocol no smoltcp type crosses (the maintainer's call, 2026-12-08;
+**A TCP engine of our own.** Phase 8's netstack server runs smoltcp 0.14.0, patched here and
+vendored with our fixes (2026-12-09), behind a socket protocol no smoltcp type crosses (the maintainer's call, 2026-12-08;
 [`phase-8-networking.md`](../planning/phase-8-networking.md)). As of 0.14.0 smoltcp does not
 retransmit by the SACK blocks it receives, has no silly-window avoidance, which RFC 9293 requires,
 no listen backlog and buffers fixed at a socket's creation, and holds TIME-WAIT 10 s. Its upstream
