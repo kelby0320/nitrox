@@ -11,6 +11,7 @@
 extern crate alloc;
 
 pub mod adapt;
+pub mod answer;
 pub mod ast;
 pub mod builtins;
 pub mod complete;

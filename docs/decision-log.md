@@ -40213,3 +40213,14 @@ scripts. `ask --secret` is deferred: a string in the shell is never scrubbed.
   the window. Booted, with the terminal dropped again: the script's `ask` error went to the kernel
   log, where no one in the window could see it.
 - **`display` moved with `ask`** into `eval/terminal.rs`, and `eval.rs` is 12 lines shorter.
+- **The review's changes**:
+  - **`ask` reads a byte at a time**, in a library loop, `nxsh::answer`, over a `Keyboard` the real
+    terminal implements, so its keys, its interrupt and its stop are host tests.
+  - **The prompt hands a line's `ask` what it read past the line**, so what is typed after an
+    answer is the next reader's. Booted before: a pasted answer ran as a statement, and a script's
+    second answer was lost. What the prompt reads past a line that runs a script stays the
+    prompt's, `TODO(prompt-type-ahead)`.
+  - **No echo toggle**: the server never echoes a raw read, so turning it off changed nothing.
+  - **A terminal that closes while `ask` waits ends the script**, status 1, past any `catch`.
+  - **`ask` and `display` take one value**, refusing two or one beside a piped value; the other
+    operators of one argument wait, `TODO(operator-arity)`.

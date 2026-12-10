@@ -53,8 +53,8 @@ Before that a program's diagnostics
 fell back to `kprint`, which reaches COM1 and nothing else, so on a machine with no serial port
 they reached nobody at all; the laptop Phase 5 targets is what made that visible.
 
-**What is still ambient** is the fallback: a shell with *no* terminal — a script, a Tier-0 stage,
-anything before the login chain — still writes through `SYS_DEBUG_KPRINT`, holding no handle, so
+**What is still ambient** is the fallback: a shell with *no* terminal — a Tier-0 stage, a script
+run where there is none, anything before the login chain — still writes through `SYS_DEBUG_KPRINT`, holding no handle, so
 a process with an empty namespace can still write to the console and nothing can redirect, pipe,
 capture or log that output. The console remains half a capability; the half that is missing is
 now narrower than "all output". See `docs/rationale/deferred-decisions.md`,
@@ -110,14 +110,14 @@ otherwise absorb by accident.
   BEL`), which is how a terminal learns the shell's working directory; `nxterm` shows it beside
   the window's name. It also emits **SGR** for the four things it knows are structural — the
   banner, the prompt, a table's header row and a diagnostic — and only when there is a terminal
-  to read it, so a script's output stays plain text. **The question is asked in two places**,
+  to read it, so a shell with none writes plain text. **The question is asked in two places**,
   because two kinds of code emit: the library asks
   [`Host::styled`](../../userspace/nxsh/src/host.rs) (the table header, which `display` renders),
   and the REPL loop knows its own `tty` and tests it directly (the banner, the prompt, and the
   diagnostics it and its stages print). **A stage's diagnostic is painted by its level**
   (2026-10-02): an error in the colour of the shell's own, a warning in its own, and a notice
   plain — see [`pipeline-stdio.md`](../spec/pipeline-stdio.md) § *A diagnostic, and its level*.
-  `Host::diag` paints nothing: its only callers are script mode, which has no terminal. **The
+  `Host::diag` paints nothing: a script's diagnostics are plain, as is `time`'s line. **The
   shell rather than each program**: output here is a
   typed stream the shell renders, so colouring its renderer once colours every program's output,
   where a Unix terminal needs a `--color` flag and an `isatty` check per tool. It is an ordinary escape sequence in the output stream, so the discipline
@@ -307,8 +307,9 @@ through the same pager in the coreutils library. It draws in place of writing it
 keeps no history, and gives back the screen it covered; it reads the keys raw, a byte at a time so
 that what is typed after `q` stays queued for the shell, decodes them as the shell does
 (`libline::Keys`), and asks the size at every key. It turns no echo off: the server echoes a
-canonical read only. `Ctrl-C`, an
-`Interrupt` or a read answered empty, leaves it as `q` does. A serial line's far terminal may have
+canonical read only. `Ctrl-C`, an `Interrupt` or a read answered empty, leaves it as `q` does. The
+shell's `ask` reads the same way, a byte at a time with no echo to turn off, so what is typed after
+an answer is the next reader's. A serial line's far terminal may have
 no alternate screen, and the pages then stay in its scrollback.
 
 ## Stage 3 — line editing, history, and where they belong

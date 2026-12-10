@@ -24,7 +24,8 @@ this one where they touch
 
 - **§10b — `ask [PROMPT]`**: a line the person types after PROMPT, read with the prompt's own
   editor, as a `String`. `Ctrl-C` stops it as it stops a statement; `Ctrl-D` on an empty line is an
-  error, `the input ended`; with no terminal, an error saying so.
+  error, `` `ask`: the input ended ``; with no terminal, an error saying so; a terminal that closes
+  while it asks ends the script.
 - **§11i — a script keeps the terminal it is handed**: its `display`, its diagnostics and its `ask`
   go there, `Ctrl-C` is noticed between its statements, and its stages are given siblings of it.
   Until v1.6 a script dropped it, and in a window its `display` reached no one.
@@ -1279,13 +1280,26 @@ parser asks it how an operator reads, `help NAME` prints an entry at the prompt,
 every example, and a third holds that the evaluator dispatches each name and no other. What follows
 is why each operator is as it is.
 
-- **`ask [PROMPT]`** (v1.6) — the input `display` answers: a line typed after PROMPT, its
-  operand's or the pipe's, read with the prompt's own editor, so the keys are the prompt's. Enter
-  ends the line whatever it holds, and it goes into no history; Tab and `Ctrl-R` do nothing. Its
-  value is the line, a `String`, as `open`'s is a file's. `Ctrl-C` is `interrupted`, `Ctrl-D` on an
-  empty line `the input ended`, and a shell with no terminal says it has none: each an error `try`
-  catches. A program can ask through `libprompt`, but no command exposed that to a script. Echo
-  off, for a password, is not yet: a string in the shell is never scrubbed (`TODO(ask-secret)`).
+- **`ask [PROMPT]`** (v1.6) — the input `display` answers: a line typed after PROMPT, its argument
+  or the value piped to it, never both and never two, read with the prompt's own editor, so the
+  keys are the prompt's. A `\n` in PROMPT starts a row, as a raw terminal needs, at its column 0.
+  Enter ends the line whatever it holds, and it goes into no history; Tab and `Ctrl-R` do nothing.
+  Its value is the line, a `String`, as `open`'s is a file's.
+  - **When there is no line**: `Ctrl-C` is `interrupted`, `Ctrl-D` on an empty line ends the row
+    and is `` `ask`: the input ended ``, and a shell with no terminal says `` `ask` has no terminal
+    to ask on ``: each an error `try` catches. A request to stop, as at a shutdown, is
+    `interrupted` and sticks. **A terminal that closes while it asks ends the script**, status 1,
+    past any `catch`, as the prompt leaves when its terminal goes: no one is left to answer, and a
+    `catch` around `ask` in a loop would otherwise spin on it.
+  - **What is typed after the answer's Enter is the next reader's**: the next `ask`, the prompt, or
+    a stage. `ask` reads its terminal a byte at a time, as the pager does, so what follows stays
+    queued in the tty server; and the prompt hands a line's `ask` what it read past that line, so
+    an answer pasted with its line answers it. What the prompt read past a line that runs a
+    **script** stays the prompt's, run after the script, as a stage is a process of its own
+    (`TODO(prompt-type-ahead)`).
+
+  A program can ask through `libprompt`, but no command exposed that to a script. Echo off, for a
+  password, is not yet: a string in the shell is never scrubbed (`TODO(ask-secret)`).
 - **`last N` / `skip N`** — tail/head-from-end and offset-skip, siblings to the existing `take`.
 - **`dedupe`** — row-equality-based deduplication, same generic-dispatch shape as `sort`/`filter`
   (§5c) — no schema of its own, just generic access to whatever rows show up.
@@ -1689,9 +1703,10 @@ stages after it: the shell asks them to stop with the same call, and labels them
 **A script keeps the terminal it is handed**: a sibling on its parent's window, as every stage's
 is (`console-and-tty.md`). Its `display`, its diagnostics and its `ask` go there, `Ctrl-C` is
 noticed between its statements as at the prompt, and the stages it runs are given siblings of it,
-so `with` can ask for a password. A script handed none, run where no terminal is, writes to the
-kernel log, as every script did until v1.6: on a serial line that reached a person, and in a window
-no one.
+so `with` can ask for a password. It holds it from its first word: an `nxsh FILE` that cannot read
+FILE says so there. What it displays is styled as the prompt's is; its diagnostics are plain. A
+script handed none, run where no terminal is, writes to the kernel log, as every script did until
+v1.6: on a serial line that reached a person, and in a window no one.
 
 ## 12. Open questions carried forward
 

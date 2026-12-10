@@ -531,11 +531,37 @@ fn interactive_paths(s: &mut Session) -> R<usize> {
     s.send_raw("\x04")?;
     s.expect("`ask`: the input ended")?;
     s.expect(AT)?;
+    s.send(r#"ask ("In" ++ "t? ")"#)?;
+    s.expect("Int? ")?;
+    s.send_raw("\x03")?;
+    s.expect("interrupted")?;
+    s.expect(AT)?;
 
-    // 19c-4. Tidied, from home.
+    // 19c-4. **What is typed after an answer is the next reader's**: pasted, or typed ahead.
+    s.send_raw("let p = ask (\"Pa\" ++ \"ste? \")\rAda\r")?;
+    s.expect("Paste? ")?;
+    s.expect(AT)?;
+    s.send(r#"format("p={}", p)"#)?;
+    s.expect("p=Ada")?;
+    s.expect(AT)?;
+    let two = r#"["let a = ask \"A? \"", "let b = ask \"B? \"", "format(\"{}+{}\", a, b) | display"]"#;
+    write_script(s, two, "~/c1/two.nx", AT)?;
+    s.send("~/c1/two.nx")?;
+    s.expect("A? ")?;
+    s.send_raw("Ada\rBob\r")?;
+    s.expect("Ada+Bob")?;
+    s.expect(AT)?;
+    s.send("~/c1/ask.nx")?;
+    s.expect("Who? ")?;
+    s.send_raw("Cy\rformat(\"q={}\", 7)\r")?;
+    s.expect("hi Cy")?;
+    s.expect("q=7")?;
+    s.expect(AT)?;
+
+    // 19c-5. Tidied, from home.
     quietly(s, "cd ~", "/home>")?;
     quietly(s, "remove -r ./c1", "/home>")?;
-    Ok(7)
+    Ok(8)
 }
 
 /// `test-interactive`'s steps 6 to 19: shell language, history and Ctrl-C. The number of steps run.

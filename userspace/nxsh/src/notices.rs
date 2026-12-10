@@ -45,6 +45,11 @@ impl Notices {
         self.interrupted.set(true);
     }
 
+    /// Record a `TerminateRequested` taken off the queue.
+    pub(crate) fn request_stop(&self) {
+        self.stop_asked.set(true);
+    }
+
     /// Whether a `Ctrl-C` was recorded, which is forgotten.
     pub(crate) fn take_interrupt(&self) -> bool {
         self.interrupted.replace(false)

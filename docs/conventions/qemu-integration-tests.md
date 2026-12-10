@@ -447,9 +447,9 @@ each time.
 | `check-images` | `images` | 147 | A test or live image differing from the release one in anything new: a build-mode feature changing a program's bytes, or the live root not the release root. |
 | `check-shutdown` | `images` | 76 | `with power shutdown`'s sequence, the root left clean on the host, and the clock set and kept across a reboot. |
 | `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI; two NICs, an e1000e over MSI and an e1000 over INTx, each answered by QEMU's network through its interrupt, and its link taken down and brought back over QMP. |
-| `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — a script asking and displaying in the window, `OSC 7` back to `nxterm`, and the PS/2 locks and lights read from QEMU's trace. |
+| `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — a script asking and displaying in the window, its first error and its stage's sibling there, `OSC 7` back to `nxterm`, and the PS/2 locks and lights read from QEMU's trace. |
 | `check-fbcon` | `harness` | 35 | A machine with no serial port: the boot and a panic read off the screen with the kernel's own glyphs. |
-| `test-interactive` | `release` | 120 / 32 | The release image's serial login and shell, its 71 steps through the real `login()` and `tty` layer, a Ctrl-C at `nitrox login:` among them. |
+| `test-interactive` | `release` | 120 / 32 | The release image's serial login and shell, its 72 steps through the real `login()` and `tty` layer, a Ctrl-C at `nitrox login:` among them. |
 | `check-login` | `release` | 61 | The graphical greeter on PS/2, then the desktop driven step by step: menus, windows, the overview, Files, the editor, the clipboard, dialogs, and Files' and the editor's context menus. |
 | `check-login --usb` | `release` | 70 | The greeter and that session on a machine with no i8042, every key and click USB's. |
 | `check-logout` | `release-live` | 140 / 56 | Ending a session: log out past the editor's question, restart and shut down, in three boots. |
@@ -504,7 +504,7 @@ before it was sent, takes a dead read over, and **asks for each link down, then 
 line. The host answers each over QMP with `set_link`, and the change must reach a parked read.
 
 `cargo xtask test-interactive` is the serial column's gate on the **release image**. It types at
-the real prompt over the serial console and matches on what comes back — 71 steps,
+the real prompt over the serial console and matches on what comes back — 72 steps,
 expect-driven rather than sleep-driven. Since Phase 6 Part H.2 one of them is `nxsh`'s `time`: its
 line, of its shape, before the value it passes through. Since pre-Phase-7 Part G.2 one is
 `terminal` on serial, whose size it reports null, as a serial line cannot say it. Since Part G.3

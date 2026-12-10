@@ -69,8 +69,12 @@ Measured on `main` at `781b2088`:
 it departs:
 - **`display` and `ask` are `Interp` methods in `eval/terminal.rs`**, a child of `eval`, so they
   reach its private evaluator: `eval.rs` is 12 lines shorter, and its size entry with it.
-- **What is typed after Enter, in the read that ended the answer, is dropped**: the editor
-  answers one line.
+- **`ask` reads a byte at a time**, in `nxsh::answer` over a `Keyboard` the real terminal
+  implements, and the prompt hands a line's `ask` what it read past the line, so what is typed
+  after an answer is the next reader's (the review: first, what followed Enter was dropped).
+- **No echo is turned off**: the server never echoes a raw read (the review).
+- **A terminal that closes while `ask` waits ends the script**, past any `catch`, and `ask` and
+  `display` refuse a second value (the review).
 - **The gates' prompts**: `test-interactive`'s are made by `++`, as a prompt typed in the line that
   asks is in that line's echo, which the session refuses to wait for; `check-terminal` waits for
   `who:`, as `nxterm` logs a row without its trailing blanks, and types its `\` through a key

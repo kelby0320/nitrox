@@ -1723,6 +1723,20 @@ in the shell, which nothing scrubs, where `libprompt`'s buffers are scrubbed onc
 mode wants its own value, one the shell scrubs and never shows, not a flag on `ask`. Trigger: a
 script that must ask for a secret, which today a program does through `libprompt`.
 
+**An answer typed ahead of a script is the prompt's — `TODO(prompt-type-ahead)`.** The prompt reads
+its terminal in chunks, so a cursor key's bytes arrive with its `ESC`, and hands a line's `ask` what
+it read past that line. A script is a process of its own, so what the prompt read past the line
+that runs it, `./ask.nx` and its answer pasted together, stays the prompt's and runs after the
+script, while the script's `ask` waits. Reading a byte at a time, as `ask` does, would need another
+way to tell a bare `Esc` from a cursor key's first byte. Trigger: a paste that answers a script's
+question is wanted to work.
+
+**An operator of one argument ignores any more — `TODO(operator-arity)`.** `ask` and `display` refuse
+a second argument, or an argument beside a piped value; `take`, `skip`, `last`, `save` and the
+others of one argument use the first and ignore the rest, against the fail-loud rule. The table
+could say each operator's arity, as its signature does in words, and the evaluator hold every one to
+it. Trigger: the next operator of one argument, or a script bitten by an ignored one.
+
 **Reverse-search shows one match, not a list — `TODO(history-pager)`.**
 `Ctrl-R` narrows to a single match and `Ctrl-R` again walks to the next older one, blind:
 you cannot see the alternatives, only step through them. That is bash, zsh and PSReadLine's

@@ -93,8 +93,8 @@ pub trait Host {
     /// Ordinary output: what `display` and the REPL's auto-display write to.
     fn out(&mut self, text: &str);
 
-    /// Whether what this host writes goes to a terminal that reads SGR. A script or a Tier-0 stage
-    /// has none, and an escape in its output is corruption. Defaults to `false`.
+    /// Whether what this host writes goes to a terminal that reads SGR; with none, as a Tier-0 stage
+    /// has, an escape in its output is corruption. Defaults to `false`.
     fn styled(&mut self) -> bool {
         false
     }
