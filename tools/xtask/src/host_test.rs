@@ -382,5 +382,14 @@ pub(crate) fn cmd_test() -> R<()> {
         .arg("--target")
         .arg(&host)
         .current_dir(&userspace_dir))?;
+    // The fixes carried in `third_party/smoltcp/`, each at smoltcp's public API.
+    run(Command::new("cargo")
+        .arg("test")
+        .arg("-p")
+        .arg("netstack")
+        .arg("--lib")
+        .arg("--target")
+        .arg(&host)
+        .current_dir(&userspace_dir))?;
     Ok(())
 }

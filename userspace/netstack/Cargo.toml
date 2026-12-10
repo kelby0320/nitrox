@@ -1,0 +1,25 @@
+[package]
+name = "netstack"
+version = "0.1.0"
+edition = "2024"
+
+# Vendored in `third_party/smoltcp/` with our fixes, through the workspace's `[patch.crates-io]`.
+# No `std` and no `log`; pings answered by the interface, and Reno, as nothing else controls
+# congestion without `std`.
+[dependencies]
+smoltcp = { version = "0.14.0", default-features = false, features = [
+    "alloc",
+    "medium-ethernet",
+    "proto-ipv4",
+    "proto-dhcpv4",
+    "socket-dhcpv4",
+    "auto-icmp-echo-reply",
+    "socket-tcp",
+    "socket-tcp-reno",
+    "socket-udp",
+    "socket-icmp",
+] }
+
+[lib]
+name = "netstack"
+path = "src/lib.rs"

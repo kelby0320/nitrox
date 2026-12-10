@@ -186,10 +186,11 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
 }
 
 /// **The crates the image's programs take from crates.io**: those `userspace/Cargo.lock` names from
-/// a registry or a git source, and those `rg` links.
+/// a registry or a git source, those it names from `third_party/`, and those `rg` links.
 pub(crate) fn shipped_crates() -> R<Vec<String>> {
     let lock = read_text(&repo_root().join("userspace").join("Cargo.lock"))?;
     let mut crates = registry_crates(&lock);
+    crates.extend(vendored_crates(&lock, &vendored()?));
     crates.extend(crate::ports::ripgrep::CRATES.iter().map(|(name, _)| name.to_string()));
     crates.sort();
     crates.dedup();
@@ -198,20 +199,41 @@ pub(crate) fn shipped_crates() -> R<Vec<String>> {
 
 /// The crates `lock` takes from a registry or a git source.
 fn registry_crates(lock: &str) -> Vec<String> {
-    let mut crates: Vec<String> = Vec::new();
-    let mut name = None;
-    for line in lock.lines() {
-        if line == "[[package]]" {
-            name = None;
-        } else if let Some(n) = line.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) {
-            name = Some(n);
-        } else if line.starts_with("source = ")
-            && let Some(n) = name
-        {
-            crates.push(n.to_string());
+    packages(lock).into_iter().filter(|&(_, sourced)| sourced).map(|(name, _)| name.to_string()).collect()
+}
+
+/// **The crates `lock` takes from `third_party/`**: those with no source named in `vendored`, as a
+/// vendored crate's directory is named for it. One vendored but taken by nothing is not counted.
+fn vendored_crates(lock: &str, vendored: &[String]) -> Vec<String> {
+    let path = packages(lock).into_iter().filter(|&(_, sourced)| !sourced);
+    path.map(|(name, _)| name.to_string()).filter(|name| vendored.contains(name)).collect()
+}
+
+/// The directories of `third_party/`, each a vendored crate.
+fn vendored() -> R<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(repo_root().join("third_party"))? {
+        let path = entry?.path();
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|_| path.is_dir()) {
+            names.push(name.to_string());
         }
     }
-    crates
+    Ok(names)
+}
+
+/// Each package `lock` names, and whether it has a source: a registry or git, where a path has none.
+fn packages(lock: &str) -> Vec<(&str, bool)> {
+    let mut packages: Vec<(&str, bool)> = Vec::new();
+    for line in lock.lines() {
+        if let Some(n) = line.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) {
+            packages.push((n, false));
+        } else if line.starts_with("source = ")
+            && let Some(last) = packages.last_mut()
+        {
+            last.1 = true;
+        }
+    }
+    packages
 }
 
 /// **Each of `crates` with its licence texts** in `dir/<crate>/`. Refused when one has none there,
@@ -295,7 +317,7 @@ mod tests {
     #[test]
     fn the_image_carries_a_licence_for_every_crate_its_programs_take_from_crates_io() {
         let crates = dependency_licences(&shipped_crates().unwrap(), &repo_root().join("assets/licenses")).unwrap();
-        for named in ["ab_glyph", "ripgrep", "regex-automata"] {
+        for named in ["ab_glyph", "ripgrep", "regex-automata", "smoltcp", "managed"] {
             assert!(crates.iter().any(|(n, t)| n == named && !t.is_empty()), "{named}: {crates:?}");
         }
     }
@@ -316,5 +338,16 @@ mod tests {
         let stale = dependency_licences(&crates, &d).unwrap_err().to_string();
         assert!(stale.contains("png is for a crate no program in the image takes"), "{stale}");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// **A crate taken from `third_party/` is counted**, though the lock gives it no source; one
+    /// vendored that nothing takes is not, and nor is a crate of the workspace.
+    #[test]
+    fn a_vendored_crate_is_counted_once_a_program_takes_it() {
+        let lock = format!("{LOCK}\n[[package]]\nname = \"smoltcp\"\nversion = \"0.14.0\"\n");
+        let vendored = [String::from("smoltcp"), String::from("unused")];
+        assert_eq!(vendored_crates(&lock, &vendored), ["smoltcp"]);
+        assert_eq!(vendored_crates(LOCK, &vendored), Vec::<String>::new(), "vendored, but taken by nothing");
+        assert_eq!(registry_crates(&lock), ["libm"], "a path crate has no source");
     }
 }
