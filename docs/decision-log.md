@@ -40187,3 +40187,18 @@ Found on the way, and in the plan:
 - **smoltcp's manifest loses one weak feature**, `defmt?/alloc`, which put nine unbuilt crates in
   our lockfile, and the licence check counts a crate vendored in `third_party/`. xtask's checks of
   our code pass over that directory.
+
+## 2026-12-10 — Script input detailed: `ask`, and a script keeping its terminal
+
+[`script-input.md`](planning/script-input.md), on `main` at #493's merge (`781b2088`). The
+maintainer found the gap: a script reads with `open` and writes with `display`, and cannot ask the
+person anything. The calls:
+- **An operator in the shell, `ask PROMPT`**, beside `display`, reading with the shell's own
+  editor so the keys are the prompt's, and its value the line. A program in `/bin` over `libprompt`
+  was the other way: the terminal server's plainer editing, and the answer back through a pipe.
+- **Built now**, in one PR, between Phase 8's B.1 and B.2.
+
+Found on the way: **a script's shell drops the terminal it is handed**, so in a window its `display`
+reaches no one (it goes to the kernel log), and its stages get no terminal to ask on. `ask` needs
+that terminal, so the script keeps it, which closes most of `TODO(tty-server)`'s ambience for
+scripts. `ask --secret` is deferred: a string in the shell is never scrubbed.
