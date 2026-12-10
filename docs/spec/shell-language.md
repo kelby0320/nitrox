@@ -1,11 +1,12 @@
-# Nitrox: Shell Design Notes (v1.5)
+# Nitrox: Shell Design Notes (v1.6)
 
 ## Status
 
 **Implemented through Milestone 4** (2026-08-04) — `userspace/nxsh`; `time` since Phase 6 Part H.2
 (2026-10-08), §3; v1.3's paths, `~`, running a file by its path and `$args` since pre-Phase-7
 Part C.1 (2026-10-19), and its line editing (§11c-1) since Part C.2 (2026-10-19); v1.4's `help`
-since Part G.4 (2026-11-18); v1.5's `$env` assignment since Part H.6 (2026-11-23). This is the language reference: grammar, operators and semantics. Sections
+since Part G.4 (2026-11-18); v1.5's `$env` assignment since Part H.6 (2026-11-23); v1.6's `ask` and
+a script's terminal since 2026-12-10 ([`script-input.md`](../planning/script-input.md)). This is the language reference: grammar, operators and semantics. Sections
 describing `form` and the display integration are **not built** and are tracked in
 [`display-arm-plan.md`](../planning/display-arm-plan.md).
 
@@ -18,6 +19,15 @@ Companion document: `docs/architecture/ui-composition-model.md` (windows/widgets
 window-to-window composition) — graduated to `docs/architecture/` with Milestone 8, upstream of
 this one where they touch
 (e.g. `form`'s mechanics), but this doc stands on its own for shell/language concerns.
+
+### Changes in v1.6 (2026-12-10, `ask`, and a script's terminal)
+
+- **§10b — `ask [PROMPT]`**: a line the person types after PROMPT, read with the prompt's own
+  editor, as a `String`. `Ctrl-C` stops it as it stops a statement; `Ctrl-D` on an empty line is an
+  error, `the input ended`; with no terminal, an error saying so.
+- **§11i — a script keeps the terminal it is handed**: its `display`, its diagnostics and its `ask`
+  go there, `Ctrl-C` is noticed between its statements, and its stages are given siblings of it.
+  Until v1.6 a script dropped it, and in a window its `display` reached no one.
 
 ### Changes in v1.5 (2026-11-23, `$env` written through)
 
@@ -311,7 +321,7 @@ for scripts that want it.
   |---|---|---|
   | Language keywords | `if`, `for`, `let`, `def`, `try`/`catch`, `break`, `continue`, `fail`, `expect`, `assert` and `parse` as stages, and `time` as a prefix | Pure syntax, not commands at all |
   | Shell-state builtins | `cd`, `exit`, `help` | Act on the shell itself: `cd` and `exit` change its state, which an external process structurally can't reach back and do, and `help` reads the tables the shell parses by. No builtin takes a pipe, and only `help`, which changes nothing, heads one: a stage failing after `cd` would come too late to undo it. A builtin's name at a statement's head is the builtin, given what follows as its words; a name bound to the same word is read there alone, `help`, or in parentheses, `(help) + 1` |
-  | Generic value operators | `filter`, `sort`, `select`, `save`, `open`, `each`, `map`, `display`, `format`, `last`, `skip`, `dedupe`, and the §10b families: `shell-operators(7)` has each | Generic dispatch over `Value`'s structural shape — can't cross IPC without knowing the schema ahead of time; see §5c and §10b |
+  | Generic value operators | `filter`, `sort`, `select`, `save`, `open`, `each`, `map`, `display`, `ask`, `format`, `last`, `skip`, `dedupe`, and the §10b families: `shell-operators(7)` has each | Generic dispatch over `Value`'s structural shape — can't cross IPC without knowing the schema ahead of time; see §5c and §10b |
   | External programs | `list`, `copy`, `move`, `remove`, `mkdir`, `touch`, `rename`, `date`, `sleep`, `whoami` | Ordinary userspace programs speaking TSM1 on stdio for pipeline composability. **Not** resource servers — resource servers (`fs-server-ext4`, block/device drivers) are a distinct, narrower category of long-running service speaking `librsproto`; an external program may be a *client* of one, but implementing `librsproto` is not required to participate in a shell pipeline. Full scope and naming rationale in §10 |
 
   **`time PIPELINE`** (Phase 6 Part H.2, 2026-10-08) times a pipeline: it runs as ever and yields
@@ -1269,6 +1279,13 @@ parser asks it how an operator reads, `help NAME` prints an entry at the prompt,
 every example, and a third holds that the evaluator dispatches each name and no other. What follows
 is why each operator is as it is.
 
+- **`ask [PROMPT]`** (v1.6) — the input `display` answers: a line typed after PROMPT, its
+  operand's or the pipe's, read with the prompt's own editor, so the keys are the prompt's. Enter
+  ends the line whatever it holds, and it goes into no history; Tab and `Ctrl-R` do nothing. Its
+  value is the line, a `String`, as `open`'s is a file's. `Ctrl-C` is `interrupted`, `Ctrl-D` on an
+  empty line `the input ended`, and a shell with no terminal says it has none: each an error `try`
+  catches. A program can ask through `libprompt`, but no command exposed that to a script. Echo
+  off, for a password, is not yet: a string in the shell is never scrubbed (`TODO(ask-secret)`).
 - **`last N` / `skip N`** — tail/head-from-end and offset-skip, siblings to the existing `take`.
 - **`dedupe`** — row-equality-based deduplication, same generic-dispatch shape as `sort`/`filter`
   (§5c) — no schema of its own, just generic access to whatever rows show up.
@@ -1666,6 +1683,15 @@ capability the shell already holds*, in four steps:
 
 **It is also what makes `strict` real.** §1 says a failed stage under `strict` *terminates* the
 stages after it: the shell asks them to stop with the same call, and labels them "cancelled".
+
+### 11i. A script's terminal (v1.6)
+
+**A script keeps the terminal it is handed**: a sibling on its parent's window, as every stage's
+is (`console-and-tty.md`). Its `display`, its diagnostics and its `ask` go there, `Ctrl-C` is
+noticed between its statements as at the prompt, and the stages it runs are given siblings of it,
+so `with` can ask for a password. A script handed none, run where no terminal is, writes to the
+kernel log, as every script did until v1.6: on a serial line that reached a person, and in a window
+no one.
 
 ## 12. Open questions carried forward
 

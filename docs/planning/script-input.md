@@ -1,7 +1,7 @@
 # Script input: `ask`
 
-**Status: detailed 2026-12-10**, on `main` at #493's merge (`781b2088`), between Phase 8's B.1 and
-B.2. One PR. **The maintainer's calls: an operator in the shell, `ask PROMPT`, beside `display`;
+**Status: detailed and built 2026-12-10**, on `main` at #493's merge (`781b2088`), between Phase
+8's B.1 and B.2. One PR. **The maintainer's calls: an operator in the shell, `ask PROMPT`, beside `display`;
 and built now, before B.2.**
 
 ## Why
@@ -64,3 +64,18 @@ Measured on `main` at `781b2088`:
   the answer and the display on the grid. A script's `display` reached no window before.
 - Each is controlled against its mutation: `ask` refused, the answer mode continuing a line, the
   script's terminal dropped.
+
+**Built 2026-12-10** ([`shell-language.md`](../spec/shell-language.md) v1.6, §10b and §11i). Where
+it departs:
+- **`display` and `ask` are `Interp` methods in `eval/terminal.rs`**, a child of `eval`, so they
+  reach its private evaluator: `eval.rs` is 12 lines shorter, and its size entry with it.
+- **What is typed after Enter, in the read that ended the answer, is dropped**: the editor
+  answers one line.
+- **The gates' prompts**: `test-interactive`'s are made by `++`, as a prompt typed in the line that
+  asks is in that line's echo, which the session refuses to wait for; `check-terminal` waits for
+  `who:`, as `nxterm` logs a row without its trailing blanks, and types its `\` through a key
+  `type_text` gained.
+- **Controls**: `ask` refused fails its three tests and its example; the answer mode continuing a
+  line, or completing on Tab, fails the editor's; the script's terminal dropped fails
+  `check-terminal` at `who:`, the script's own error, `ask` has no terminal to ask on, going to the
+  kernel log.

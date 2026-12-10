@@ -28,6 +28,9 @@ shell's prompt, where the shell decides whether it is a program, a `#!` script o
 
 With `-c`, `nxsh` runs SOURCE, one line or several, as a script.
 
+A script shows what it displays, and asks with `ask`, on the terminal it was given: the window it
+was run from. Run where there is none, its output goes to the kernel log.
+
 What follows the script or the source is the script's arguments. It reads them as `$args`, a list
 of strings. At the prompt `$args` is empty.
 

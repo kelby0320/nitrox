@@ -40202,3 +40202,14 @@ Found on the way: **a script's shell drops the terminal it is handed**, so in a 
 reaches no one (it goes to the kernel log), and its stages get no terminal to ask on. `ask` needs
 that terminal, so the script keeps it, which closes most of `TODO(tty-server)`'s ambience for
 scripts. `ask --secret` is deferred: a string in the shell is never scrubbed.
+
+## 2026-12-10 — Script input built: `ask`, and a script keeping its terminal
+
+[`script-input.md`](planning/script-input.md), the shell spec's v1.6.
+- **`ask [PROMPT]`** writes its prompt and reads a line with the prompt's editor answering: Enter
+  ends it whatever it holds, nothing is kept in the history, and Tab and `Ctrl-R` do nothing. It is
+  on the `Host`, so `MockHost` answers from a queue.
+- **A script keeps the terminal it is handed**, so in `nxterm` its `display` and its errors reach
+  the window. Booted, with the terminal dropped again: the script's `ask` error went to the kernel
+  log, where no one in the window could see it.
+- **`display` moved with `ask`** into `eval/terminal.rs`, and `eval.rs` is 12 lines shorter.
