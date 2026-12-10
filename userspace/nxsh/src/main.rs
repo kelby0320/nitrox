@@ -32,7 +32,7 @@ use libstream::channel::{Feed, IpcPort, MsgPort};
 use libstream::setup::{StageStreams, receive_setup, setup_is_pending};
 use notices::Notices;
 use nxsh::adapt::place;
-use nxsh::host::{Host, PipelineRun, StageSpec, StageStatus};
+use nxsh::host::{Host, PipelineRun, StageSpec, StageStatus, Unasked};
 use nxsh::notes::Kind;
 use nxsh::pipeline::{Pipeline, Stage};
 use nxsh::{Interp, RunMode};
@@ -80,9 +80,10 @@ mod watch;
 struct NitroxHost {
     namespace: Handle<Namespace, NsReadOnly>,
     notices: Rc<Notices>,
-    /// The terminal, for §11h's interrupt checkpoint. `None` when there is none (a script or a
-    /// Tier-0 stage).
+    /// The terminal: the prompt's, or the one a script was handed. `None` when there is none.
     tty: Option<Rc<Tty>>,
+    /// Whether the terminal's echo is off for good, as the prompt's editor writes what is typed.
+    echo_off: bool,
 }
 
 impl NitroxHost {
@@ -357,6 +358,19 @@ impl Host for NitroxHost {
         libos::time::now().ok()
     }
 
+    /// The prompt's editor, answering: echo off while it edits, as it writes what is typed.
+    fn ask(&mut self, prompt: &str) -> Result<String, Unasked> {
+        let tty = self.tty.clone().ok_or(Unasked::NoTerminal)?;
+        if !self.echo_off {
+            tty.set_echo(false);
+        }
+        let answer = answer(&tty, &self.notices, prompt);
+        if !self.echo_off {
+            tty.set_echo(true);
+        }
+        answer
+    }
+
     /// `display`'s output goes to the terminal when there is one, else to the kernel log. A shell
     /// with no terminal still writes without a handle, so nothing can redirect it.
     /// TODO(tty-server): `docs/rationale/deferred-decisions.md`.
@@ -366,6 +380,40 @@ impl Host for NitroxHost {
 
     fn styled(&mut self) -> bool {
         self.tty.is_some()
+    }
+}
+
+/// **A line typed on `tty` after `prompt`**, through an answering editor; an interrupt is `^C`, and
+/// what was typed after Enter in the same read is dropped.
+fn answer(tty: &Tty, notices: &Notices, prompt: &str) -> Result<String, Unasked> {
+    tty.write(prompt.as_bytes());
+    let mut editor = nxsh::editor::Editor::answer();
+    editor.set_prompt(prompt.rsplit('\n').next().unwrap_or("").chars().count());
+    let mut history = nxsh::history::History::new();
+    let mut chunk = [0u8; 64];
+    loop {
+        if notices.stop_asked() {
+            return Err(Unasked::Interrupted);
+        }
+        let n = tty.read(&mut chunk).ok_or(Unasked::Closed)?;
+        let cols = tty.size().map(|s| usize::from(s.cols));
+        if notices.take_interrupt() {
+            tty.write(&editor.interrupt(cols));
+            return Err(Unasked::Interrupted);
+        }
+        editor.set_width(cols);
+        let read = &chunk[..n];
+        for (i, &b) in read.iter().enumerate() {
+            let none = &mut |w: &str| nxsh::complete::Completion::none(w.len());
+            for out in editor.feed(b, read.get(i + 1).copied(), &mut history, none) {
+                match out {
+                    nxsh::editor::Out::Write(bytes) => tty.write(&bytes),
+                    nxsh::editor::Out::Run(line) => return Ok(line),
+                    nxsh::editor::Out::Eof => return Err(Unasked::Ended),
+                    nxsh::editor::Out::Prompt | nxsh::editor::Out::Continuation => {}
+                }
+            }
+        }
     }
 }
 
@@ -431,7 +479,7 @@ fn run(
     env: libstream::wire::Record,
     terminal: Option<Handle<Channel, Only>>,
 ) -> i64 {
-    let mut host = NitroxHost { namespace: root, notices, tty: None };
+    let mut host = NitroxHost { namespace: root, notices, tty: None, echo_off: false };
 
     let mut script_path: Option<String> = None;
     let source = match argv.get(1).map(|s| s.as_str()) {
@@ -472,6 +520,9 @@ fn run(
         },
         None => return repl(host, env, terminal),
     };
+    // A script keeps the terminal it was handed: its `display`, diagnostics and `ask` go there, and
+    // its stages are given siblings of it. With none, the kernel log.
+    host.tty = terminal.map(|t| Rc::new(Tty::new(t, host.notices.clone())));
     let base = script_path.as_deref().map(nxsh::paths::dir_of);
     let script = match nxsh::parse_script_in(&source, base) {
         Ok(s) => s,
@@ -526,6 +577,7 @@ fn repl(mut host: NitroxHost, env: libstream::wire::Record, terminal: Option<Han
     let notices = host.notices.clone();
     let tty = Rc::new(Tty::new(chan, notices.clone()));
     host.tty = Some(tty.clone());
+    host.echo_off = true;
 
     let mut interp = Interp::with_host(alloc::boxed::Box::new(host), RunMode::Repl);
     interp.set_env(env);

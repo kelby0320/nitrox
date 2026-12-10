@@ -36,6 +36,8 @@ pub mod timing;
 pub mod value;
 
 #[cfg(test)]
+mod ask_tests;
+#[cfg(test)]
 mod env_tests;
 #[cfg(test)]
 mod exec_tests;

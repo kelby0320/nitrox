@@ -1709,8 +1709,19 @@ Excluded from the design deliberately, and still absent: job control (needs proc
 which do not exist, and cannot use signals), key events (need a real keyboard driver), and
 terminal emulation (belongs to the compositor).
 
+**A script handed a terminal keeps it since 2026-12-10** ([`script-input.md`](../planning/script-input.md),
+shell §11i): its `display`, its diagnostics and its `ask` go there, and its stages get siblings of
+it. So what is owed narrows to a shell handed **no** terminal, a Tier-0 stage or a script run where
+none is, which still writes through `SYS_DEBUG_KPRINT`.
+
 Trigger: moving `nxsh`'s output off `kprint` and onto the `/dev/tty` channel it already holds.
 It also gates the rich REPL (§11) and is the trigger for `TODO(session-metadata-server)`.
+
+**`ask` has no secret mode — `TODO(ask-secret)`.** `ask` reads a line with the prompt's editor,
+echoed. A password asked for in a script would want echo off, and more: the line becomes a `String`
+in the shell, which nothing scrubs, where `libprompt`'s buffers are scrubbed once used. So a secret
+mode wants its own value, one the shell scrubs and never shows, not a flag on `ask`. Trigger: a
+script that must ask for a secret, which today a program does through `libprompt`.
 
 **Reverse-search shows one match, not a list — `TODO(history-pager)`.**
 `Ctrl-R` narrows to a single match and `Ctrl-R` again walks to the next older one, blind:

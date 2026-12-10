@@ -141,6 +141,15 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
     session.expect("nxterm: grid> usage: nxsh [SCRIPT [ARG...] | -c SOURCE [ARG...]]")?;
     println!("  ok: `nxsh --help` rendered in the grid, not on the kernel log");
 
+    // **A script asks in the window and shows its answer there**: it keeps the terminal it is
+    // handed, where its `display` went to the kernel log. The prompt is waited for before the answer.
+    type_at_terminal(&mut qmp, r#"nxsh -c "ask \"who: \" | upper | display""#)?;
+    session.expect("nxterm: grid> who:")?;
+    type_text(&mut qmp, "bob")?;
+    press(&mut qmp, "ret")?;
+    session.expect("nxterm: grid> BOB")?;
+    println!("  ok: a script asked in the window, and displayed what was typed there");
+
     // **A stage is answered the window's grid**, read wherever an earlier wait left the transcript.
     let grid = session.line_since(0, "nxterm: started, grid ", |_| true, std::time::Duration::from_secs(1))?;
     let (cols, rows) = grid.split_once('x').ok_or_else(|| format!("no grid size in {grid:?}"))?;

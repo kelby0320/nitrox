@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 /// What `example` prints at a prompt in `/home`, line by line: an error if a line fails, or if one
 /// before the last prints, as the entries show only the last line's.
 fn run(example: &str) -> Result<String, String> {
-    let host = MockHost::new().with_dir("/").with_dir("/home");
+    let host = MockHost::new().with_dir("/").with_dir("/home").with_answer(Ok("Ada"));
     let log = host.log();
     let mut i = Interp::with_host(Box::new(host), Mode::Repl);
     i.run_line("cd /home").map_err(|e| e.message)?;
@@ -147,7 +147,7 @@ fn help_alone_lists_the_operators_builtins_and_keywords() {
     let missing: Vec<&str> = entries().into_iter().map(|e| e.0).filter(|n| !words.contains(n)).collect();
     assert!(missing.is_empty(), "{missing:?} missing from {listed}");
     assert!(listed.lines().all(|l| l.len() <= 80), "{listed}");
-    assert!(listed.contains("  in and out  open save display\n"), "by group: {listed}");
+    assert!(listed.contains("  in and out  open save display ask\n"), "by group: {listed}");
     assert!(listed.contains("`man shell` is a tour"), "the guide: {listed}");
     assert_eq!(listed, format!("{}\n", help::listing()));
 }

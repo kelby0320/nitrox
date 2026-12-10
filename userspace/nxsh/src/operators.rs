@@ -65,7 +65,9 @@ impl Group {
             Group::Strings => "Text taken apart and put together. `upper` and `lower` change ASCII letters only.",
             Group::Records => "A record's fields, in the order its schema has them.",
             Group::Numbers => "A Float made an Int, each named by which way it loses information.",
-            Group::InAndOut => "Files read and written, and a value shown. `save` and `display` end a chain.",
+            Group::InAndOut => {
+                "Files read and written, a value shown, and a line asked for. `save` and `display` end a chain."
+            }
         }
     }
 }
@@ -299,6 +301,14 @@ pub const OPERATORS: &[Operator] = &[
         "Show a value, a table in columns, as the prompt shows what is left.",
         "[1, 2] | display",
         "[1, 2]\n",
+    ),
+    op(
+        "ask",
+        (Group::InAndOut, Takes::Words, false),
+        "ask [PROMPT]",
+        "A line typed after PROMPT. Ctrl-C stops it; Ctrl-D ends it, an error.",
+        "let name = ask \"Name? \"\nformat(\"Hello, {}\", name)",
+        "Hello, Ada\n",
     ),
 ];
 

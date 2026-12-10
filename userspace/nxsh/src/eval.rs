@@ -26,6 +26,8 @@ use crate::host::{Host, PipelineRun, StageSpec, StageStatus};
 use crate::ops;
 use crate::value::{Func, Val, render_i64};
 
+mod terminal;
+
 /// A runtime failure. The message is built for a person: it names the operation and the types
 /// involved (§6's "schema diff, not a vague mismatch").
 ///
@@ -1581,22 +1583,8 @@ impl Interp {
                 let template = t.render();
                 wrap(ops::format(&template, &vals[1..]).map(Val::str))
             }
-            "display" => {
-                // `display files` as well as `… | display`: an explicit operand stands in.
-                let v = match operand {
-                    Some(v) => v,
-                    None => match raw.first() {
-                        Some(e) => self.eval(e)?,
-                        None => need(None)?,
-                    },
-                };
-                let styled = self.host.styled();
-                let text = ops::display(&v, styled);
-                self.host.out(&text);
-                // A terminal operator ends the chain, so it yields Null rather than passing the
-                // value on to be displayed twice.
-                Ok(Val::NULL)
-            }
+            "display" => self.display_op(operand, &raw),
+            "ask" => self.ask_op(operand, &raw),
             "save" => {
                 let v = need(operand)?;
                 let Some(path) = self.path_args(&raw)?.into_iter().next() else {
