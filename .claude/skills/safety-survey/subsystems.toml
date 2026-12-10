@@ -103,11 +103,13 @@ paths = [
 [[subsystem]]
 name = "protocols"
 id = "proto"
-what = "the resource-server wire format, streams, and partition tables read off a disk"
+what = "the resource-server wire format, streams, partition tables read off a disk, and the network's packets"
 paths = [
   "userspace/librsproto/",
   "userspace/libstream/",
   "userspace/libgpt/",
+  "userspace/netstack/",
+  "third_party/smoltcp/",
 ]
 
 [[subsystem]]
