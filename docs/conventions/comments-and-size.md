@@ -1,6 +1,8 @@
 # Comments and file size
 
-Two rules about the shape of the Rust code, each held by a check in CI.
+Two rules about the shape of the Rust code, each held by a check in CI. **Code vendored as its
+upstream published it, in `third_party/`, is not ours to shape**, and both checks pass over it: our
+changes there are read in review and held by their tests (`third_party/smoltcp/PATCHES.md`).
 
 ## Comments
 

@@ -182,7 +182,7 @@ fn rs_paths(listing: &[u8]) -> Vec<String> {
 fn measure() -> R<Vec<(String, usize)>> {
     let root = crate::repo_root();
     let out = Command::new("git")
-        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.rs"])
+        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.rs", super::NOT_VENDORED])
         .current_dir(&root)
         .output()?;
     if !out.status.success() {

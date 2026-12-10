@@ -46,7 +46,8 @@ Every doc under `architecture/` carries a **Status** line naming what is actuall
 when it was last checked. Trust it over the body's tense, and correct it when you find it
 wrong.
 
-`cargo xtask check-docs` (in CI) enforces the mechanical part:
+`cargo xtask check-docs` (in CI) enforces the mechanical part, on every Markdown file git lists
+but those vendored in `third_party/`:
 
 - every relative doc link resolves, and every heading a link names exists;
 - every doc cited in prose, as a backticked `docs/…` path or a bare `*.md` name, exists;

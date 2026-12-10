@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["init","libkern","libheap","libos","libstream","librsproto","libdraw","compositor","libsurface","libui","liblog","libcrypto","libgpt","libtime","libfsserver","fs-server-ext4","fs-server-fat","test-harness","eshell","service-mgr","heartbeat","profile-server","logging-service","auth-service","session-mgr","coreutils","libfs","nxfiles","nxedit","nxsh","tty-server","input-server","libinput","libterm","nxterm","libsession","desktop-session-mgr","desktop-shell","clipboard-server","nxinstall","view-broker","device-mgr","libinittoml","storage-service","libusers","libviews","libprompt","libline","std-workspace/core","std-workspace/alloc"]
+members = ["init","libkern","libheap","libos","libstream","librsproto","libdraw","compositor","libsurface","libui","liblog","libcrypto","libgpt","libtime","libfsserver","fs-server-ext4","fs-server-fat","test-harness","eshell","service-mgr","heartbeat","profile-server","logging-service","auth-service","session-mgr","coreutils","libfs","nxfiles","nxedit","nxsh","tty-server","input-server","libinput","libterm","nxterm","libsession","desktop-session-mgr","desktop-shell","clipboard-server","nxinstall","view-broker","device-mgr","libinittoml","storage-service","libusers","libviews","libprompt","libline","netstack","std-workspace/core","std-workspace/alloc"]
 
 # The programs are freestanding `no_std` bins with no unwinder: abort on panic.
 [profile.dev]
@@ -14,3 +14,5 @@ panic = "abort"
 [patch.crates-io]
 rustc-std-workspace-core = { path = "std-workspace/core" }
 rustc-std-workspace-alloc = { path = "std-workspace/alloc" }
+# smoltcp as crates.io published it, with the fixes we carry (`third_party/smoltcp/PATCHES.md`).
+smoltcp = { path = "../third_party/smoltcp" }

@@ -40170,3 +40170,20 @@ Found on the way, and in the plan:
   checks it before installing it.
 - **The server is restarted when it exits**, and is not `essential`: its clients see connections
   fail, rather than being stranded, and a restart is what the take-over was built for.
+
+## 2026-12-10 — Phase 8 Part B.1 built: smoltcp vendored, five fixes carried
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § B.1, on `phase-8/b1-smoltcp`.
+- **`third_party/smoltcp/` is 0.14.0 as crates.io published it**, its SHA-256 matching crates.io's
+  API and index, every file byte for byte, then each change a commit of its own, listed in its
+  `PATCHES.md` with the test that holds it.
+- **Five fixes, each held at smoltcp's public API by a test that fails without it**, in `netstack`,
+  a new crate over an Ethernet link in memory: #1266's three (a listener reset by an RST, the
+  zero-window probe stopping with nothing to send, a window never inverted) and #1225's two (an
+  offer from no address reached at its server identifier, a router kept only if unicast).
+  smoltcp's own 673 tests run in `cargo xtask test` over them.
+- **#1223 and #1261 are not carried**: once #1266's fixes are in, no input reaches either through
+  the public API, so no test could hold them. The plan had carried #1223.
+- **smoltcp's manifest loses one weak feature**, `defmt?/alloc`, which put nine unbuilt crates in
+  our lockfile, and the licence check counts a crate vendored in `third_party/`. xtask's checks of
+  our code pass over that directory.

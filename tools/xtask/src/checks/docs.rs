@@ -528,7 +528,7 @@ fn heading_anchors(text: &str) -> Vec<String> {
 
 fn git_md_files(root: &Path) -> R<Vec<PathBuf>> {
     let out = Command::new("git")
-        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.md"])
+        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.md", super::NOT_VENDORED])
         .current_dir(root)
         .output()?;
     if !out.status.success() {

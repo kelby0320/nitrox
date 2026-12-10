@@ -12,10 +12,18 @@ offered under a choice of licences ships every text it publishes.
 | `ab_glyph` | 0.2.32 | Apache-2.0 |
 | `ab_glyph_rasterizer` | 0.1.10 | Apache-2.0 |
 | `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
+| `bitflags` | 1.3.2 | MIT/Apache-2.0 |
+| `byteorder` | 1.5.1 | Unlicense OR MIT |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 |
 | `core_maths` | 0.1.1 | MIT |
+| `hash32` | 0.3.1 | MIT OR Apache-2.0 |
+| `heapless` | 0.9.4 | MIT OR Apache-2.0 |
 | `libm` | 0.2.16 | MIT |
+| `managed` | 0.8.0 | 0BSD |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | `owned_ttf_parser` | 0.25.1 | Apache-2.0 |
+| `smoltcp` | 0.14.0 | 0BSD; vendored in `third_party/smoltcp/`, with our fixes |
+| `stable_deref_trait` | 1.2.1 | MIT OR Apache-2.0 |
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 |
 
 `rg`, ripgrep built unmodified (`tools/xtask/src/ports/ripgrep.rs`), links these, which its
@@ -61,9 +69,10 @@ build holds to its `cargo tree` for our target; its lockfile names more, for oth
 | `walkdir` | 2.5.1 | Unlicense/MIT |
 | `zmij` | 1.0.23 | MIT |
 
-**The lockfile is the list**, and `ripgrep::CRATES` for `rg`. `cargo xtask test` fails when either
-names a crate from a registry with no directory here, or a directory here names a crate neither
-does, and the image build fails the same way. A new dependency's texts come from its package
+**The lockfile is the list**, and `ripgrep::CRATES` for `rg`. A crate vendored in `third_party/`
+counts once the lockfile names it, though it names no source for it. `cargo xtask test` fails when
+either names a crate from a registry with no directory here, or a directory here names a crate
+neither does, and the image build fails the same way. A new dependency's texts come from its package
 (`~/.cargo/registry/src/*/<crate>-<version>/`): its `LICENSE*`, `COPYING*` and any `NOTICE`.
 
 The fonts keep their licences beside them in [`assets/fonts`](../fonts), and the bootloader's

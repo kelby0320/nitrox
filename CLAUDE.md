@@ -106,6 +106,7 @@ kernel/            no_std kernel; target x86_64-unknown-none
 userspace/         services and libraries; target x86_64-unknown-nitrox
 ports/             programs that use `std`, on our toolchain (`cargo xtask ports`)
 tools/             host-native build utilities (xtask, image builder)
+third_party/       crates we patch, vendored as published; our changes in each one's PATCHES.md
 docs/
   architecture/    subsystems that EXIST — what they do and how they relate
   design/          subsystems DESIGNED BUT NOT BUILT
@@ -177,9 +178,8 @@ Things that should not appear in code, period:
 - Code that assumes a UID/GID model
 - Direct `panic!()` in init or eshell — these are critical-path
 - Adding "for now" code without a TODO and a tracking entry
-- Referencing `arch::x86_64::*` (or a future `arch::aarch64::*`) from kernel code outside
-  `kernel/src/arch/` — go through `crate::arch`. Held by `cargo xtask check-arch`; see
-  `docs/conventions/arch-boundary.md`.
+- Referencing `arch::x86_64::*` (or a future `arch::aarch64::*`) outside `kernel/src/arch/` — go
+  through `crate::arch`. Held by `cargo xtask check-arch`; see `docs/conventions/arch-boundary.md`.
 
 If you find yourself writing one of these, stop and ask.
 
