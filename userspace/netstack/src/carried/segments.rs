@@ -24,28 +24,52 @@ fn half_away(seq: TcpSeqNumber) -> TcpSeqNumber {
     TcpSeqNumber(seq.0.wrapping_add(i32::MIN))
 }
 
-/// **A listener an RST returns to LISTEN keeps nothing of that handshake**: 0.14.0 kept
-/// what it had acknowledged and advertised, so a new SYN's window was measured against the old
-/// one, and a segment half the space from it panicked.
-#[test]
-fn a_listener_reset_in_syn_received_keeps_nothing_of_that_handshake() {
-    let mut link = Link::new();
-    let mut iface = interface(&mut link);
+/// A listener sent a SYN with `mss`, then an RST, which returns it to LISTEN.
+fn reset_in_syn_received(link: &mut Link, mss: Option<u16>) -> (Interface, SocketSet<'static>, SocketHandle) {
+    let mut iface = interface(link);
     let mut sockets = SocketSet::new(std::vec::Vec::new());
     let handle = listener(&mut sockets, 1024);
     link.arp();
-    link.send(&segment(TcpControl::Syn, PEER_ISN, None));
-    iface.poll(Instant::from_millis(1), &mut link, &mut sockets);
+    link.send(&TcpRepr { max_seg_size: mss, ..segment(TcpControl::Syn, PEER_ISN, None) });
+    iface.poll(Instant::from_millis(1), link, &mut sockets);
     link.send(&segment(TcpControl::Rst, PEER_ISN + 1, None));
-    iface.poll(Instant::from_millis(2), &mut link, &mut sockets);
+    iface.poll(Instant::from_millis(2), link, &mut sockets);
     assert_eq!(sockets.get::<tcp::Socket>(handle).state(), tcp::State::Listen);
     link.sent();
-    let isn = PEER_ISN + (1 << 30);
+    (iface, sockets, handle)
+}
+
+/// **A listener an RST returns to LISTEN keeps none of that handshake's window**: 0.14.0 kept
+/// what it had acknowledged and advertised, so an RST far from a new SYN, but inside the old window,
+/// reset the new handshake too.
+#[test]
+fn a_listener_reset_in_syn_received_keeps_none_of_its_window() {
+    let mut link = Link::new();
+    let (mut iface, mut sockets, _) = reset_in_syn_received(&mut link, None);
+    let isn = PEER_ISN - (1 << 30);
     link.send(&segment(TcpControl::Syn, isn, None));
-    link.send(&segment(TcpControl::Rst, half_away(isn + 1), None));
+    link.send(&segment(TcpControl::Rst, PEER_ISN + 500, None));
     iface.poll(Instant::from_millis(3), &mut link, &mut sockets);
     let syn_ack = link.sent().into_iter().find(|s| s.control == TcpControl::Syn);
     assert_eq!(syn_ack.map(|s| s.ack), Some(Some(isn + 1)), "the new SYN answered");
+}
+
+/// **Nor that handshake's MSS**: a peer that offers none must be taken at 536 bytes a segment, not
+/// at the 1,460 the last one offered.
+#[test]
+fn a_listener_reset_in_syn_received_keeps_none_of_its_mss() {
+    let mut link = Link::new();
+    let (mut iface, mut sockets, handle) = reset_in_syn_received(&mut link, Some(1460));
+    let isn = PEER_ISN + 5000;
+    link.send(&segment(TcpControl::Syn, isn, None));
+    iface.poll(Instant::from_millis(3), &mut link, &mut sockets);
+    let ours = link.sent().into_iter().find(|s| s.control == TcpControl::Syn).expect("a SYN-ACK").seq;
+    link.send(&TcpRepr { window_len: 60000, ..segment(TcpControl::None, isn + 1, Some(ours + 1)) });
+    iface.poll(Instant::from_millis(4), &mut link, &mut sockets);
+    assert_eq!(sockets.get_mut::<tcp::Socket>(handle).send_slice(&[1; 1000]), Ok(1000));
+    iface.poll(Instant::from_millis(5), &mut link, &mut sockets);
+    let lens: std::vec::Vec<usize> = link.sent().iter().map(|s| s.len).filter(|&n| n > 0).collect();
+    assert!(!lens.is_empty() && lens.iter().all(|&n| n <= 536), "segments of at most 536 bytes: {lens:?}");
 }
 
 /// **A connection that closes into a zero window stops probing once all is acknowledged**
