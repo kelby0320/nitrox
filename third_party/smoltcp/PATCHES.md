@@ -23,3 +23,21 @@ of 2026-12-09.
 | **The receive window never ends before it starts**, in `socket/tcp.rs`: a FIN at the edge of a window the peer filled takes a sequence number and no room, so until it was acknowledged the window was inverted, and a segment half the sequence space from either edge was accepted and panicked | #1266, its third | `a_fin_filling_the_window_leaves_it_empty_not_inverted` |
 | **A DHCP offer whose source is not unicast is refused**, in `socket/dhcpv4.rs`: its source became the server's address, so one from `0.0.0.0` had the renewal sent to no address, which the interface asserts against | #1225, its first | `a_dhcp_answer_from_no_address_is_refused` |
 | **A lease keeps its router only if unicast and on the leased subnet**, in `socket/dhcpv4.rs`, as its DNS servers are filtered: a router that is not is reached through the neighbour cache, which asserts a unicast address | #1225, its second | `a_lease_keeps_only_a_router_on_its_subnet` |
+
+## Considered, and not carried
+
+Each would be carried if an input still reached it through smoltcp's public API once the fixes above
+are in; none does, so no test could fail without it, and a later release brings what upstream fixed.
+
+- **#1223, `last_scaled_window`'s subtraction**, fixed on upstream's `main` since 0.14.0. It is
+  called only in SYN-SENT, SYN-RECEIVED, ESTABLISHED and the FIN-WAITs, where what we acknowledge
+  stays within what we advertised; a FIN at the edge moves the socket to CLOSE-WAIT, CLOSING or
+  TIME-WAIT, where it is not called. The one way past was #1266's first defect, a listener keeping
+  the edge of an old handshake. Upstream's own scenario, a window acknowledged as full and then a
+  FIN, from ESTABLISHED and from FIN-WAIT-2, polls without panicking here.
+- **#1261, a segment exactly 2^31 from the window**, whose sequence numbers compare either way. A
+  window is at most 2^30, so such a segment is outside its other edge, unless the window is stale
+  or inverted: #1266's first and third defects, whose inputs reached it (`socket/tcp.rs:1783`)
+  and now do not.
+- **#1227**, a receive buffer of 64 KiB or more with a peer that scales its window: Part C keeps
+  every buffer under 64 KiB.

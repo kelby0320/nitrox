@@ -317,6 +317,23 @@ Measured on `main` at `6f3f85bb`, and in smoltcp's source at its `v0.14.0` tag:
   them) wait until a gate meets one. Each later fix is a commit with its test, and a re-vendored
   release drops what upstream fixed.
 
+**Built 2026-12-10** ([the patches' list](../../third_party/smoltcp/PATCHES.md)). Where it departs:
+- **Neither #1223 nor #1261 is carried.** Neither is reached through smoltcp's public API once
+  #1266's first and third fixes are in, so no test could fail without either.
+  - #1223's subtraction runs only in states a FIN at the window's edge leaves: upstream's own
+    scenario polls without panicking here.
+  - #1261's needs a window stale or inverted, which #1266's first and third were.
+- **One change to smoltcp's manifest**: its `alloc` feature named `defmt?/alloc`, a weak dependency
+  feature, which put `defmt` and eight crates under it in our lockfile, unbuilt. It names
+  `managed/alloc` alone, held by the licence check.
+- **`netstack` begins as a library**, whose tests hold the fixes over an Ethernet link in memory. The
+  link takes only so many frames, so a `poll` that never returns shows as a full link. B.2 adds the
+  server.
+- **The licence check counts a vendored crate by its directory**, once the lockfile names it. The
+  checks of our code pass over `third_party/` by one pathspec.
+- **#1266's third is held at both of the window's edges**: a segment half the space from its start
+  panicked in release builds too, and one from its end wrote past the buffer.
+
 ### B.2 The server
 
 - **`netstack`, a resource server at `/svc/net`**, declared after device-mgr. It holds no syscaps.
