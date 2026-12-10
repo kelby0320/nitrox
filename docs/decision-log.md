@@ -40161,8 +40161,9 @@ Found on the way, and in the plan:
 
 Found on the way, and in the plan:
 - **More than #1266 is a panic a peer can cause**: #1223, fixed upstream since 0.14.0; #1225's two
-  in DHCP; #1261's; and #1227's, which a receive buffer of 64 KiB or under avoids. B.1 carries all
-  but the last, each with a host test at smoltcp's API.
+  in DHCP; #1261's; and #1227's, which a receive buffer under 64 KiB avoids: at 65,536 bytes
+  smoltcp's window shift is 1, at 65,535 it is 0. B.1 carries all but the last, each with a host
+  test at smoltcp's API.
 - **Two features are off without being asked for**: replies to pings (`auto-icmp-echo-reply`) and
   congestion control (`socket-tcp-reno`). CUBIC does not build `no_std` at 0.14.0.
 - **smoltcp's DHCP client leaves the lease to its caller**, router included, unchecked: the server
