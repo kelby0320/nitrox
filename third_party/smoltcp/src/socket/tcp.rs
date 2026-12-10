@@ -2203,7 +2203,10 @@ impl<'a> Socket<'a> {
             tcp_trace!("starting zero-window-probe timer for t+{}", delay);
             self.timer.set_for_zero_window_probe(cx.now(), delay);
         }
-        if self.remote_win_len != 0 && self.timer.is_zero_window_probe() {
+        // With an empty transmit buffer there is nothing left to probe with: a timer left running
+        // would fire in states that cannot send a probe, and so never rewind it. Nitrox's fix for
+        // smoltcp #1266.
+        if (self.remote_win_len != 0 || self.tx_buffer.is_empty()) && self.timer.is_zero_window_probe() {
             tcp_trace!("stopping zero-window-probe timer");
             self.timer.set_for_idle(cx.now(), self.keep_alive);
         }

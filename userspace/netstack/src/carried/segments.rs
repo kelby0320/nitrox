@@ -47,3 +47,26 @@ fn a_listener_reset_in_syn_received_keeps_nothing_of_that_handshake() {
     let syn_ack = link.sent().into_iter().find(|s| s.control == TcpControl::Syn);
     assert_eq!(syn_ack.map(|s| s.ack), Some(Some(isn + 1)), "the new SYN answered");
 }
+
+/// **A connection that closes into a zero window stops probing once all is acknowledged**
+/// (#1266): 0.14.0 left the probe timer running in FIN-WAIT-2, where each dispatch sends a bare
+/// ACK and rewinds nothing, so `poll` never returned. The link's room shows that loop.
+#[test]
+fn a_close_acknowledged_into_a_zero_window_stops_probing() {
+    let mut link = Link::new();
+    let mut c = accept(&mut link, 1024, 0);
+    let socket = c.sockets.get_mut::<tcp::Socket>(c.handle);
+    assert_eq!(socket.send_slice(b"x"), Ok(1));
+    socket.close();
+    c.iface.poll(Instant::from_millis(3), &mut link, &mut c.sockets);
+    c.iface.poll(Instant::from_secs(2), &mut link, &mut c.sockets);
+    let probe = link.sent();
+    assert!(probe.iter().any(|s| s.len == 1 && s.control == TcpControl::Fin), "the byte and FIN probe: {probe:?}");
+    link.send(&TcpRepr { window_len: 0, ..segment(TcpControl::None, PEER_ISN + 1, Some(c.isn + 3)) });
+    c.iface.poll(Instant::from_millis(2100), &mut link, &mut c.sockets);
+    assert_eq!(c.sockets.get::<tcp::Socket>(c.handle).state(), tcp::State::FinWait2);
+    link.sent();
+    link.room = 50;
+    c.iface.poll(Instant::from_secs(20), &mut link, &mut c.sockets);
+    assert!(link.tx.len() < link.room, "poll returned of itself, not for want of room: {} sent", link.tx.len());
+}
