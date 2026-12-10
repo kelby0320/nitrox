@@ -38,7 +38,9 @@ The system call ABI, the wire formats and the kernel's internals are not yet sta
 
 ## Building it
 
-It builds on a Linux host. The package names below are Debian's and Ubuntu's.
+It builds on a Linux or a macOS host, Apple Silicon included — the guest is x86_64 either way, and
+nothing in the build cares what the host's architecture is. The package names below are Debian's
+and Ubuntu's, with Homebrew's after them.
 
 **Rust, by [rustup](https://rustup.rs).** The kernel and the tools build on an exact stable;
 userspace builds on an exact nightly, used only to rebuild the standard library for its hard-float
@@ -51,13 +53,32 @@ pinned there. An image's first build fetches ripgrep and its crates from crates.
 
 ```
 sudo apt install qemu-system-x86 ovmf gdisk mtools dosfstools e2fsprogs
+brew install qemu gptfdisk mtools dosfstools e2fsprogs util-linux    # macOS
 ```
 
 `test-qemu` needs QEMU's `user` network, which Ubuntu's package has; a QEMU built from source needs
 libslirp. `curl` fetches the pinned [Limine](https://github.com/limine-bootloader/limine) release
 the first time an image is built. QEMU's UEFI firmware is looked for where the common distributions
-put it; `NITROX_OVMF` names it otherwise. **`--kvm` is worth having**: it is faster, and needed with
-a QEMU older than 9.0, whose software emulation lacks the x2APIC the kernel requires.
+and Homebrew put it; `NITROX_OVMF` names it otherwise. **`--kvm` is worth having**: it is faster,
+and needed with a QEMU older than 9.0, whose software emulation lacks the x2APIC the kernel
+requires.
+
+**On macOS it is TCG throughout** — there is no KVM, and no hardware virtualisation of an x86_64
+guest on an Apple Silicon host at all, so leave `--kvm` off. Homebrew's QEMU is ≥ 9.0 and carries
+the firmware. Two differences follow from the host rather than from choice: `e2fsprogs` and
+`util-linux` are keg-only there, so `xtask` adds their `sbin` to the PATH it gives its children,
+and QEMU has no GTK backend, so `--grab` asks the Cocoa window for a full keyboard grab
+(`Ctrl-Opt-G` releases it, where Linux uses `Ctrl-Alt-G`). The integration suite passes: `cargo
+xtask test-qemu` boots in about 80 s emulated. The kernel's *host* unit tests are the one thing
+that cannot run, since `crate::arch` has an x86_64 arm only; `cargo xtask test` says so and skips
+them.
+
+**One host test fails there, for a reason outside this repository.** Homebrew's `mcopy` writes a
+long name's comma as `_` non-deterministically — six runs in eight, from an unchanged command in an
+unchanged directory — so the fixture
+`fs-server-fat`'s `a_long_name_with_a_part_out_of_place_is_dropped` asks for is not the one it
+gets, and the test says so on its control assertion. A comma is legal in a long name and Linux's
+mtools writes it, so the test is right and the tool is wrong; it has not been loosened to suit it.
 
 ## Running it
 

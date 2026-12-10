@@ -315,6 +315,25 @@ fn built_from_line() -> String {
 /// the kernel and `nxsh`).
 const COMMIT_ENV: &str = "NITROX_COMMIT";
 
+/// Put Homebrew's keg-only tools on the PATH children inherit — `mke2fs` and `sfdisk`, which the
+/// image build and `libgpt`'s tests call by name. **Appended**, so a host's own of that name wins.
+fn add_keg_only_tools_to_path() {
+    let present = env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = env::split_paths(&present).collect();
+    for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        for formula in ["e2fsprogs", "util-linux"] {
+            let keg = PathBuf::from(format!("{prefix}/{formula}/sbin"));
+            if keg.is_dir() && !dirs.contains(&keg) {
+                dirs.push(keg);
+            }
+        }
+    }
+    if let Ok(joined) = env::join_paths(&dirs) {
+        // SAFETY: single-threaded at this point; nothing reads the environment concurrently.
+        unsafe { env::set_var("PATH", joined) };
+    }
+}
+
 fn main() -> ExitCode {
     // Run by an edit hook, outside `cargo`: before anything that needs `CARGO_MANIFEST_DIR`.
     if env::args().nth(1).as_deref() == Some("hook-comments") {
@@ -323,6 +342,7 @@ fn main() -> ExitCode {
     // Set once, for every child: each cargo this process runs inherits it.
     // SAFETY: single-threaded at this point; nothing reads the environment concurrently.
     unsafe { env::set_var(COMMIT_ENV, build_commit()) };
+    add_keg_only_tools_to_path();
     let mut args = env::args().skip(1);
     let cmd = args.next();
     let rest: Vec<String> = args.collect();

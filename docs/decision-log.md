@@ -40224,3 +40224,50 @@ scripts. `ask --secret` is deferred: a string in the shell is never scrubbed.
   - **A terminal that closes while `ask` waits ends the script**, status 1, past any `catch`.
   - **`ask` and `display` take one value**, refusing two or one beside a piped value; the other
     operators of one argument wait, `TODO(operator-arity)`.
+
+## 2026-12-10 — The build runs on macOS, Apple Silicon included
+
+Asked for a demo on an Apple Silicon Mac, so the question was only whether the host's architecture
+could be made not to matter. It can: the kernel already built there untouched, and the guest is
+x86_64 either way. `cargo xtask test-qemu` passes, emulated, in about 80 s, as does
+`check-login`. Five things were in the way, and each was a host assumption rather than a design
+one:
+
+- **`libkern`'s `asm!` named x86 registers with no `target_arch` gate**, and `xtask` links the
+  crate — through `libui`, `libterm`, `view-broker` and the ext4 library, whose expected answers a
+  gate computes rather than stores. On an x86_64 Linux host that compiles by accident; it is the
+  whole of the error on aarch64. The six sites already had `cfg(miri)` twins for "no assembly
+  here", so the fix was to widen that condition rather than add one: `cfg(all(not(miri),
+  target_arch = "x86_64"))` and its complement. **No shipped binary can reach a twin** — no Nitrox
+  target is anything but x86_64 — so the arm is host tooling, not a second implementation.
+- **The toolchain assembly cannot hard-link on macOS.** It reported the stock sysroot about as
+  often as its own, between runs of the same unchanged binary, which first read like an
+  intermittent bug in the check. dyld resolves the driver library's `@executable_path` through the
+  kernel's lookup of the executable's vnode, and a hard-linked inode answers with whichever of its
+  names that lookup finds. So `install` copies there, which APFS clones: 520 MB in 6 s, about what
+  the links cost. The hazard this removes is worse than a failing check — a `nitrox` that silently
+  builds `std` from the stock library.
+- **The sysroot check cleared `LD_LIBRARY_PATH` only**, a name macOS does not use. It clears the
+  two `DYLD_` ones as well now, and its host test covers all three. This was not what caused the
+  failure above, which is worth recording: the first reading of the evidence was wrong, and the
+  measurement that settled it was `DYLD_PRINT_LIBRARIES` showing a load from the stock path.
+- **Homebrew keeps `e2fsprogs` keg-only**, so `mke2fs` is installed but unreachable, and its QEMU
+  has no GTK backend. `xtask` appends the keg's `sbin` to the PATH its children inherit — appended,
+  so a system tool of the same name still wins — and `--grab` asks Cocoa for `full-grab`, which is
+  the same bargain GTK's grab makes. Homebrew's firmware path joined the OVMF list beside the
+  Intel prefix already there.
+
+- **The kernel's host unit tests cannot run off x86_64**: `crate::arch` has an arm for that
+  alone, so the crate does not compile there, let alone test. `cargo xtask test` skips them saying
+  why, rather than failing. `test-qemu` tests the kernel as it really runs.
+
+**One host test is left failing, deliberately.** Homebrew's `mcopy` writes a long name's comma as
+`_` in six runs of eight, from an unchanged command — read off the raw on-disk entries, so the
+fixture is wrong and not the parser. `fs-server-fat`'s
+`a_long_name_with_a_part_out_of_place_is_dropped` fails its control assertion there. A comma is
+legal in a long name and Linux's mtools writes it: the test is right, the tool is wrong, and
+loosening it would weaken the Linux run.
+
+**CI stays on Linux**, which keeps the hard-link and kernel-host-test paths the tested ones; what holds the macOS path is
+that the demo machine runs the same gates. A second host is a cost, and it bought one thing worth
+having beyond the demo: every one of these was a place the build read the host and did not say so.

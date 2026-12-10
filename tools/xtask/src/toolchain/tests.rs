@@ -269,10 +269,12 @@ fn the_sysroot_is_asked_without_the_inherited_library_path() {
     let f = Fixture::new();
     fs::create_dir_all(f.at("out")).unwrap();
     let out = f.at("out").canonicalize().unwrap();
-    let by_path = format!("if [ -n \"$LD_LIBRARY_PATH\" ]; then echo /stock; else echo {}; fi", out.display());
-    let mut under_rustup = rustc(&f, "by-path.sh", &by_path);
-    under_rustup.env("LD_LIBRARY_PATH", "/stock/lib");
-    check_sysroot(&out, under_rustup).unwrap();
+    for var in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"] {
+        let by_path = format!("if [ -n \"${var}\" ]; then echo /stock; else echo {}; fi", out.display());
+        let mut under_rustup = rustc(&f, &format!("by-path-{var}.sh"), &by_path);
+        under_rustup.env(var, "/stock/lib");
+        check_sysroot(&out, under_rustup).unwrap_or_else(|e| panic!("{var} reached rustc: {e}"));
+    }
     let refused = check_sysroot(&out, rustc(&f, "other.sh", "echo /elsewhere")).unwrap_err().to_string();
     assert!(refused.contains("finds the sysroot /elsewhere"), "{refused}");
     let failed = check_sysroot(&out, rustc(&f, "broken.sh", "echo boom >&2; exit 3")).unwrap_err().to_string();

@@ -63,7 +63,9 @@ layer among them. Cut a patch against a git copy of the stock library with the e
 applied, so its context is what it meets. A `TODO(<tag>)` there, in a new file or a line a diff
 adds, is held by `check-deferrals` like any other; the new files are formatted by `rustfmt`, in CI.
 
-**Never edit `tools/build-cache/toolchain/`**: its files are hard links to the stock toolchain's.
+**Never edit `tools/build-cache/toolchain/`**: on Linux its files are hard links to the stock
+toolchain's, so an edit there is an edit to rustup's own copy. (On macOS they are copies, for a
+reason that is about sysroots rather than safety — [`toolchain.md`](../docs/architecture/toolchain.md).)
 A nightly bump redoes the patches; CI's `cargo xtask toolchain` fails on one that no longer applies. **A build
 `xtask` runs names the assembly by its path** (`cargo +<path>`), never as `nitrox`: that name is
 one per machine, and may be another checkout's.
