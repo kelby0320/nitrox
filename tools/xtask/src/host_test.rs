@@ -391,5 +391,11 @@ pub(crate) fn cmd_test() -> R<()> {
         .arg("--target")
         .arg(&host)
         .current_dir(&userspace_dir))?;
+    // smoltcp's own suite, over our fixes, as a package of its own with the lock it published.
+    run(Command::new("cargo")
+        .arg("test")
+        .arg("--locked")
+        .arg("--lib")
+        .current_dir(repo_root().join("third_party").join("smoltcp")))?;
     Ok(())
 }
