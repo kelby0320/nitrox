@@ -222,9 +222,18 @@ fn vendored() -> R<Vec<String>> {
 }
 
 /// Each package `lock` names, and whether it has a source: a registry or git, where a path has none.
+/// Only a `[[package]]` is one: a `[[patch.unused]]` names a patch nothing takes.
 fn packages(lock: &str) -> Vec<(&str, bool)> {
     let mut packages: Vec<(&str, bool)> = Vec::new();
+    let mut in_package = false;
     for line in lock.lines() {
+        if line.starts_with('[') {
+            in_package = line == "[[package]]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
         if let Some(n) = line.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) {
             packages.push((n, false));
         } else if line.starts_with("source = ")
@@ -349,5 +358,7 @@ mod tests {
         assert_eq!(vendored_crates(&lock, &vendored), ["smoltcp"]);
         assert_eq!(vendored_crates(LOCK, &vendored), Vec::<String>::new(), "vendored, but taken by nothing");
         assert_eq!(registry_crates(&lock), ["libm"], "a path crate has no source");
+        let unused = format!("{LOCK}\n[[patch.unused]]\nname = \"smoltcp\"\nversion = \"0.14.0\"\n");
+        assert_eq!(vendored_crates(&unused, &vendored), Vec::<String>::new(), "a patch nothing takes");
     }
 }
