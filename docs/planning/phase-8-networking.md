@@ -326,6 +326,13 @@ Measured on `main` at `6f3f85bb`, and in smoltcp's source at its `v0.14.0` tag:
 - **One change to smoltcp's manifest**: its `alloc` feature named `defmt?/alloc`, a weak dependency
   feature, which put `defmt` and eight crates under it in our lockfile, unbuilt. It names
   `managed/alloc` alone, held by the licence check.
+- **#1225's two, as built**, each the defect's fix alone:
+  - an answer from `0.0.0.0` is reached at its server identifier, and refused only if that is no
+    unicast address either: a server answering from no address would otherwise never lease;
+  - smoltcp drops a router only if it is not unicast. One off the subnet crashes nothing, and is
+    the server's to judge (B.3).
+- **smoltcp's own suite runs in `cargo xtask test`**, over our fixes, from its directory with the
+  lock it published: 673 tests, which a fix our own tests miss can fail.
 - **`netstack` begins as a library**, whose tests hold the fixes over an Ethernet link in memory. The
   link takes only so many frames, so a `poll` that never returns shows as a full link. B.2 adds the
   server.
@@ -398,8 +405,8 @@ Measured on `main` at `6f3f85bb`, and in smoltcp's source at its `v0.14.0` tag:
   renewal at half the lease, and rebinding at seven eighths.
 - **The server applies a lease**:
   - its address, one for each interface;
-  - a default route through its router, checked unicast and in the leased subnet, as B.1's fix
-    also checks inside smoltcp;
+  - a default route through its router, checked unicast and in the leased subnet; B.1's fix checks
+    unicast inside smoltcp;
   - its DNS servers, up to three, kept for C.2.
 
   A lease lost, at its end or by a NAK, removes them.

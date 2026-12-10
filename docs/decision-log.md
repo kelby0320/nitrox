@@ -40180,7 +40180,8 @@ Found on the way, and in the plan:
 - **Five fixes, each held at smoltcp's public API by a test that fails without it**, in `netstack`,
   a new crate over an Ethernet link in memory: #1266's three (a listener reset by an RST, the
   zero-window probe stopping with nothing to send, a window never inverted) and #1225's two (an
-  offer from no address refused, a router kept only on the leased subnet).
+  offer from no address reached at its server identifier, a router kept only if unicast).
+  smoltcp's own 673 tests run in `cargo xtask test` over them.
 - **#1223 and #1261 are not carried**: once #1266's fixes are in, no input reaches either through
   the public API, so no test could hold them. The plan had carried #1223.
 - **smoltcp's manifest loses one weak feature**, `defmt?/alloc`, which put nine unbuilt crates in

@@ -12,17 +12,18 @@ of 2026-12-09.
   among them. `git log -p -- third_party/smoltcp` shows each change.
 - **Upstream closes a pull request with LLM-written content** (its template, 2026-11-13), and
   Nitrox's code is written that way, so these fixes stay here.
-- **Each change is held by a test that fails without it**: a fix by one in `userspace/netstack`, at
-  smoltcp's public API.
+- **Each change is held by a test that fails without it, alone**: a fix by one in
+  `userspace/netstack`, at smoltcp's public API. smoltcp's own suite runs over them too, in
+  `cargo xtask test`, from this directory with the lock it published.
 
 | Change | Upstream | The test |
 |---|---|---|
 | **`alloc` names `managed/alloc` alone**, in `Cargo.toml`, not `defmt?/alloc` too: a weak dependency feature, it put `defmt` and eight crates under it in our lockfile, which nothing builds | ours | the licence check (`cargo xtask test`), which fails on `defmt` with it back |
-| **A listener an RST returns to LISTEN is reset**, as `listen()` leaves it, in `socket/tcp.rs`: it had kept what it last acknowledged and advertised, so a new SYN's window was measured against the old one, and a segment half the sequence space from it panicked | #1266, its first | `a_listener_reset_in_syn_received_keeps_nothing_of_that_handshake` |
+| **A listener an RST returns to LISTEN is reset**, as `listen()` leaves it, in `socket/tcp.rs`: it had kept what it last acknowledged and advertised, so a new SYN's window was measured against the old one, and a segment half the sequence space from it panicked; and a new handshake took the old one's MSS | #1266, its first | `a_listener_reset_in_syn_received_keeps_none_of_its_window` and `…_of_its_mss` |
 | **The zero-window probe timer stops once the transmit buffer is empty**, in `socket/tcp.rs`: a connection closed into a zero window, its last byte and FIN acknowledged by a probe, sat in FIN-WAIT-2 with the timer running, and each dispatch sent a bare ACK without rewinding it, so `poll` never returned | #1266, its second | `a_close_acknowledged_into_a_zero_window_stops_probing` |
 | **The receive window never ends before it starts**, in `socket/tcp.rs`: a FIN at the edge of a window the peer filled takes a sequence number and no room, so until it was acknowledged the window was inverted, and a segment half the sequence space from either edge was accepted and panicked | #1266, its third | `a_fin_filling_the_window_leaves_it_empty_not_inverted` |
-| **A DHCP offer whose source is not unicast is refused**, in `socket/dhcpv4.rs`: its source became the server's address, so one from `0.0.0.0` had the renewal sent to no address, which the interface asserts against | #1225, its first | `a_dhcp_answer_from_no_address_is_refused` |
-| **A lease keeps its router only if unicast and on the leased subnet**, in `socket/dhcpv4.rs`, as its DNS servers are filtered: a router that is not is reached through the neighbour cache, which asserts a unicast address | #1225, its second | `a_lease_keeps_only_a_router_on_its_subnet` |
+| **A DHCP offer from a source that is not unicast is reached at its server identifier**, in `socket/dhcpv4.rs`, and refused if that is no unicast address either: its source became the server's address, so one from `0.0.0.0` had the renewal sent to no address, which the interface asserts against | #1225, its first | `a_dhcp_answer_from_no_address_is_reached_at_its_identifier` |
+| **A lease keeps its router only if unicast**, in `socket/dhcpv4.rs`, as its DNS servers are filtered: a router that is not is reached through the neighbour cache, which asserts a unicast address. One off the subnet crashes nothing, and is the caller's to judge | #1225, its second | `a_lease_keeps_only_a_unicast_router` |
 
 ## Considered, and not carried
 
