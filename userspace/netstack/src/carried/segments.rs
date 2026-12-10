@@ -24,7 +24,7 @@ fn half_away(seq: TcpSeqNumber) -> TcpSeqNumber {
     TcpSeqNumber(seq.0.wrapping_add(i32::MIN))
 }
 
-/// **A listener an RST returns to LISTEN keeps nothing of that handshake** (#1266): 0.14.0 kept
+/// **A listener an RST returns to LISTEN keeps nothing of that handshake**: 0.14.0 kept
 /// what it had acknowledged and advertised, so a new SYN's window was measured against the old
 /// one, and a segment half the space from it panicked.
 #[test]
@@ -49,7 +49,7 @@ fn a_listener_reset_in_syn_received_keeps_nothing_of_that_handshake() {
 }
 
 /// **A connection that closes into a zero window stops probing once all is acknowledged**
-/// (#1266): 0.14.0 left the probe timer running in FIN-WAIT-2, where each dispatch sends a bare
+///: 0.14.0 left the probe timer running in FIN-WAIT-2, where each dispatch sends a bare
 /// ACK and rewinds nothing, so `poll` never returned. The link's room shows that loop.
 #[test]
 fn a_close_acknowledged_into_a_zero_window_stops_probing() {
@@ -71,7 +71,7 @@ fn a_close_acknowledged_into_a_zero_window_stops_probing() {
     assert!(link.tx.len() < link.room, "poll returned of itself, not for want of room: {} sent", link.tx.len());
 }
 
-/// **A FIN that fills the window leaves it empty, not inverted** (#1266): until 0.14.0
+/// **A FIN that fills the window leaves it empty, not inverted**: until 0.14.0
 /// acknowledged it, the window ended before it started, so a segment half the space from its
 /// edge passed the acceptability test and panicked.
 #[test]
