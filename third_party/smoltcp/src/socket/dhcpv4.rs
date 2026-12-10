@@ -370,6 +370,13 @@ impl<'a> Socket<'a> {
                     net_debug!("DHCP ignoring OFFER because your_ip is not unicast");
                     return;
                 }
+                // The source becomes the server's address, which a renewal is sent to: one of
+                // 0.0.0.0, or a broadcast, would be sent nowhere, and the interface asserts a
+                // destination. Nitrox's fix for smoltcp #1225.
+                if !src_ip.x_is_unicast() {
+                    net_debug!("DHCP ignoring OFFER because its source is not unicast");
+                    return;
+                }
 
                 self.state = ClientState::Requesting(RequestState {
                     retry_at: cx.now(),

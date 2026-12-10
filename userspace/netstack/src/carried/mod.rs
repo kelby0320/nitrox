@@ -1,6 +1,7 @@
 //! **The fixes carried in `third_party/smoltcp/`, each held at smoltcp's public API**: an
 //! `Interface` over an Ethernet link in memory, fed the frames a peer would send.
 
+mod dhcp;
 mod segments;
 
 use std::collections::VecDeque;
