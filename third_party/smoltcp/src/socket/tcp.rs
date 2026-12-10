@@ -1886,7 +1886,12 @@ impl<'a> Socket<'a> {
             // reason is TCP simultaneous open).
             (State::SynReceived, TcpControl::Rst) if self.listen_endpoint.port != 0 => {
                 tcp_trace!("received RST");
-                self.tuple = None;
+                // Leave the socket as `listen()` does: nothing of the handshake that just ended
+                // (what we last acknowledged and advertised, the MSS, the window scaling) may
+                // carry over into the next one. Nitrox's fix for smoltcp #1266.
+                let listen_endpoint = self.listen_endpoint;
+                self.reset();
+                self.listen_endpoint = listen_endpoint;
                 self.set_state(State::Listen);
                 return None;
             }

@@ -18,3 +18,4 @@ of 2026-12-09.
 | Change | Upstream | The test |
 |---|---|---|
 | **`alloc` names `managed/alloc` alone**, in `Cargo.toml`, not `defmt?/alloc` too: a weak dependency feature, it put `defmt` and eight crates under it in our lockfile, which nothing builds | ours | the licence check (`cargo xtask test`), which fails on `defmt` with it back |
+| **A listener an RST returns to LISTEN is reset**, as `listen()` leaves it, in `socket/tcp.rs`: it had kept what it last acknowledged and advertised, so a new SYN's window was measured against the old one, and a segment half the sequence space from it panicked | #1266, its first | `a_listener_reset_in_syn_received_keeps_nothing_of_that_handshake` |
