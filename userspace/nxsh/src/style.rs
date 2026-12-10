@@ -41,7 +41,7 @@ pub const RESET: &str = "\x1b[0m";
 /// (`\x1b[96m/home> \x1b[0m`), where a gate or log reads it. A trailing newline stays outside:
 /// `tty_write_crlf` splits on `\n`, so a reset after it would start the next line.
 ///
-/// `on` is false for a shell with no terminal: a script, or a Tier-0 stage. See
+/// `on` is false for a shell with no terminal: a Tier-0 stage, or a script run where there is none. See
 /// [`Host::styled`](crate::host::Host::styled).
 pub fn paint(on: bool, sgr: &str, text: &str) -> String {
     if !on {

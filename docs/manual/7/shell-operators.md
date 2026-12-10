@@ -384,7 +384,7 @@ Without its sign.
 
 ## In and out
 
-Files read and written, and a value shown. `save` and `display` end a chain.
+Files read and written, a value shown, and a line asked for. `save` and `display` end a chain.
 
 ### open
 
@@ -421,6 +421,18 @@ Show a value, a table in columns, as the prompt shows what is left.
 ```
 > [1, 2] | display
 [1, 2]
+```
+
+### ask
+
+`ask [PROMPT]`
+
+A line typed after PROMPT. Ctrl-C stops it; Ctrl-D ends it, an error.
+
+```
+> let name = ask "Name? "
+> format("Hello, {}", name)
+Hello, Ada
 ```
 
 ## See also

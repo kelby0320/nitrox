@@ -288,6 +288,7 @@ pub(crate) fn qcode_for(c: char) -> R<(String, bool)> {
         '(' => s("9", true),
         ')' => s("0", true),
         '|' => s("backslash", true),
+        '\\' => s("backslash", false),
         '{' => s("bracket_left", true),
         '}' => s("bracket_right", true),
         ':' => s("semicolon", true),

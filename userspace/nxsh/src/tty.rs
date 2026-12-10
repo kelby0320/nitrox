@@ -1,7 +1,9 @@
 //! The session's terminal: a channel to the tty server, spoken in `librsproto` requests.
 
-use crate::notices::{Notices, stop};
+use crate::notices::Notices;
+use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+use core::cell::RefCell;
 use libkern::abi::KIND_TERMINATE_REQUESTED;
 use libos::{Carried, Channel, Deadline, Handle, Msg, Only, Ref, WaitSet};
 
@@ -11,11 +13,27 @@ type Reply = (bool, usize, Carried);
 pub(crate) struct Tty {
     chan: Handle<Channel, Only>,
     notices: Rc<Notices>,
+    /// Bytes the prompt read past the line it ran, for that line's `ask` to take first.
+    unread: RefCell<VecDeque<u8>>,
 }
 
 impl Tty {
     pub(crate) fn new(chan: Handle<Channel, Only>, notices: Rc<Notices>) -> Self {
-        Tty { chan, notices }
+        Tty { chan, notices, unread: RefCell::new(VecDeque::new()) }
+    }
+
+    /// Keep `bytes`, read and not yet used, for [`next_unread`](Self::next_unread).
+    pub(crate) fn put_back(&self, bytes: impl IntoIterator<Item = u8>) {
+        self.unread.borrow_mut().extend(bytes);
+    }
+
+    pub(crate) fn next_unread(&self) -> Option<u8> {
+        self.unread.borrow_mut().pop_front()
+    }
+
+    /// What was put back and not taken.
+    pub(crate) fn take_back(&self) -> VecDeque<u8> {
+        core::mem::take(&mut *self.unread.borrow_mut())
     }
 
     pub(crate) fn channel(&self) -> Ref<'_, Channel, Only> {
@@ -42,8 +60,8 @@ impl Tty {
     ///
     /// Re-entered because the interrupt is the one unsolicited message on this channel (§11h) and
     /// the reply is still coming behind it. When `watch`, the notification channel is watched too,
-    /// so a terminate request finds the shell at the prompt's read; only the prompt watches, since
-    /// elsewhere a stage's `ChildExited` could be taken from the reap.
+    /// so a terminate request ends the read, `None`, and is recorded for its caller; only a read
+    /// watches, since elsewhere a stage's `ChildExited` could be taken from the reap.
     fn await_reply(&self, out: &mut [u8], watch: bool) -> Option<Reply> {
         let mut msg = Msg::new();
         loop {
@@ -76,9 +94,12 @@ impl Tty {
                 // Whatever else is queued is dropped here: only a terminate request is ours.
                 while let Ok(Some(n)) = notify.recv() {
                     if n.kind == KIND_TERMINATE_REQUESTED {
-                        stop();
+                        self.notices.request_stop();
                     }
                 }
+            }
+            if self.notices.stop_asked() {
+                return None;
             }
             if found.contains(0) {
                 return Some(());
@@ -86,9 +107,10 @@ impl Tty {
         }
     }
 
-    /// Take whatever keystrokes are available. `None` if the terminal is unusable.
+    /// Take the keystrokes available, at most `out`'s length: `None` if unusable or a stop was asked.
     pub(crate) fn read(&self, out: &mut [u8]) -> Option<usize> {
-        match self.exchange(librsproto::OP_TTY_READ, &[], out, true) {
+        let most = [u8::try_from(out.len()).unwrap_or(u8::MAX)];
+        match self.exchange(librsproto::OP_TTY_READ, &most, out, true) {
             Some((false, n, _)) => Some(n),
             _ => None,
         }

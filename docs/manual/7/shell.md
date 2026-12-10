@@ -311,7 +311,9 @@ finish what they were sent; a program that failed and sent nothing ends it there
 A closure, `{ |x| x * 2 }`, is a function with no name, which `map`, `filter` and `each` take.
 
 A script is a file of lines, run as `nxsh FILE` or by its path, `./build.nx`; it reads its
-arguments as `$args`. `use` takes the functions another script offers with `pub`:
+arguments as `$args`, shows what it means to with `display`, and asks the person with `ask`:
+`let name = ask "Name? "` is the line they type. `use` takes the functions another script offers
+with `pub`:
 
 ```text
 # /home/alice/lib.nx

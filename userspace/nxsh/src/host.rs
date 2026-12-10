@@ -93,8 +93,8 @@ pub trait Host {
     /// Ordinary output: what `display` and the REPL's auto-display write to.
     fn out(&mut self, text: &str);
 
-    /// Whether what this host writes goes to a terminal that reads SGR. A script or a Tier-0 stage
-    /// has none, and an escape in its output is corruption. Defaults to `false`.
+    /// Whether what this host writes goes to a terminal that reads SGR; with none, as a Tier-0 stage
+    /// has, an escape in its output is corruption. Defaults to `false`.
     fn styled(&mut self) -> bool {
         false
     }
@@ -129,6 +129,25 @@ pub trait Host {
     fn now_ns(&mut self) -> Option<u64> {
         None
     }
+
+    /// **A line from the person**, `prompt` written before it, edited with the prompt's keys: the
+    /// line, or why there is none. A host with no terminal has no one to ask.
+    fn ask(&mut self, _prompt: &str) -> Result<String, Unasked> {
+        Err(Unasked::NoTerminal)
+    }
+}
+
+/// Why [`Host::ask`] has no line.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Unasked {
+    /// The shell holds no terminal to ask on.
+    NoTerminal,
+    /// `Ctrl-C`, or the shell asked to stop.
+    Interrupted,
+    /// `Ctrl-D` on an empty line.
+    Ended,
+    /// The terminal went away.
+    Closed,
 }
 
 /// A host that cannot do anything, for evaluating pure expressions: every method fails or
@@ -188,6 +207,8 @@ pub struct MockHost {
     interrupt_after: Option<u32>,
     /// A clock for `time`: what it reads now, and how far each read moves it. `None`, no clock.
     clock_ns: Option<(u64, u64)>,
+    /// What each `ask` is answered, in turn; with none left, there is no terminal.
+    answers: alloc::collections::VecDeque<Result<String, Unasked>>,
 }
 
 /// What a [`MockHost`] was asked to do.
@@ -207,6 +228,8 @@ pub struct MockLog {
     pub shown: Vec<bool>,
     /// How many times `/bin` was listed.
     pub listed: usize,
+    /// Each prompt `ask` wrote.
+    pub asked: Vec<String>,
 }
 
 impl Default for MockHost {
@@ -227,7 +250,14 @@ impl MockHost {
             log: Rc::new(RefCell::new(MockLog::default())),
             interrupt_after: None,
             clock_ns: None,
+            answers: alloc::collections::VecDeque::new(),
         }
+    }
+
+    /// Answer the next `ask` with `answer`: a line, or why there is none.
+    pub fn with_answer(mut self, answer: Result<&str, Unasked>) -> MockHost {
+        self.answers.push_back(answer.map(String::from));
+        self
     }
 
     /// A clock that starts at nothing and moves on `step_ns` each time it is read, for `time`.
@@ -281,6 +311,11 @@ impl MockHost {
 }
 
 impl Host for MockHost {
+    fn ask(&mut self, prompt: &str) -> Result<String, Unasked> {
+        self.log.borrow_mut().asked.push(String::from(prompt));
+        self.answers.pop_front().unwrap_or(Err(Unasked::NoTerminal))
+    }
+
     fn commands(&mut self) -> Vec<String> {
         self.log.borrow_mut().listed += 1;
         self.commands.clone()

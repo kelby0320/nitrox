@@ -11,6 +11,7 @@
 extern crate alloc;
 
 pub mod adapt;
+pub mod answer;
 pub mod ast;
 pub mod builtins;
 pub mod complete;
@@ -35,6 +36,8 @@ pub mod style;
 pub mod timing;
 pub mod value;
 
+#[cfg(test)]
+mod ask_tests;
 #[cfg(test)]
 mod env_tests;
 #[cfg(test)]

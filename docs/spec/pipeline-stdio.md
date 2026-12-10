@@ -118,7 +118,8 @@ a *particular* window's terminal. A terminal emulator hands the shell it hosts t
 attached its backend to (Milestone 5 Part C, 2026-08-13), and since 2026-09-23 `nxsh` hands each
 stage it spawns a **sibling** of its own terminal, minted with `Tty::OpenSibling` on the same
 backend (administration Part A.2). coreutils' `Stage` exposes it as `terminal`; a stage handed
-none — a script's, or one spawned when the tty server had no terminal to spare — sees `None`. This table lacked the field until
+none — one run by a shell with no terminal, or one spawned when the tty server had no terminal to
+spare — sees `None`. This table lacked the field until
 2026-09-23, when a plan that depended on it proposed re-adding it as a bit.
 
 **`shown` is what lets a program draw on its terminal in place of its output**, as `man` pages:

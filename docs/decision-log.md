@@ -40187,3 +40187,40 @@ Found on the way, and in the plan:
 - **smoltcp's manifest loses one weak feature**, `defmt?/alloc`, which put nine unbuilt crates in
   our lockfile, and the licence check counts a crate vendored in `third_party/`. xtask's checks of
   our code pass over that directory.
+
+## 2026-12-10 — Script input detailed: `ask`, and a script keeping its terminal
+
+[`script-input.md`](planning/script-input.md), on `main` at #493's merge (`781b2088`). The
+maintainer found the gap: a script reads with `open` and writes with `display`, and cannot ask the
+person anything. The calls:
+- **An operator in the shell, `ask PROMPT`**, beside `display`, reading with the shell's own
+  editor so the keys are the prompt's, and its value the line. A program in `/bin` over `libprompt`
+  was the other way: the terminal server's plainer editing, and the answer back through a pipe.
+- **Built now**, in one PR, between Phase 8's B.1 and B.2.
+
+Found on the way: **a script's shell drops the terminal it is handed**, so in a window its `display`
+reaches no one (it goes to the kernel log), and its stages get no terminal to ask on. `ask` needs
+that terminal, so the script keeps it, which closes most of `TODO(tty-server)`'s ambience for
+scripts. `ask --secret` is deferred: a string in the shell is never scrubbed.
+
+## 2026-12-10 — Script input built: `ask`, and a script keeping its terminal
+
+[`script-input.md`](planning/script-input.md), the shell spec's v1.6.
+- **`ask [PROMPT]`** writes its prompt and reads a line with the prompt's editor answering: Enter
+  ends it whatever it holds, nothing is kept in the history, and Tab and `Ctrl-R` do nothing. It is
+  on the `Host`, so `MockHost` answers from a queue.
+- **A script keeps the terminal it is handed**, so in `nxterm` its `display` and its errors reach
+  the window. Booted, with the terminal dropped again: the script's `ask` error went to the kernel
+  log, where no one in the window could see it.
+- **`display` moved with `ask`** into `eval/terminal.rs`, and `eval.rs` is 12 lines shorter.
+- **The review's changes**:
+  - **`ask` reads a byte at a time**, in a library loop, `nxsh::answer`, over a `Keyboard` the real
+    terminal implements, so its keys, its interrupt and its stop are host tests.
+  - **The prompt hands a line's `ask` what it read past the line**, so what is typed after an
+    answer is the next reader's. Booted before: a pasted answer ran as a statement, and a script's
+    second answer was lost. What the prompt reads past a line that runs a script stays the
+    prompt's, `TODO(prompt-type-ahead)`.
+  - **No echo toggle**: the server never echoes a raw read, so turning it off changed nothing.
+  - **A terminal that closes while `ask` waits ends the script**, status 1, past any `catch`.
+  - **`ask` and `display` take one value**, refusing two or one beside a piped value; the other
+    operators of one argument wait, `TODO(operator-arity)`.

@@ -141,6 +141,31 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
     session.expect("nxterm: grid> usage: nxsh [SCRIPT [ARG...] | -c SOURCE [ARG...]]")?;
     println!("  ok: `nxsh --help` rendered in the grid, not on the kernel log");
 
+    // **A script asks in the window and shows its answer there**: it keeps the terminal it is
+    // handed, where its `display` went to the kernel log. The prompt is waited for before the answer.
+    type_at_terminal(&mut qmp, r#"nxsh -c "ask \"who: \" | upper | display""#)?;
+    session.expect("nxterm: grid> who:")?;
+    type_text(&mut qmp, "bob")?;
+    press(&mut qmp, "ret")?;
+    session.expect("nxterm: grid> BOB")?;
+    println!("  ok: a script asked in the window, and displayed what was typed there");
+
+    // **A prompt's `\n` starts a row**, echo once; **`Ctrl-D` ends the row**; a first error, one line.
+    type_at_terminal(&mut qmp, r#"nxsh -c "ask \"a\\nb: \" | upper | display""#)?;
+    session.expect("nxterm: grid> b:")?;
+    type_answer(&mut qmp, "cy")?;
+    session.expect("nxterm: grid> b: cy")?;
+    session.expect("nxterm: grid> CY")?;
+    type_at_terminal(&mut qmp, r#"nxsh -c "ask \"x: \"""#)?;
+    session.expect("nxterm: grid> x:")?;
+    qmp.send_key("ctrl", true)?;
+    press(&mut qmp, "d")?;
+    qmp.send_key("ctrl", false)?;
+    session.expect("nxterm: grid> nxsh: `ask`: the input ended")?;
+    type_at_terminal(&mut qmp, "nxsh /missing.nx")?;
+    session.expect("nxterm: grid> nxsh: cannot open `/missing.nx`")?;
+    println!("  ok: a prompt's newline, Ctrl-D at an ask, and a script's first error, in the window");
+
     // **A stage is answered the window's grid**, read wherever an earlier wait left the transcript.
     let grid = session.line_since(0, "nxterm: started, grid ", |_| true, std::time::Duration::from_secs(1))?;
     let (cols, rows) = grid.split_once('x').ok_or_else(|| format!("no grid size in {grid:?}"))?;
@@ -153,6 +178,12 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
         return Err(format!("`terminal` answered {said:?} on a {cols}x{rows} grid").into());
     }
     println!("  ok: `terminal` answered the {cols}x{rows} grid the window told the tty server");
+
+    // **A script's stage is given a sibling of the script's terminal**: with none, `terminal` dies.
+    type_at_terminal(&mut qmp, r#"nxsh -c "terminal | display""#)?;
+    session.expect("nxterm: grid> columns")?;
+    session.expect(&format!("nxterm: grid> {cols} "))?;
+    println!("  ok: a script's stage answered the window's grid on its sibling");
 
     // **A line past its row is edited across the wrap**: after `/> `, 80 characters leave `az"` on
     // the next row; Left crosses back up and Backspace pulls `z"` to its start, where a redraw by

@@ -30,6 +30,8 @@ pub struct Editor {
     /// The statement's earlier lines, when one continues past a line's end.
     pending: String,
     width: usize,
+    /// An answer to `ask`, not a statement: Enter ends it, and nothing is searched or completed.
+    answering: bool,
 }
 
 /// The width a terminal that cannot say its size is taken to have, as the serial console cannot.
@@ -44,7 +46,13 @@ impl Default for Editor {
 impl Editor {
     /// An empty prompt.
     pub fn new() -> Editor {
-        Editor { disc: Discipline::new(), search: None, pending: String::new(), width: WIDTH_UNKNOWN }
+        Editor { disc: Discipline::new(), search: None, pending: String::new(), width: WIDTH_UNKNOWN, answering: false }
+    }
+
+    /// **An answer to `ask`**, a line edited with the prompt's keys: Enter ends it whatever it holds,
+    /// as [`Out::Run`], and it goes into no history; Tab and `Ctrl-R` do nothing.
+    pub fn answer() -> Editor {
+        Editor { answering: true, ..Editor::new() }
     }
 
     /// The terminal is `cols` wide, or cannot say (`None`).
@@ -126,6 +134,9 @@ impl Editor {
         // A byte after a bare `ESC` belongs to it, as everywhere in the discipline, so neither
         // Ctrl-R nor Tab starts anything there.
         let escaping = self.disc.in_escape();
+        if self.answering && (b == 0x12 || b == b'\t') && !escaping {
+            return Vec::new();
+        }
         if b == 0x12 && !escaping {
             let original = String::from_utf8_lossy(self.disc.line()).into_owned();
             let st = Search::new(original);
@@ -152,6 +163,9 @@ impl Editor {
                     Some(text) => alloc::vec![Out::Write(self.disc.replace_line(text.as_bytes()))],
                     None => Vec::new(),
                 }
+            }
+            Step::Line { bytes, echo } if self.answering => {
+                alloc::vec![Out::Write(echo), Out::Run(String::from_utf8_lossy(&bytes).into_owned())]
             }
             Step::Line { bytes, echo } => {
                 let mut outs = alloc::vec![Out::Write(echo)];
@@ -234,6 +248,28 @@ mod tests {
             }
         }
         ran
+    }
+
+    /// **An answer ends at Enter whatever it holds**, an empty one too, and goes into no history,
+    /// where a statement holding `(` continues; Tab and `Ctrl-R` neither complete nor search.
+    #[test]
+    fn an_answer_ends_at_enter_and_is_kept_nowhere() {
+        let (mut h, mut asked) = (History::new(), 0);
+        let mut e = Editor::answer();
+        let mut ran = Vec::new();
+        for &b in b"f(x\t\x12\r\r" {
+            for out in e.feed(b, None, &mut h, &mut |w| {
+                asked += 1;
+                Completion::none(w.len())
+            }) {
+                if let Out::Run(src) = out {
+                    ran.push(src);
+                }
+            }
+        }
+        assert_eq!(ran, ["f(x", ""]);
+        assert_eq!((asked, h.older(b"")), (0, None), "nothing completed, nothing kept");
+        assert_eq!(typed(&[], &[b"f(x\r"]).0, Vec::<String>::new(), "a statement continues");
     }
 
     /// Tab's listing is drawn to the width the terminal last said, and to 80 when it cannot say.

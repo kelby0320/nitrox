@@ -32,7 +32,8 @@ use libstream::channel::{Feed, IpcPort, MsgPort};
 use libstream::setup::{StageStreams, receive_setup, setup_is_pending};
 use notices::Notices;
 use nxsh::adapt::place;
-use nxsh::host::{Host, PipelineRun, StageSpec, StageStatus};
+use nxsh::answer::Typed;
+use nxsh::host::{Host, PipelineRun, StageSpec, StageStatus, Unasked};
 use nxsh::notes::Kind;
 use nxsh::pipeline::{Pipeline, Stage};
 use nxsh::{Interp, RunMode};
@@ -80,8 +81,7 @@ mod watch;
 struct NitroxHost {
     namespace: Handle<Namespace, NsReadOnly>,
     notices: Rc<Notices>,
-    /// The terminal, for §11h's interrupt checkpoint. `None` when there is none (a script or a
-    /// Tier-0 stage).
+    /// The terminal: the prompt's, or the one a script was handed. `None` when there is none.
     tty: Option<Rc<Tty>>,
 }
 
@@ -330,10 +330,8 @@ impl Host for NitroxHost {
     }
 
     fn diag(&mut self, text: &str) {
-        // Not painted: every caller but one is script mode, whose host has no terminal and
-        // plain-text output. The exception is `time`'s line, plain on purpose since it is read off a
-        // laptop screen and a serial console. It also arrives in fragments, so there is no whole run
-        // to bracket; the REPL paints in `run_and_render`.
+        // Plain, as `time`'s line must be: it arrives in fragments, with no whole run to bracket.
+        // The REPL paints its own in `run_and_render`.
         self.say(text);
     }
 
@@ -357,6 +355,12 @@ impl Host for NitroxHost {
         libos::time::now().ok()
     }
 
+    /// The prompt's editor, answering. No echo to turn off: the server echoes a canonical read only.
+    fn ask(&mut self, prompt: &str) -> Result<String, Unasked> {
+        let tty = self.tty.clone().ok_or(Unasked::NoTerminal)?;
+        nxsh::answer::answer(&mut Keys { tty: &tty, notices: &self.notices }, prompt)
+    }
+
     /// `display`'s output goes to the terminal when there is one, else to the kernel log. A shell
     /// with no terminal still writes without a handle, so nothing can redirect it.
     /// TODO(tty-server): `docs/rationale/deferred-decisions.md`.
@@ -366,6 +370,42 @@ impl Host for NitroxHost {
 
     fn styled(&mut self) -> bool {
         self.tty.is_some()
+    }
+}
+
+/// The terminal as `ask` reads it: what the prompt read past its line, then a byte at a time.
+struct Keys<'a> {
+    tty: &'a Tty,
+    notices: &'a Notices,
+}
+
+impl nxsh::answer::Keyboard for Keys<'_> {
+    fn read(&mut self) -> Typed {
+        if let Some(b) = self.tty.next_unread() {
+            return Typed::Byte(b);
+        }
+        let mut one = [0u8; 1];
+        match self.tty.read(&mut one) {
+            Some(1) => Typed::Byte(one[0]),
+            Some(_) => Typed::Nothing,
+            None => Typed::Gone,
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.tty.write(bytes);
+    }
+
+    fn cols(&mut self) -> Option<usize> {
+        self.tty.size().map(|s| usize::from(s.cols))
+    }
+
+    fn take_interrupt(&mut self) -> bool {
+        self.notices.take_interrupt()
+    }
+
+    fn stop_asked(&mut self) -> bool {
+        self.notices.stop_asked()
     }
 }
 
@@ -432,26 +472,27 @@ fn run(
     terminal: Option<Handle<Channel, Only>>,
 ) -> i64 {
     let mut host = NitroxHost { namespace: root, notices, tty: None };
+    let Some(first) = argv.get(1).map(|s| s.as_str()) else {
+        return repl(host, env, terminal);
+    };
+    // A script keeps the terminal it was handed, from its first word: its `display`, diagnostics
+    // and `ask` go there, and its stages are given siblings of it. With none, the kernel log.
+    host.tty = terminal.map(|t| Rc::new(Tty::new(t, host.notices.clone())));
 
     let mut script_path: Option<String> = None;
-    let source = match argv.get(1).map(|s| s.as_str()) {
-        Some("-c") => match argv.get(2) {
+    let source = match first {
+        "-c" => match argv.get(2) {
             Some(src) => src.clone(),
             None => {
                 host.diag("nxsh: -c needs a script\n");
                 return EXIT_USAGE;
             }
         },
-        Some("--help") | Some("-h") => {
-            // On the terminal it was handed: script mode keeps none for the host, and the kernel
-            // log reaches nobody on a machine with no serial port.
-            match terminal {
-                Some(t) => Tty::new(t, host.notices.clone()).write_crlf(HELP.trim_end()),
-                None => host.out(HELP),
-            }
+        "--help" | "-h" => {
+            host.out(HELP);
             return EXIT_OK;
         }
-        Some(path) => match nxsh::paths::resolve(nxsh::paths::pwd_of(&env), path).and_then(|abs| {
+        path => match nxsh::paths::resolve(nxsh::paths::pwd_of(&env), path).and_then(|abs| {
             let bytes = host.read_file(&abs)?;
             script_path = Some(abs);
             Ok(bytes)
@@ -464,13 +505,10 @@ fn run(
                 }
             },
             Err(e) => {
-                host.diag("nxsh: ");
-                host.diag(&e);
-                host.diag("\n");
+                host.diag(&alloc::format!("nxsh: {e}\n"));
                 return EXIT_PARSE_ERROR;
             }
         },
-        None => return repl(host, env, terminal),
     };
     let base = script_path.as_deref().map(nxsh::paths::dir_of);
     let script = match nxsh::parse_script_in(&source, base) {
@@ -557,6 +595,7 @@ fn repl(mut host: NitroxHost, env: libstream::wire::Record, terminal: Option<Han
         }
         let n = match tty.read(&mut chunk) {
             Some(n) => n,
+            None if notices.stop_asked() => notices::stop(),
             // The terminal is gone: leave, rather than spin on a dead channel.
             None => {
                 log::write(b"nxsh: terminal closed\r\n");
@@ -575,9 +614,9 @@ fn repl(mut host: NitroxHost, env: libstream::wire::Record, terminal: Option<Han
         // After the check above: an interrupt queued behind this read's bytes is the line's, and
         // the exchange records it for the line's first checkpoint.
         editor.set_width(tty.size().map(|s| usize::from(s.cols)));
-        let read = &chunk[..n];
-        for (i, &b) in read.iter().enumerate() {
-            for out in editor.feed(b, read.get(i + 1).copied(), &mut history, &mut |whole| interp.complete(whole)) {
+        let mut read: alloc::collections::VecDeque<u8> = chunk[..n].iter().copied().collect();
+        while let Some(b) = read.pop_front() {
+            for out in editor.feed(b, read.front().copied(), &mut history, &mut |whole| interp.complete(whole)) {
                 match out {
                     nxsh::editor::Out::Write(bytes) => tty.write(&bytes),
                     nxsh::editor::Out::Prompt => prompt(&mut editor, &interp),
@@ -586,7 +625,12 @@ fn repl(mut host: NitroxHost, env: libstream::wire::Record, terminal: Option<Han
                         editor.set_prompt(nxsh::repl::continuation_prompt().chars().count());
                     }
                     nxsh::editor::Out::Run(src) => {
-                        if let Some(status) = run_and_render(&mut interp, &tty, &src) {
+                        // What followed the line in this read is its `ask`'s to take first.
+                        // TODO(prompt-type-ahead): a script the line runs cannot take it.
+                        tty.put_back(read.drain(..));
+                        let status = run_and_render(&mut interp, &tty, &src);
+                        read = tty.take_back();
+                        if let Some(status) = status {
                             return status;
                         }
                         prompt(&mut editor, &interp);
@@ -612,7 +656,7 @@ fn run_and_render(interp: &mut Interp, tty: &Tty, src: &str) -> Option<i64> {
         Ok(None) => None,
         Err(e) if e.is_exit() => Some(e.exit.unwrap_or(0) as i64),
         Err(e) => {
-            // The REPL's error path: `Host::diag` is the script path, whose host has no terminal.
+            // The REPL's error path, painted, where a script's, through `Host::diag`, is plain.
             // The newline goes after the painted message, never inside it; see
             // [`repl::diagnostic`](nxsh::repl::diagnostic).
             let mut msg = nxsh::repl::diagnostic(&e.message, true);
