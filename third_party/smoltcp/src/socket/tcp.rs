@@ -1705,7 +1705,11 @@ impl<'a> Socket<'a> {
 
         let window_start = self.remote_seq_no + self.rx_buffer.len();
         let window_end = if let Some(last_ack) = self.remote_last_ack {
-            last_ack + ((self.remote_last_win as usize) << self.remote_win_shift)
+            // A FIN takes a sequence number but no room in the receive buffer. One received at
+            // the edge of the advertised window puts `window_start` one past that edge until we
+            // acknowledge it; the window is then empty, not inverted. Nitrox's fix for smoltcp
+            // #1266.
+            (last_ack + ((self.remote_last_win as usize) << self.remote_win_shift)).max(window_start)
         } else {
             window_start
         };

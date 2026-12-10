@@ -70,3 +70,25 @@ fn a_close_acknowledged_into_a_zero_window_stops_probing() {
     c.iface.poll(Instant::from_secs(20), &mut link, &mut c.sockets);
     assert!(link.tx.len() < link.room, "poll returned of itself, not for want of room: {} sent", link.tx.len());
 }
+
+/// **A FIN that fills the window leaves it empty, not inverted** (#1266): until 0.14.0
+/// acknowledged it, the window ended before it started, so a segment half the space from its
+/// edge passed the acceptability test and panicked.
+#[test]
+fn a_fin_filling_the_window_leaves_it_empty_not_inverted() {
+    let mut link = Link::new();
+    let mut c = accept(&mut link, 64, 1024);
+    let data = [7u8; 64];
+    link.send(&TcpRepr { payload: &data, ..segment(TcpControl::Fin, PEER_ISN + 1, Some(c.isn + 1)) });
+    let edge = PEER_ISN + 1 + 64;
+    for stray in [half_away(edge), half_away(edge + 1)] {
+        link.send(&TcpRepr { payload: b"y", ..segment(TcpControl::None, stray, Some(c.isn + 1)) });
+    }
+    c.iface.poll(Instant::from_millis(3), &mut link, &mut c.sockets);
+    assert_eq!(c.sockets.get::<tcp::Socket>(c.handle).state(), tcp::State::CloseWait);
+    assert_eq!(
+        c.sockets.get_mut::<tcp::Socket>(c.handle).recv_slice(&mut [0; 80]),
+        Ok(64),
+        "the data, and not the stray"
+    );
+}
