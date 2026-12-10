@@ -370,19 +370,24 @@ impl<'a> Socket<'a> {
                     net_debug!("DHCP ignoring OFFER because your_ip is not unicast");
                     return;
                 }
-                // The source becomes the server's address, which a renewal is sent to: one of
-                // 0.0.0.0, or a broadcast, would be sent nowhere, and the interface asserts a
-                // destination. Nitrox's fix for smoltcp #1225.
-                if !src_ip.x_is_unicast() {
-                    net_debug!("DHCP ignoring OFFER because its source is not unicast");
+                // The server's address is where a renewal is sent, and the interface asserts a
+                // destination: one answering from 0.0.0.0 or a broadcast is reached at its server
+                // identifier (RFC 2132, 9.7), and refused if that is no unicast address either.
+                // Nitrox's fix for smoltcp #1225.
+                let address = if src_ip.x_is_unicast() {
+                    src_ip
+                } else if server_identifier.x_is_unicast() {
+                    server_identifier
+                } else {
+                    net_debug!("DHCP ignoring OFFER because neither its source nor its server identifier is unicast");
                     return;
-                }
+                };
 
                 self.state = ClientState::Requesting(RequestState {
                     retry_at: cx.now(),
                     retry: 0,
                     server: ServerInfo {
-                        address: src_ip,
+                        address,
                         identifier: server_identifier,
                     },
                     requested_ip: dhcp_repr.your_ip, // use the offered ip
@@ -498,10 +503,10 @@ impl<'a> Socket<'a> {
             });
 
         // A router is reached through the neighbour cache, which asserts a unicast address, so
-        // one that is not, or is off the leased subnet, is dropped as a DNS server is. Nitrox's
-        // fix for smoltcp #1225.
+        // one that is not is dropped, as a DNS server is. Whether one is on the leased subnet is
+        // the caller's to decide. Nitrox's fix for smoltcp #1225.
         let address = Ipv4Cidr::new(dhcp_repr.your_ip, prefix_len);
-        let router = dhcp_repr.router.filter(|r| r.x_is_unicast() && address.contains_addr(r));
+        let router = dhcp_repr.router.filter(|r| r.x_is_unicast());
 
         let config = Config {
             server,
