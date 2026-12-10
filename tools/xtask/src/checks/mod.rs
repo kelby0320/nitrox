@@ -16,6 +16,11 @@ pub(crate) mod syscalls;
 pub(crate) mod unsafe_counts;
 pub(crate) mod unsafe_inventory;
 
+/// **Code vendored as its upstream published it**, in `third_party/`, which the checks of our own
+/// code pass over: a pathspec that leaves it out of a `git` listing. Our changes there are read in
+/// review, and held by their tests.
+pub(crate) const NOT_VENDORED: &str = ":(exclude)third_party";
+
 pub(crate) use abi::*;
 pub(crate) use arch::*;
 pub(crate) use deferrals::*;

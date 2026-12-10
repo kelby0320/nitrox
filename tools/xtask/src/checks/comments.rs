@@ -307,9 +307,9 @@ fn change_since(root: &Path, base: &str) -> R<(String, Change)> {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
     let merge_base = git(&["merge-base", base, "HEAD"])?.trim().to_string();
-    let diff = git(&["diff", "-U0", "--no-color", "--no-ext-diff", &merge_base, "--", "*.rs"])?;
+    let diff = git(&["diff", "-U0", "--no-color", "--no-ext-diff", &merge_base, "--", "*.rs", super::NOT_VENDORED])?;
     let mut change = Change::from_diff(&diff);
-    for file in git(&["ls-files", "--others", "--exclude-standard", "--", "*.rs"])?.lines() {
+    for file in git(&["ls-files", "--others", "--exclude-standard", "--", "*.rs", super::NOT_VENDORED])?.lines() {
         change.added.extend(Change::from_texts(file, 1, "", &crate::read_text(&root.join(file))?).added);
     }
     Ok((merge_base, change))
