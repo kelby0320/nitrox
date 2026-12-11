@@ -106,20 +106,28 @@ pub(crate) fn cmd_qemu(
         .arg("-no-reboot")
         .arg("-no-shutdown");
     if grab {
-        qemu.arg("-display").arg("gtk,grab-on-hover=on");
-        // Only with XWayland there: an X11 backend with no `DISPLAY` opens no window at all.
-        let wayland = env::var("XDG_SESSION_TYPE").map(|s| s == "wayland").unwrap_or(false);
-        if wayland && env::var("DISPLAY").is_ok() {
-            qemu.env("GDK_BACKEND", "x11");
+        if cfg!(target_os = "macos") {
+            qemu.arg("-display").arg("cocoa,full-grab=on");
             println!(
-                "xtask: Wayland session — running the QEMU window through XWayland so it can \
-                 take a real grab"
+                "xtask: keyboard grabbed — `Super` and the Command chords reach the guest. Click \
+                 in the window to grab the pointer; Ctrl-Opt-G releases both."
+            );
+        } else {
+            qemu.arg("-display").arg("gtk,grab-on-hover=on");
+            // Only with XWayland there: an X11 backend with no `DISPLAY` opens no window at all.
+            let wayland = env::var("XDG_SESSION_TYPE").map(|s| s == "wayland").unwrap_or(false);
+            if wayland && env::var("DISPLAY").is_ok() {
+                qemu.env("GDK_BACKEND", "x11");
+                println!(
+                    "xtask: Wayland session — running the QEMU window through XWayland so it can \
+                     take a real grab"
+                );
+            }
+            println!(
+                "xtask: input grabbed on hover — the pointer is confined to the window and `Super` \
+                 reaches the guest. Ctrl-Alt-G releases it."
             );
         }
-        println!(
-            "xtask: input grabbed on hover — the pointer is confined to the window and `Super` \
-             reaches the guest. Ctrl-Alt-G releases it."
-        );
     } else {
         println!(
             "xtask: the pointer is NOT grabbed. The guest has a relative mouse and no absolute \
@@ -162,6 +170,7 @@ pub(crate) fn locate_ovmf() -> R<Firmware> {
     }
     // Newest layouts first, so a machine with both prefers a split pair and its writable VARS.
     let split = [
+        ("/opt/homebrew/share/qemu/edk2-x86_64-code.fd", "/opt/homebrew/share/qemu/edk2-i386-vars.fd"),
         ("/usr/local/share/qemu/edk2-x86_64-code.fd", "/usr/local/share/qemu/edk2-i386-vars.fd"),
         ("/usr/share/qemu/edk2-x86_64-code.fd", "/usr/share/qemu/edk2-i386-vars.fd"),
         ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),

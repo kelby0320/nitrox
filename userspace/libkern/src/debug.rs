@@ -16,7 +16,7 @@ pub fn kprint(msg: &[u8]) {
 
 /// Terminate the calling process with `status`, a normal end. Diverges (never returns). Each exit
 /// issues its own syscall, as `check-syscalls` finds a wrapper by the call in its body.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_arch = "x86_64"))]
 pub fn exit(status: i64) -> ! {
     // SAFETY: `sys_process_exit` diverges for `EXIT_NORMAL`; control never returns, so
     // `options(noreturn)` is sound.
@@ -33,7 +33,7 @@ pub fn exit(status: i64) -> ! {
 
 /// Terminate the calling process as crashed, with `code`: an exception's kind, or
 /// [`CRASH_ABORTED`](crate::abi::CRASH_ABORTED) for an abort. Diverges (never returns).
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_arch = "x86_64"))]
 pub fn crash(code: i32) -> ! {
     // SAFETY: `sys_process_exit` diverges for `EXIT_CRASHED`; control never returns, so
     // `options(noreturn)` is sound.
@@ -48,21 +48,21 @@ pub fn crash(code: i32) -> ! {
     }
 }
 
-/// [`exit`] under Miri, which runs no assembly: the host test that reaches it fails, and no other.
-#[cfg(miri)]
+/// [`exit`] without the instruction, as [`crate::syscall::syscall6`]'s twin is: its test fails.
+#[cfg(any(miri, not(target_arch = "x86_64")))]
 pub fn exit(status: i64) -> ! {
     panic!("exit({status})")
 }
 
-/// [`crash`] under Miri, as [`exit`] is.
-#[cfg(miri)]
+/// [`crash`] without the instruction, as [`exit`] is.
+#[cfg(any(miri, not(target_arch = "x86_64")))]
 pub fn crash(code: i32) -> ! {
     panic!("crash({code})")
 }
 
 /// End the calling thread with `status`; the process goes on while another of its threads does.
 /// Diverges (never returns).
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_arch = "x86_64"))]
 pub fn thread_exit(status: i64) -> ! {
     // SAFETY: `sys_thread_exit` never returns to the thread that makes it, so `options(noreturn)`
     // is sound.
@@ -76,8 +76,8 @@ pub fn thread_exit(status: i64) -> ! {
     }
 }
 
-/// [`thread_exit`] under Miri, as [`exit`] is.
-#[cfg(miri)]
+/// [`thread_exit`] without the instruction, as [`exit`] is.
+#[cfg(any(miri, not(target_arch = "x86_64")))]
 pub fn thread_exit(status: i64) -> ! {
     panic!("thread_exit({status})")
 }
@@ -87,7 +87,7 @@ pub fn thread_exit(status: i64) -> ! {
 /// refuses leaves the mapping, and the thread ends all the same. Diverges (never returns).
 /// # Safety
 /// Nothing in the process uses that mapping once this is called, the calling thread included.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_arch = "x86_64"))]
 pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i64) -> ! {
     // SAFETY: the unmap is this fn's contract; `rdx` survives a `syscall`, and `sys_thread_exit`
     // never returns, so `options(noreturn)` is sound.
@@ -107,10 +107,10 @@ pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i64) -> ! {
     }
 }
 
-/// [`thread_exit_unmapping`] under Miri, as [`exit`] is.
+/// [`thread_exit_unmapping`] without the instruction, as [`exit`] is.
 /// # Safety
-/// None under Miri, where nothing is unmapped.
-#[cfg(miri)]
+/// None of its own: nothing is unmapped, as nothing is mapped.
+#[cfg(any(miri, not(target_arch = "x86_64")))]
 pub unsafe fn thread_exit_unmapping(_addr: u64, _len: u64, status: i64) -> ! {
     panic!("thread_exit({status})")
 }

@@ -315,6 +315,31 @@ fn built_from_line() -> String {
 /// the kernel and `nxsh`).
 const COMMIT_ENV: &str = "NITROX_COMMIT";
 
+/// `present` with each of `kegs` **appended** unless already on it: a host's own tool wins.
+fn path_with_kegs(present: &std::ffi::OsStr, kegs: &[PathBuf]) -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<PathBuf> = env::split_paths(present).collect();
+    for keg in kegs {
+        if !dirs.contains(keg) {
+            dirs.push(keg.clone());
+        }
+    }
+    env::join_paths(&dirs).ok()
+}
+
+/// Homebrew's keg-only `mke2fs` and `sfdisk`, which the build calls by name, on children's PATH.
+fn add_keg_only_tools_to_path() {
+    let kegs: Vec<PathBuf> = ["/opt/homebrew/opt", "/usr/local/opt"]
+        .iter()
+        .flat_map(|p| ["e2fsprogs", "util-linux"].iter().map(move |f| PathBuf::from(format!("{p}/{f}/sbin"))))
+        .filter(|d| d.is_dir())
+        .collect();
+    let present = env::var_os("PATH").unwrap_or_default();
+    if let Some(joined) = path_with_kegs(&present, &kegs) {
+        // SAFETY: single-threaded at this point; nothing reads the environment concurrently.
+        unsafe { env::set_var("PATH", joined) };
+    }
+}
+
 fn main() -> ExitCode {
     // Run by an edit hook, outside `cargo`: before anything that needs `CARGO_MANIFEST_DIR`.
     if env::args().nth(1).as_deref() == Some("hook-comments") {
@@ -323,6 +348,7 @@ fn main() -> ExitCode {
     // Set once, for every child: each cargo this process runs inherits it.
     // SAFETY: single-threaded at this point; nothing reads the environment concurrently.
     unsafe { env::set_var(COMMIT_ENV, build_commit()) };
+    add_keg_only_tools_to_path();
     let mut args = env::args().skip(1);
     let cmd = args.next();
     let rest: Vec<String> = args.collect();
@@ -575,6 +601,11 @@ fn host_triple() -> R<String> {
     }
     let text = String::from_utf8(out.stdout)?;
     parse_host_from_rustc_vv(&text).ok_or_else(|| "rustc -vV did not contain a `host:` line".into())
+}
+
+/// Whether the kernel's crate builds for `host`: one `arch` arm, and ELF-only `link_section`s.
+pub(crate) fn kernel_builds_for_host(host: &str) -> bool {
+    host.starts_with("x86_64") && host.contains("-linux")
 }
 
 fn parse_host_from_rustc_vv(s: &str) -> Option<String> {

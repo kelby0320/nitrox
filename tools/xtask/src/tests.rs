@@ -797,3 +797,24 @@ fn clean_empties_every_workspace_but_the_tools() {
     cleaned.sort();
     assert_eq!(cleaned, workspaces);
 }
+
+/// An Intel Mac cannot build the kernel either, so the predicate must ask the OS and not the arch.
+#[test]
+fn the_kernel_builds_only_for_an_x86_64_elf_host() {
+    assert!(kernel_builds_for_host("x86_64-unknown-linux-gnu"));
+    assert!(kernel_builds_for_host("x86_64-unknown-linux-musl"));
+    assert!(!kernel_builds_for_host("x86_64-apple-darwin"), "Mach-O refuses the .limine_requests section");
+    assert!(!kernel_builds_for_host("aarch64-apple-darwin"));
+    assert!(!kernel_builds_for_host("aarch64-unknown-linux-gnu"), "no aarch64 arm in crate::arch");
+}
+
+/// Prepending a keg would let Homebrew's `mke2fs` shadow a host's, changing what builds the image.
+#[test]
+fn a_keg_is_appended_to_the_path_and_never_twice() {
+    use std::ffi::{OsStr, OsString};
+    let keg = PathBuf::from("/opt/homebrew/opt/e2fsprogs/sbin");
+    let once = path_with_kegs(OsStr::new("/usr/bin:/bin"), std::slice::from_ref(&keg)).unwrap();
+    assert_eq!(once, OsString::from("/usr/bin:/bin:/opt/homebrew/opt/e2fsprogs/sbin"));
+    assert_eq!(path_with_kegs(&once, std::slice::from_ref(&keg)).unwrap(), once, "already there, left alone");
+    assert_eq!(path_with_kegs(OsStr::new("/usr/bin"), &[]).unwrap(), OsString::from("/usr/bin"), "no keg, no change");
+}

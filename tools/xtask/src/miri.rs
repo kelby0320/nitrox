@@ -127,7 +127,9 @@ pub(crate) fn cmd_miri(args: &[String]) -> R<()> {
             failed.push(name);
         }
     };
-    if kernel {
+    if kernel && !kernel_builds_for_host(&host) {
+        println!("xtask: SKIPPING the kernel under Miri — it does not compile for {host}, as `cargo xtask test` says");
+    } else if kernel {
         // The kernel's toolchain is stable, which has no Miri: the one nightly it meets.
         let mut cmd = userspace_cargo();
         cmd.arg(format!("+{channel}")).args(["miri", "test", "--lib", "--target", &host]);

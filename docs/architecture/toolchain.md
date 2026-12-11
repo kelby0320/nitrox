@@ -44,6 +44,7 @@ programs build on the pinned nightly with its `rust-src` library patched.
   with rustup as `nitrox`:
   - **The stock nightly's `bin`, `lib`, `libexec` and `etc` are hard-linked**, each file copied
     where a link is refused (another filesystem). Its `share`, 921 MB of documentation, is left out.
+    **On macOS they are copied instead**, every one, and must be: see the measurement below.
   - **`lib/rustlib/src` is copied** (82 MB) and then patched, as `tools/std/library/`'s files are
     written over it in place, which through a hard link would rewrite the stock toolchain's file
     too. (`git apply` replaces a file rather than writing it.)
@@ -58,14 +59,22 @@ programs build on the pinned nightly with its `rust-src` library patched.
     `toolchain` is always one whole assembly, or for an instant none; what a killed run left is
     cleared first.
   - **Its `rustc` must report its own sysroot** before it is linked, asked without the inherited
-    `LD_LIBRARY_PATH`: rustup sets that to the lib of the toolchain `cargo` runs under, and the
+    library path: rustup sets that to the lib of the toolchain `cargo` runs under, and the
     stock nightly's has a driver library of the same name, which would be loaded instead of ours.
+    Every name a loader reads is cleared, `LD_LIBRARY_PATH` and the two `DYLD_` ones macOS uses.
   - **`nitrox` is one name per machine, never taken from another checkout**: it is linked when
     unlinked, or when the assembly it names is gone, and otherwise left, with the command that
     takes it printed. A worktree that took it would leave it dangling when removed.
 - **Measured (2026-12-02):** `rustc` finds its sysroot from where its driver library was loaded,
   which through symbolic links is the stock toolchain and through hard links is ours. On one
   filesystem the links cost nothing, and the whole assembly takes under a second.
+- **Measured again (2026-12-10), on macOS: through hard links it is ours or the stock one at
+  random**, so there the files are copied. dyld resolves the driver library's `@executable_path`
+  through the kernel's lookup of the executable's vnode, and a hard-linked inode answers with
+  whichever of its names that lookup finds — the stock toolchain's as readily as ours, and which
+  one it was changes between runs of the same binary. The symptom is a `nitrox` that builds `std`
+  from the *stock* library, or the sysroot check refusing an assembly that is sound; a copy gives
+  every file a path of its own. It costs what the links did, APFS cloning them: 520 MB in 6 s.
 - **A build `xtask` runs names this checkout's assembly by its path**, as `cargo +<path>`, never by
   the name. Through rustup, so `LD_LIBRARY_PATH` is the assembly's own.
 - **CI assembles it on every run**, uncached, as that costs less than restoring a cache.

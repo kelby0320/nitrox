@@ -6,6 +6,7 @@
 //! hard link has a path of its own, and costs nothing on the same filesystem. The source is copied,
 //! as `tools/std/library/`'s files are written over it in place, which through a hard link would
 //! rewrite the stock toolchain's file too.
+//! **Not on macOS**: no hard link has a path of its own there, so every file is copied ([`install`]).
 
 use std::fs;
 use std::io;
@@ -49,7 +50,7 @@ pub(crate) fn cmd_toolchain() -> R<()> {
     if current(&out, &stamp) {
         println!("xtask: toolchain `{NAME}` is {channel} with tools/std as it is: nothing to do");
     } else {
-        assemble(&stock, &patch, &userspace, &out, &stamp, &|from, to| fs::hard_link(from, to))?;
+        assemble(&stock, &patch, &userspace, &out, &stamp, &install)?;
         println!("xtask: assembled `{NAME}` from {channel} and tools/std at {}", out.display());
     }
     check_sysroot(&out, Command::new(out.join("bin/rustc")))?;
@@ -69,6 +70,11 @@ pub(crate) fn cmd_toolchain() -> R<()> {
         ),
     }
     Ok(())
+}
+
+/// Put one stock file in. **Copied on macOS**, where a link makes [`check_sysroot`] answer at random.
+fn install(from: &Path, to: &Path) -> io::Result<()> {
+    if cfg!(target_os = "macos") { fs::copy(from, to).map(|_| ()) } else { fs::hard_link(from, to) }
 }
 
 /// The channel `userspace/rust-toolchain.toml` pins, from its text.
@@ -280,10 +286,16 @@ fn named_files(diff: &str) -> Vec<String> {
 }
 
 /// Require `rustc`, the assembly's, to report `out` as its sysroot. Run without the inherited
-/// `LD_LIBRARY_PATH`: rustup sets it to the lib of the toolchain `cargo` ran under, and the stock
+/// library path: rustup sets it to the lib of the toolchain `cargo` ran under, and the stock
 /// nightly's holds a driver library of the same name, which would be loaded in place of ours.
+/// **Every name a loader reads**, since macOS uses the two `DYLD_` ones instead.
 fn check_sysroot(out: &Path, mut rustc: Command) -> R<()> {
-    let ran = rustc.env_remove("LD_LIBRARY_PATH").args(["--print", "sysroot"]).output()?;
+    let ran = rustc
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("DYLD_LIBRARY_PATH")
+        .env_remove("DYLD_FALLBACK_LIBRARY_PATH")
+        .args(["--print", "sysroot"])
+        .output()?;
     if !ran.status.success() {
         let why = String::from_utf8_lossy(&ran.stderr);
         return Err(format!("`{NAME}`'s rustc failed ({}): {}", ran.status, why.trim()).into());
