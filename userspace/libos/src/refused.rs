@@ -1,6 +1,9 @@
 //! **A read refused `WouldBlock` is asked again**, for a while: at a restart it may meet a dead
-//! holder's read, which the kernel takes over once that holder's handles close. `input-server`'s
-//! and `netstack`'s reads both meet it.
+//! holder's read, which the kernel takes over once that holder's handles close. **One refused for
+//! memory is asked again for as long as it lasts**: memory comes back. `input-server`'s and
+//! `netstack`'s reads both meet them.
+
+use libkern::KError;
 
 /// How long a refused read waits before it is asked again.
 pub const RETRY_NS: u64 = 10_000_000;
@@ -16,8 +19,22 @@ pub enum Submit {
     PeerClosed,
     /// Another read waits on the node.
     WouldBlock,
+    /// The kernel had no memory for it.
+    Short,
     /// Any other refusal.
     Failed,
+}
+
+impl Submit {
+    /// A submission refused with `code`.
+    pub fn refused(code: KError) -> Submit {
+        match code {
+            KError::PeerClosed => Submit::PeerClosed,
+            KError::WouldBlock => Submit::WouldBlock,
+            KError::OutOfMemory => Submit::Short,
+            _ => Submit::Failed,
+        }
+    }
 }
 
 /// What to do next.
@@ -37,11 +54,12 @@ pub enum Next {
     Failed,
 }
 
-/// A device's refusals: since when, and whether they were given up.
+/// A device's refusals: since when, whether they were given up, and whether the last was for memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Refusals {
     since: Option<u64>,
     given_up: bool,
+    short: bool,
 }
 
 impl Refusals {
@@ -58,6 +76,10 @@ impl Refusals {
                 self.given_up = true;
                 Next::GiveUp
             }
+            Submit::Short => {
+                *self = Refusals { short: true, ..Refusals::default() };
+                Next::Retry
+            }
             other => {
                 *self = Refusals::default();
                 match other {
@@ -71,13 +93,13 @@ impl Refusals {
 
     /// Whether a read is to be asked again: the loop's wait is bounded meanwhile.
     pub fn due(self) -> bool {
-        self.since.is_some() && !self.given_up
+        self.short || (self.since.is_some() && !self.given_up)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Next, Refusals, Submit, WINDOW_NS};
+    use super::{KError, Next, Refusals, Submit, WINDOW_NS};
 
     #[test]
     fn a_refused_read_is_asked_again_for_a_window_however_often_it_is_asked() {
@@ -103,6 +125,21 @@ mod tests {
         assert!(!r.due(), "a node not read again bounds no wait");
         assert_eq!(r.after(Submit::WouldBlock, 2), Next::Retry);
         assert_eq!(r.after(Submit::Failed, 3), Next::Failed);
+        assert!(!r.due());
+    }
+
+    #[test]
+    fn a_read_refused_for_memory_is_asked_again_for_as_long_as_it_lasts() {
+        assert_eq!(Submit::refused(KError::OutOfMemory), Submit::Short);
+        assert_eq!(Submit::refused(KError::WouldBlock), Submit::WouldBlock);
+        assert_eq!(Submit::refused(KError::PeerClosed), Submit::PeerClosed);
+        assert_eq!(Submit::refused(KError::InvalidArgument), Submit::Failed);
+        let mut r = Refusals::default();
+        for at in [0, WINDOW_NS, 10 * WINDOW_NS] {
+            assert_eq!(r.after(Submit::Short, at), Next::Retry);
+            assert!(r.due(), "past any window, as memory comes back");
+        }
+        assert_eq!(r.after(Submit::Taken, 11 * WINDOW_NS), Next::Wait);
         assert!(!r.due());
     }
 }

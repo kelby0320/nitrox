@@ -204,7 +204,7 @@ Read the crate-specific `CLAUDE.md` before significant work in any of these.
 
 ## Resource server protocol
 
-Userspace resource servers (`fs-server-*`, `netstack-server`, profile servers) communicate via IPC using the librsproto wire format. Specifics in `docs/spec/rsproto-wire-format.md`.
+Userspace resource servers (`fs-server-*`, `netstack`, profile servers) communicate via IPC using the librsproto wire format. Specifics in `docs/spec/rsproto-wire-format.md`.
 
 The startup protocol for any resource server:
 
@@ -248,4 +248,5 @@ Don't introduce YAML, JSON5, or custom parsers. The TOML crate (project-internal
 - Calling syscalls "expecting to block"
 - Hardcoding paths that should come from the namespace
 - Embedded passwords, secrets, or tokens (even in tests — use fixtures or env vars)
-- Network code in early services (they don't have networking yet, and the architecture explicitly defers netstack implementation)
+- Network code outside `netstack`: the stack is its, and a program will reach it through its
+  socket protocol (Phase 8 Part C), never by driving a NIC

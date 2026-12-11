@@ -149,7 +149,8 @@ move to `/store`) plus the emergency eshell.
 the profile server at `/bin` — which `service-mgr` is spawned from — `service-mgr`, and the
 emergency shell when it must. The nine servers it used to start as well are declarations:
 `auth-service`, `logging-service`, `tty-server`, `clipboard-server`, the view broker, `device-mgr`,
-`storage-service`, `input-server` and the compositor (*Servers, and the registry*, below).
+`storage-service`, `input-server` and the compositor (*Servers, and the registry*, below). A tenth,
+`netstack`, is declared between the storage service and the input server (Phase 8 Part B.2).
 
 **The bootstrap ordering to respect:** long-term, declarations come from `/store`
 projected by the profile server — but service-mgr needs its declarations *to start*.
@@ -201,8 +202,9 @@ answers its tables and never a class, and the storage service's `session-endpoin
 the filesystems and never an admin endpoint. Each time one comes up, `service-mgr` resolves it in
 the registry — answering resolves while it waits — and binds what it gets at `/<name>.<suffix>`,
 a place no server's name can take. The supervisors are handed the route to it, and resolved the
-storage one themselves until Part E.1b. **No restart reaches either today**: both are `essential`,
-and every server's policy is `never`; the re-derivation is written for when one has a policy.
+storage one themselves until Part E.1b. **No restart reaches either today**: both are `essential`
+and `never`, as every server is but `netstack`, which derives nothing; the re-derivation is written
+for when one that derives has a policy.
 
 **Declarations start in file order, each server's `Ready` awaited before the next**, which keeps
 the orders `init` relied on: the broker after the log it audits to, the device manager before the
@@ -237,7 +239,8 @@ treated as critical-path. If one does not come up at boot, `service-mgr` starts 
 asks `init` for the emergency shell over the **terminal channel** (below); the console is still
 free, since both start before the terminal server. At runtime a critical server's death is its
 restart policy's, because the terminal server holds the console by then. Every server's policy is
-`never` today, as `init` never restarted them. **A declarations file that has lost its critical
+`never` today, as `init` never restarted them, but `netstack`'s: `always`, backing off to 5 s, at
+most five times, so one that dies before its `Ready` cannot hold bring-up for good. **A declarations file that has lost its critical
 servers is an emergency too** (`bringup::unfit`, PR #340 review): a critical declaration that is
 skipped, a missing or empty file, or none critical — each would otherwise go straight to a login
 chain with no `auth-service` behind it. Every skipped declaration is logged by name.

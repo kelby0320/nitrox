@@ -96,10 +96,13 @@ it could bind it with no base, where `block` on the root endpoint is a subscript
 | keyboard, mouse | `input-<n>` | `/dev/input/raw/<n>` |
 | console | `console` | `/dev/console` |
 | PCI function | `pci-<bus>.<dev>.<fn>` in hex, `pci-<seg>.<bus>.<dev>.<fn>` off segment 0 | — |
+| USB device | `usb-<id>` | — |
+| network | `net-<id>` | — |
 | unknown | `dev-<id>` | — |
 
 `<n>` is the record's served index — the one the kernel resolves the path through — not a count
-within the class.
+within the class. `<id>` is the record's registry id, never reused: a USB port is reused when one
+device leaves and another arrives, and a NIC serves no path of its own.
 
 Each table has these columns. What a device does not have is `Null`, not zero or empty: a
 keyboard has no size, which is different from a size of nothing.
@@ -107,7 +110,7 @@ keyboard has no size, which is different from a size of nothing.
 | Column | Type | Value |
 |---|---|---|
 | `name` | String | as above |
-| `kind` | String | `disk`, `partition`, `ramdisk`, `keyboard`, `mouse`, `console`, `pci`, `unknown` |
+| `kind` | String | `disk`, `partition`, `ramdisk`, `keyboard`, `mouse`, `console`, `pci`, `usb`, `network`, `unknown` |
 | `path` | String, nullable | as above |
 | `size` | Int, nullable | bytes, a block device's |
 | `description` | String, nullable | a disk's model and serial, a partition's label, a RAM disk's module and path; a PCI function's `vendor:device class cc.ss.pi` |

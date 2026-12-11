@@ -118,7 +118,8 @@ restart or shut down. It is essential and `never`, and not critical.
 
 Serves `/svc/devices`: the device manager. It learns what devices the machine has and hands each
 to the service that owns its class: keyboards and pointers to `input-server`, disks to
-`storage-service`, network interfaces to `netstack`. It answers a table of the devices to every session, at `/dev/devices`.
+`storage-service`, network interfaces to `netstack`. It answers a table of the devices to every
+session, at `/dev/devices`.
 
 Without it no device that arrives later is handed on, and `/dev/devices` fails; an owner keeps what
 it already holds. It is essential and `never`, and not critical.
@@ -150,8 +151,9 @@ and DNS servers, with the seconds the lease has left. A session cannot reach it 
 syscaps.
 
 Without it the machine has no network. It is not essential, and its policy is `always`: if it
-exits it is started again, after 200 ms and then longer, to 5 seconds, and takes the interfaces
-over, each leased again as it starts. It is not critical.
+exits it is started again, after 200 ms and then longer, to 5 seconds, five times at most, and
+takes the interfaces over, each leased again as it starts. It says it is ready before it takes any,
+so the boot never waits on a network. It is not critical.
 
 ### input-server
 

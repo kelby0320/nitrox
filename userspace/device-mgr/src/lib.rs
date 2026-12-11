@@ -660,13 +660,15 @@ mod tests {
         assert!(o.claim(Class::Input, 10));
         assert!(!o.claim(Class::Input, 11), "a second owner would stall the first's reads");
         assert!(o.claim(Class::Block, 11), "another class is another owner");
+        assert!(o.claim(Class::Net, 13), "and a third");
+        assert_eq!(Class::ALL.map(|c| o.owner(c)), [Some(10), Some(11), Some(13)], "each class its own owner");
         assert_eq!(o.release(99), None, "a channel that owns nothing frees nothing");
         assert_eq!(o.release(10), Some(Class::Input));
         assert!(o.claim(Class::Input, 12), "taken once the owner has gone");
         assert_eq!(o.owner(Class::Input), Some(12));
         let mut chans: Vec<u64> = o.channels().collect();
         chans.sort();
-        assert_eq!(chans, [11, 12]);
+        assert_eq!(chans, [11, 12, 13]);
     }
 
     #[test]

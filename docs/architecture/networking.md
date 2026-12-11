@@ -33,21 +33,27 @@ flowchart LR
 **One server drives every NIC**, at `/svc/net`, declared after `device-mgr`. It holds no syscaps,
 and is reached only from the root namespace: a session sees nothing of it until Part C binds it.
 
-**It is restarted when it exits**, `always` with backoff from 200 ms to 5 s, and is not
-`essential`: a crash, from a frame no fix foresaw, ends what it held, and a new server takes the
-NICs over. That works because the kernel takes over a read no one can collect
-([`io-operation.md`](../spec/io-operation.md)): the dead server's parked read would otherwise take
-the next frame, a DHCP offer, and lose it. A new server's subscription may meet its predecessor's,
+**It is restarted when it exits**, `always` with backoff from 200 ms to 5 s, at most five times,
+and is not `essential`: a crash, from a frame no fix foresaw, ends what it held, and a new server
+takes the NICs over. **It sends its `Ready` first**, before it subscribes, so bring-up waits on
+nothing a NIC decides; one it cannot subscribe exits, for its policy to start it again. The bound
+on restarts is what keeps one that dies before its `Ready` from holding bring-up for good.
+
+**A new server meets its predecessor's operations.** Its subscription may meet the old one,
 refused `AlreadyExists` until the manager sees the old channel close, so it asks again for a
-second; a read refused `WouldBlock` is asked again every 10 ms for a second, `libos::refused`, as
-`input-server`'s is.
+second. Its reads may meet the dead server's parked read: the DPC passes over a read no one can
+collect, keeping its frames in the ring, and the kernel lets a new read take its place
+([`io-operation.md`](../spec/io-operation.md)). A read refused `WouldBlock` meanwhile is asked
+again every 10 ms for a second, and one refused for memory for as long as that lasts,
+`libos::refused`, as `input-server`'s are.
 
 **A NIC is taken as it arrives**: queried for its state, which carries its MAC; given 8 bytes of
 `/dev/entropy` as its interface's seed, waited for until the pool is seeded, since two interfaces
 given one seed would draw alike; and given a read buffer and a write buffer of 64 KiB, mapped. At
 most four are driven, each two operations in a wait set of 32. A NIC that departs is dropped, its
 operations abandoned rather than waited out: a read may never complete, and a write may wait on a
-ring a link down never drains.
+ring a link down never drains. A NIC that cannot be taken yet, for want of its state, a seed or
+buffers, is asked again each second.
 
 ## 3. A NIC as smoltcp's `Device`
 
@@ -82,7 +88,8 @@ with a deadline at the earliest an interface must be polled or a refusal asked a
 **Each interface runs smoltcp's DHCPv4 client** with its defaults: a discover every 10 s, renewal at
 half the lease, rebinding at seven eighths. `netstack::nic::Nic` applies what it says:
 - **a lease**: its address, a default route through its router if that is unicast, in the leased
-  subnet and not the address itself, and up to three DNS servers, kept for Part C;
+  subnet and not the address itself, and its DNS servers, kept for Part C, up to the three smoltcp
+  keeps;
 - **a lease lost**, at its end or by a NAK: the address and the route go.
 
 **A link down drops the lease, and so does a count of changes moved**, link up or not: a bounce read
@@ -92,10 +99,13 @@ interface is not polled, and the frames of its read are dropped, so the read tha
 back is armed.
 
 **A lease's end is read off the acknowledgement** that brought it, among the frames handed to
-smoltcp: smoltcp keeps its own to itself, and a renewal that changes nothing says nothing.
+smoltcp: smoltcp keeps its own to itself, and a renewal that changes nothing says nothing. Only an
+acknowledgement of the interface's own last request counts, its transaction the one smoltcp sent,
+as smoltcp drops the rest.
 
-Two NICs on one network, as `test-qemu`'s are, each hold a lease of their own. Pings are answered
-by smoltcp (`auto-icmp-echo-reply`).
+Each NIC is an interface of its own, with a lease of its own. `test-qemu`'s two are on networks of
+their own, QEMU's user network each, so both lease `10.0.2.15`; two NICs on one network are
+neither run nor tested. Pings are answered by smoltcp (`auto-icmp-echo-reply`).
 
 The log has a line for each NIC driven, each link change, each lease and each loss.
 
@@ -118,8 +128,10 @@ A TSM1 table, a row for each interface:
 
 - **`netstack`'s host tests**: a read walked into state and frames, a stage filled to its write;
   the `Device` refusing both ways when full; a lease from a fake DHCP server, its router refused
-  off the subnet, ARP and a ping answered at its address, a link down and a bounce dropping it, a
-  renewal moving its end; the table; the manager's messages; and each fix carried in smoltcp.
+  off the subnet, ARP and a ping answered at its address, a link down and a bounce dropping it and
+  its route, a link down's frames dropped, a renewal moving its end and only its own
+  acknowledgement doing so; the table; the manager's messages; and each fix carried in smoltcp.
+  `libos::refused`'s hold a read refused for memory asked again.
 - **`test-qemu`**, on its two NICs, an 82574L over MSI and an 82540EM over INTx, through `boot-probe`:
   each NIC answers a `Query`; each is leased `10.0.2.15/24` through `10.0.2.2` with DNS `10.0.2.3`;
   its link taken down and brought back by QEMU when the probe asks on the serial line, the table

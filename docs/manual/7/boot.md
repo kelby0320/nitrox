@@ -34,12 +34,12 @@ every server are files on that root. The services, and what each one does, are i
 the order is not tidiness:
 
 `auth-service`, `logging-service`, `tty-server`, `clipboard-server`, `view-broker`, `device-mgr`,
-`storage-service`, `input-server`, `compositor`.
+`storage-service`, `netstack`, `input-server`, `compositor`.
 
 Three of these orders are the ones that matter. The log comes before the view broker, which writes
-its audit to it. The device manager comes before the storage service and the input server, which
-take their devices from it. And the input server comes before the compositor, which connects to it
-as it starts.
+its audit to it. The device manager comes before the storage service, `netstack` and the input
+server, which take their devices from it. And the input server comes before the compositor, which
+connects to it as it starts.
 
 A server that does not say it is ready within 30 seconds is not waited for further. If it is one of
 the two critical ones, the boot goes to the emergency shell instead (below).
@@ -51,11 +51,13 @@ serial console.
 
 ## Who restarts what
 
-Nothing does, in the release image. Every service's restart policy there is `never`: a service
-that exits stays down until a person starts it, with `with admin service --start NAME`.
+Nothing does, in the release image, but `netstack`. Every other service's restart policy there is
+`never`: a service that exits stays down until a person starts it, with
+`with admin service --start NAME`.
 
-- `service-mgr` restarts none of its services, and refuses to stop or restart the ones marked
-  essential, whoever asks.
+- `service-mgr` restarts `netstack` when it exits, after 200 ms and then longer, to 5 seconds, five
+  times at most; then it too stays down until it is started. It restarts no other service, and
+  refuses to stop or restart the ones marked essential, whoever asks.
 - `service-mgr` does not restart the two session supervisors. A session that ends, because the
   person logged out, is not a supervisor's exit: it presents its login again.
 - `init` does not restart `service-mgr`. If `service-mgr` exits, `init` says so on the console, and

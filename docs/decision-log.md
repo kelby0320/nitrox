@@ -40293,4 +40293,7 @@ having beyond the demo: every one of these was a place the build read the host a
   take-over: the DPC passes over a dead read, and the new server asks again for a second, draining
   what waits. The take-over matters past that second, so that is where the gate holds it.
 - **`libos::refused`**: the policy for a read refused `WouldBlock`, moved from `input-server` to
-  below both it and `netstack`.
+  below both it and `netstack`, and one refused for memory asked again for as long as it lasts.
+- **Bounded, and ready first** (the review): `always` with no limit restarted a server that died
+  before its `Ready` as bring-up's, every time, and the login never came; booted, 13 restarts and
+  no login. `netstack` is restarted five times at most, and says it is ready before it takes a NIC.

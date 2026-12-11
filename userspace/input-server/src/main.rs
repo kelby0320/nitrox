@@ -172,9 +172,7 @@ impl Device {
                 self.op = Some(op);
                 Submit::Taken
             }
-            Err(e) if e.code() == KError::PeerClosed => Submit::PeerClosed,
-            Err(e) if e.code() == KError::WouldBlock => Submit::WouldBlock,
-            Err(_) => Submit::Failed,
+            Err(e) => Submit::refused(e.code()),
         };
         match self.refusals.after(submit, now_ns().unwrap_or(0)) {
             // Its device has gone and its node has nothing left to read.

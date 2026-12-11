@@ -61,6 +61,9 @@ const SETTLE_TIMEOUT_NS: u64 = 5_000_000_000;
 const QUERY_NS: u64 = 1_000_000_000;
 /// A write refused at submission, for memory or beside a dead server's, is asked again after this.
 const WRITE_RETRY_NS: u64 = 10_000_000;
+/// A NIC that could not be taken, for want of its state, a seed or buffers, is asked again after
+/// this.
+const ARRIVE_RETRY_NS: u64 = 1_000_000_000;
 const CONTROL_QUEUE_DEPTH: u32 = 4;
 /// The NICs driven at once: two operations each, beside the endpoint, the control channel and the
 /// subscription.
@@ -136,6 +139,7 @@ impl Slot {
 
     /// Submit a read if none is out, the last one's frames are all handed over, and its node is
     /// still read.
+    // TODO(netstack-stuck-write): a full stage whose write never completes stops the reads.
     fn arm(&mut self) {
         if self.read.is_some() || !self.reading || !self.nic.port.drained() {
             return;
@@ -145,9 +149,7 @@ impl Slot {
                 self.read = Some(op);
                 Submit::Taken
             }
-            Err(e) if e.code() == KError::PeerClosed => Submit::PeerClosed,
-            Err(e) if e.code() == KError::WouldBlock => Submit::WouldBlock,
-            Err(_) => Submit::Failed,
+            Err(e) => Submit::refused(e.code()),
         };
         match self.refusals.after(submit, now_ns()) {
             Next::Closed => self.reading = false,
@@ -234,29 +236,45 @@ struct Server {
     subscription: Option<Endpoint>,
     control: Option<Endpoint>,
     entropy: Option<Source>,
+    /// NICs handed over and not yet taken, and when they are asked again.
+    waiting: Vec<(DeviceRecord, Node)>,
+    retry_at: Option<u64>,
 }
 
 impl Server {
-    /// **A NIC handed over**: queried for its state, seeded, and made an interface of its own.
-    fn arrive(&mut self, r: DeviceRecord, node: Node) {
+    /// **A NIC handed over**: queried for its state, seeded, and made an interface of its own. One
+    /// that cannot be yet waits, asked again each second; `again` says it was, and is not said twice.
+    fn arrive(&mut self, r: DeviceRecord, node: Node, again: bool) {
         let name = format!("net-{}", r.id);
         let say = |what: &[u8]| Line::new().s(b"netstack: ").s(name.as_bytes()).s(what).end();
-        if self.slots.iter().flatten().any(|s| s.id == r.id) {
+        if !again && (self.slots.iter().flatten().any(|s| s.id == r.id) || self.waiting.iter().any(|w| w.0.id == r.id))
+        {
             return say(b" arrived again; the second node closed");
         }
         let Some(free) = self.slots.iter().position(Option::is_none) else {
             return say(b": every slot is taken; not driven");
         };
-        let Some(state) = query(&node) else {
-            return say(b" answered no state to a query; not driven");
-        };
-        // Waited for until the pool is seeded: an interface's sequence numbers come from it.
-        let mut seed = [0u8; 8];
-        if !self.entropy.as_ref().is_some_and(|e| e.fill(&mut seed).is_ok()) {
-            return say(b" has no seed: /dev/entropy did not answer; not driven");
-        }
-        let (Some(rx), Some(tx)) = (Io::new(), Io::new()) else {
-            return say(b" has no buffers; not driven");
+        let taken = query(&node).ok_or(&b" answered no state to a query"[..]).and_then(|state| {
+            // Waited for until the pool is seeded: an interface's sequence numbers come from it.
+            let mut seed = [0u8; 8];
+            if !self.entropy.as_ref().is_some_and(|e| e.fill(&mut seed).is_ok()) {
+                return Err(&b" has no seed: /dev/entropy did not answer"[..]);
+            }
+            match (Io::new(), Io::new()) {
+                (Some(rx), Some(tx)) => Ok((state, seed, rx, tx)),
+                _ => Err(&b" has no buffers"[..]),
+            }
+        });
+        let (state, seed, rx, tx) = match taken {
+            Ok(t) => t,
+            Err(why) => {
+                if !again {
+                    Line::new().s(b"netstack: ").s(name.as_bytes()).s(why).s(b"; asked again each second").end();
+                }
+                self.waiting.push((r, node));
+                self.retry_at.get_or_insert(now_ns().saturating_add(ARRIVE_RETRY_NS));
+                return;
+            }
         };
         let nic = Nic::new(state, u64::from_le_bytes(seed), instant(now_ns()));
         let slot = Slot {
@@ -276,7 +294,19 @@ impl Server {
         self.slots[free] = Some(slot);
     }
 
+    /// Ask again for each NIC waiting to be taken, once its second is up.
+    fn retry_arrivals(&mut self, now: u64) {
+        if self.retry_at.is_none_or(|t| now < t) {
+            return;
+        }
+        self.retry_at = None;
+        for (r, node) in core::mem::take(&mut self.waiting) {
+            self.arrive(r, node, true);
+        }
+    }
+
     fn depart(&mut self, id: u32) {
+        self.waiting.retain(|w| w.0.id != id);
         if let Some(slot) =
             self.slots.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.id == id)).and_then(Option::take)
         {
@@ -305,7 +335,7 @@ impl Server {
             };
             match n {
                 Notice::Arrived(r) => match handles.take(0) {
-                    Some(node) => self.arrive(r, node),
+                    Some(node) => self.arrive(r, node, false),
                     None => log::write(b"netstack: a NIC arrived with no node\n"),
                 },
                 Notice::NotNet(id, _) => {
@@ -432,7 +462,7 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
         for slot in srv.slots.iter_mut().flatten() {
             slot.arm();
         }
-        let due = srv.slots.iter_mut().flatten().filter_map(|s| s.due(now)).min();
+        let due = srv.slots.iter_mut().flatten().filter_map(|s| s.due(now)).chain(srv.retry_at).min();
         let mut names = [Waited::Endpoint; MAX_WAIT_HANDLES];
         let signalled = {
             let mut set = WaitSet::<MAX_WAIT_HANDLES>::new();
@@ -496,6 +526,7 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
         if notices {
             srv.take_notices();
         }
+        srv.retry_arrivals(now_ns());
         let now = now_ns();
         for slot in srv.slots.iter_mut().flatten() {
             news.clear();
@@ -520,25 +551,8 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
     let mut start = unsafe { Start::from_registers(notif, root_ns, ctrl, arg0) };
     log::write(b"netstack: up\n");
     let control: Option<Endpoint> = start.take_handle0();
-    let root = start.root.as_ref();
-    let mut srv = Server {
-        slots: [const { None }; MAX_NICS],
-        subscription: root.and_then(subscribe),
-        control: None,
-        entropy: root.and_then(|r| Source::open(r).ok()),
-    };
-    if srv.subscription.is_none() {
-        Line::new().s(b"netstack: could not subscribe at ").s(SUBSCRIPTION.as_bytes()).s(b" -- driving no NICs").end();
-    } else {
-        let settled = srv.settle();
-        let n = srv.slots.iter().flatten().count();
-        Line::new()
-            .s(b"netstack: ")
-            .u(n as u64)
-            .s(b" NIC(s) from the device manager")
-            .s(if settled { b"" } else { b", which did not settle; serving them" })
-            .end();
-    }
+    // **Ready before the NICs**, so bring-up waits on nothing the device manager or a NIC decides,
+    // and what fails after is a restart of its own, never bring-up's.
     let Ok((kernel_end, endpoint)) = Handle::pair(CONTROL_QUEUE_DEPTH) else {
         log::write(b"netstack: channel create FAIL\n");
         libos::exit(1);
@@ -547,7 +561,28 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
         log::write(b"netstack: Ready send FAIL\n");
         libos::exit(1);
     }
-    srv.control = control;
+    let root = start.root.as_ref();
+    let mut srv = Server {
+        slots: [const { None }; MAX_NICS],
+        subscription: root.and_then(subscribe),
+        control,
+        entropy: root.and_then(|r| Source::open(r).ok()),
+        waiting: Vec::new(),
+        retry_at: None,
+    };
+    // Exited, for the policy to start it again: a server that drives no NIC serves nothing.
+    if srv.subscription.is_none() {
+        Line::new().s(b"netstack: could not subscribe at ").s(SUBSCRIPTION.as_bytes()).s(b"; exiting").end();
+        libos::exit(1);
+    }
+    let settled = srv.settle();
+    let n = srv.slots.iter().flatten().count();
+    Line::new()
+        .s(b"netstack: ")
+        .u(n as u64)
+        .s(b" NIC(s) from the device manager")
+        .s(if settled { b"" } else { b", which did not settle; serving them" })
+        .end();
     serve_loop(&endpoint, &mut srv);
 }
 

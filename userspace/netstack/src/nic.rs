@@ -11,10 +11,7 @@ use smoltcp::wire::{
 };
 
 use crate::port::Port;
-use crate::records::State;
-
-/// The most DNS servers a lease keeps.
-pub const DNS_MAX: usize = 3;
+use crate::records::{self, Record, State};
 
 /// An address leased, and what came with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +20,7 @@ pub struct Lease {
     pub address: Ipv4Cidr,
     /// The default route's router, if the lease named one this server would route through.
     pub router: Option<Ipv4Address>,
-    /// Its DNS servers, kept for name lookups.
+    /// Its DNS servers, kept for name lookups: smoltcp keeps up to three.
     pub dns: Vec<Ipv4Address>,
     /// When it ends, by the last acknowledgement read; `None` if that said nothing.
     pub ends: Option<Instant>,
@@ -76,6 +73,9 @@ pub struct Nic {
     /// The lease time the last acknowledgement to this NIC gave, and when it was read: smoltcp
     /// keeps its own to itself.
     acked: Option<(Instant, u32)>,
+    /// The transaction of the last DHCP request it sent: an acknowledgement of another is one
+    /// smoltcp drops, whose lease time is not this lease's.
+    requested: Option<u32>,
 }
 
 impl Nic {
@@ -88,7 +88,7 @@ impl Nic {
         let iface = Interface::new(config, &mut port, now);
         let mut sockets = SocketSet::new(Vec::new());
         let dhcp = sockets.add(dhcpv4::Socket::new());
-        Nic { port, iface, sockets, dhcp, state, lease: None, acked: None }
+        Nic { port, iface, sockets, dhcp, state, lease: None, acked: None, requested: None }
     }
 
     /// Its state, as the NIC last said.
@@ -123,6 +123,7 @@ impl Nic {
         }
         self.read_acks(now);
         self.iface.poll(now, &mut self.port, &mut self.sockets);
+        self.note_requests();
         let event = match self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).poll() {
             Some(dhcpv4::Event::Configured(c)) => Some((c.address, c.router, c.dns_servers.clone())),
             Some(dhcpv4::Event::Deconfigured) => None,
@@ -172,7 +173,7 @@ impl Nic {
                 None
             }
         };
-        let dns = dns.iter().copied().take(DNS_MAX).collect();
+        let dns = dns.to_vec();
         let ends = self.ends();
         let lease = Lease { address, router, dns, ends };
         if self.lease.as_ref() != Some(&lease) {
@@ -202,12 +203,25 @@ impl Nic {
         self.acked.map(|(at, secs)| at + Duration::from_secs(u64::from(secs)))
     }
 
-    /// Note the lease time of a DHCP acknowledgement to this NIC among the frames about to be handed
-    /// to smoltcp, which decides whether to take it.
+    /// Note the lease time of a DHCP acknowledgement to this NIC's last request, among the frames
+    /// about to be handed to smoltcp.
     fn read_acks(&mut self, now: Instant) {
-        let mac = EthernetAddress(self.state.mac);
-        if let Some(secs) = self.port.pending().filter_map(|f| ack_lease(f, mac)).last() {
+        let (mac, Some(xid)) = (EthernetAddress(self.state.mac), self.requested) else { return };
+        if let Some(secs) = self.port.pending().filter_map(|f| ack_lease(f, mac, xid)).last() {
             self.acked = Some((now, secs));
+        }
+    }
+
+    /// Note the transaction of a DHCP request smoltcp staged this pass.
+    fn note_requests(&mut self) {
+        let mac = EthernetAddress(self.state.mac);
+        let mut at = 0;
+        while let Some(r) = records::next(self.port.stage().bytes(), &mut at) {
+            if let Record::Frame(f) = r
+                && let Some(d) = dhcp(f).filter(|d| d.port == 67 && d.kind == DhcpMessageType::Request && d.mac == mac)
+            {
+                self.requested = Some(d.xid);
+            }
         }
     }
 }
@@ -217,16 +231,33 @@ fn unicast(a: Ipv4Address) -> bool {
     !(a.is_broadcast() || a.is_multicast() || a.is_unspecified())
 }
 
-/// The lease time of `frame`, if it is a DHCP acknowledgement to `mac` that gives one.
-fn ack_lease(frame: &[u8], mac: EthernetAddress) -> Option<u32> {
+/// What a DHCP message says that this server reads.
+struct Dhcp {
+    /// The UDP port it is sent to.
+    port: u16,
+    kind: DhcpMessageType,
+    xid: u32,
+    /// The client it is from or for.
+    mac: EthernetAddress,
+    lease: Option<u32>,
+}
+
+/// The DHCP message `frame` carries, if it carries one.
+fn dhcp(frame: &[u8]) -> Option<Dhcp> {
     let eth = EthernetFrame::new_checked(frame).ok()?;
     let ip = (eth.ethertype() == EthernetProtocol::Ipv4).then(|| Ipv4Packet::new_checked(eth.payload()).ok())??;
     let udp = (ip.next_header() == IpProtocol::Udp).then(|| UdpPacket::new_checked(ip.payload()).ok())??;
-    let dhcp = (udp.dst_port() == 68).then(|| DhcpPacket::new_checked(udp.payload()).ok())??;
-    let repr = DhcpRepr::parse(&dhcp).ok()?;
-    (repr.message_type == DhcpMessageType::Ack && repr.client_hardware_address == mac)
-        .then_some(repr.lease_duration)
-        .flatten()
+    let packet = DhcpPacket::new_checked(udp.payload()).ok()?;
+    let repr = DhcpRepr::parse(&packet).ok()?;
+    let (kind, xid, mac, lease) =
+        (repr.message_type, repr.transaction_id, repr.client_hardware_address, repr.lease_duration);
+    Some(Dhcp { port: udp.dst_port(), kind, xid, mac, lease })
+}
+
+/// The lease time of `frame`, if it is a DHCP acknowledgement to `mac` of transaction `xid` that
+/// gives one.
+fn ack_lease(frame: &[u8], mac: EthernetAddress, xid: u32) -> Option<u32> {
+    dhcp(frame).filter(|d| d.port == 68 && d.kind == DhcpMessageType::Ack && d.mac == mac && d.xid == xid)?.lease
 }
 
 #[cfg(test)]

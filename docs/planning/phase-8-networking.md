@@ -472,6 +472,11 @@ reason.
   link back is armed.
 - **The refusal policy moved to `libos::refused`**, from `input-server`, its second consumer.
 - **At most four NICs**; a fifth is said and not driven.
+- **The review's changes**: the server sends its `Ready` before it subscribes, and is restarted at
+  most five times, so one that dies before its `Ready` holds bring-up for 6 s, not for good; it
+  exits if it cannot subscribe, and asks again each second for a NIC it could not take; a read
+  refused for memory is asked again (`libos::refused`); and a lease's end moves only for an
+  acknowledgement of the interface's own request.
 - **Controls**: a lease not applied fails both NICs' leases; the link's records ignored fails both
   links; the ISR queueing no DPC fails both leases; the kernel's take-over removed fails the first
   NIC's link, read after the restart.

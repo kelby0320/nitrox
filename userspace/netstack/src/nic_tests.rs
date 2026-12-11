@@ -68,12 +68,24 @@ fn xid(frames: &[Vec<u8>]) -> u32 {
 /// **A DHCP answer of `kind`** from a server at [`ROUTER`], as QEMU's is, leasing [`LEASED`]/24 for
 /// 120 s through `router`, with [`DNS`].
 fn answer(kind: DhcpMessageType, xid: u32, router: Option<Ipv4Address>) -> Vec<u8> {
+    dhcp_frame(kind, xid, router, Some(120), HOST_MAC, 68)
+}
+
+/// [`answer`], for `lease` seconds, to the client `mac`, sent to UDP port `port`.
+fn dhcp_frame(
+    kind: DhcpMessageType,
+    xid: u32,
+    router: Option<Ipv4Address>,
+    lease: Option<u32>,
+    mac: EthernetAddress,
+    port: u16,
+) -> Vec<u8> {
     let dns = [DNS];
     let repr = DhcpRepr {
         message_type: kind,
         transaction_id: xid,
         secs: 0,
-        client_hardware_address: HOST_MAC,
+        client_hardware_address: mac,
         client_ip: Ipv4Address::UNSPECIFIED,
         your_ip: LEASED,
         server_ip: Ipv4Address::UNSPECIFIED,
@@ -86,13 +98,13 @@ fn answer(kind: DhcpMessageType, xid: u32, router: Option<Ipv4Address>) -> Vec<u
         server_identifier: Some(ROUTER),
         parameter_request_list: None,
         max_size: None,
-        lease_duration: Some(120),
+        lease_duration: lease,
         renew_duration: None,
         rebind_duration: None,
         dns_servers: Some(dns.iter().copied().collect()),
         additional_options: &[],
     };
-    let udp = UdpRepr { src_port: 67, dst_port: 68 };
+    let udp = UdpRepr { src_port: 67, dst_port: port };
     let ip = Ipv4Repr {
         src_addr: ROUTER,
         dst_addr: Ipv4Address::BROADCAST,
@@ -265,4 +277,79 @@ fn the_table_says_what_an_interface_holds_and_nothing_it_does_not() {
     let decoded = Table::decode(&table(std::vec![leased_row.to_vec(), down])).expect("decodes");
     assert_eq!(decoded.rows.len(), 2);
     assert_eq!(decoded.rows[0], leased_row);
+}
+
+/// The router the interface's default route goes through, if it has one.
+fn default_route(nic: &Nic) -> Option<smoltcp::wire::IpAddress> {
+    nic.iface.routes().get_default_ipv4_route().map(|r| r.via_router)
+}
+
+#[test]
+fn a_link_down_read_drops_its_frames_so_the_read_that_brings_the_link_back_is_armed() {
+    let (mut nic, _) = leased(Some(ROUTER));
+    read(&mut nic, Some(link(false, 1)), &[router_asks()], 30);
+    assert!(nic.port.drained(), "its frames dropped: nothing would take them while the link is down");
+}
+
+#[test]
+fn a_lease_lost_or_one_without_a_router_takes_the_default_route_away() {
+    let (mut nic, _) = leased(Some(ROUTER));
+    assert_eq!(default_route(&nic), Some(ROUTER.into()));
+    read(&mut nic, Some(link(false, 1)), &[], 30);
+    assert_eq!(default_route(&nic), None, "a link down");
+    read(&mut nic, Some(link(true, 2)), &[], 40);
+    let offer = answer(DhcpMessageType::Offer, xid(&sent(&mut nic)), Some(ROUTER));
+    read(&mut nic, None, &[offer], 50);
+    let ack = answer(DhcpMessageType::Ack, xid(&sent(&mut nic)), Some(ROUTER));
+    read(&mut nic, None, &[ack], 60);
+    assert_eq!(default_route(&nic), Some(ROUTER.into()));
+    read(&mut nic, None, &[router_asks()], 61_000);
+    let off = Ipv4Address::new(10, 9, 8, 7);
+    let renewed = answer(DhcpMessageType::Ack, xid(&sent(&mut nic)), Some(off));
+    assert_eq!(read(&mut nic, None, &[renewed], 61_005), [News::RouterRefused(off), News::Leased]);
+    assert_eq!(default_route(&nic), None, "a lease whose router is off the subnet keeps none");
+}
+
+#[test]
+fn a_lease_after_a_bounce_keeps_nothing_of_the_last_ones_end() {
+    let (mut nic, _) = leased(Some(ROUTER));
+    assert!(nic.lease().and_then(|l| l.ends).is_some());
+    read(&mut nic, Some(link(true, 2)), &[], 30);
+    let offer = answer(DhcpMessageType::Offer, xid(&sent(&mut nic)), Some(ROUTER));
+    read(&mut nic, None, &[offer], 40);
+    let ack = dhcp_frame(DhcpMessageType::Ack, xid(&sent(&mut nic)), Some(ROUTER), None, HOST_MAC, 68);
+    assert_eq!(read(&mut nic, None, &[ack], 50), [News::Leased]);
+    assert_eq!(nic.lease().map(|l| l.ends), Some(None), "an acknowledgement that gave no time");
+}
+
+#[test]
+fn a_link_change_is_news_with_no_count_moved() {
+    let mut nic = Nic::new(link(true, 0), 1, Instant::ZERO);
+    assert_eq!(read(&mut nic, Some(link(false, 0)), &[], 1), [News::Link(link(false, 0))]);
+}
+
+#[test]
+fn only_an_acknowledgement_of_its_own_request_moves_a_leases_end() {
+    let (mut nic, _) = leased(Some(ROUTER));
+    let ends = |nic: &Nic| nic.lease().and_then(|l| l.ends);
+    let was = ends(&nic);
+    let request = nic.requested.expect("the request that leased it");
+    let stray = [
+        dhcp_frame(DhcpMessageType::Ack, request ^ 1, Some(ROUTER), Some(600), HOST_MAC, 68),
+        dhcp_frame(DhcpMessageType::Offer, request, Some(ROUTER), Some(600), HOST_MAC, 68),
+        dhcp_frame(DhcpMessageType::Ack, request, Some(ROUTER), Some(600), PEER_MAC, 68),
+        dhcp_frame(DhcpMessageType::Ack, request, Some(ROUTER), Some(600), HOST_MAC, 69),
+    ];
+    for (i, frame) in stray.iter().enumerate() {
+        read(&mut nic, None, core::slice::from_ref(frame), 30 + i as i64);
+        assert_eq!(ends(&nic), was, "stray {i} moved it");
+    }
+    read(&mut nic, None, &[router_asks()], 61_000);
+    let renewal = xid(&sent(&mut nic));
+    let two = [
+        dhcp_frame(DhcpMessageType::Ack, renewal, Some(ROUTER), Some(60), HOST_MAC, 68),
+        dhcp_frame(DhcpMessageType::Ack, renewal, Some(ROUTER), Some(300), HOST_MAC, 68),
+    ];
+    read(&mut nic, None, &two, 61_005);
+    assert_eq!(ends(&nic), Some(Instant::from_millis(61_005) + Duration::from_secs(300)), "the last read");
 }

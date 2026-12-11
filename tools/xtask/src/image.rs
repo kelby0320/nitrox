@@ -148,6 +148,7 @@ policy = \"never\"\n\
 \n\
 # **Restarted, and not essential**: a crash ends its connections and its clients see them fail,\n\
 # as a network program can; the next server takes the NICs over, as a dead reader's reads are.\n\
+# **Bounded**: a server that died before its `Ready` would otherwise hold bring-up for good.\n\
 [service.netstack]\n\
 executable = \"/bin/netstack\"\n\
 description = \"The network stack\"\n\
@@ -155,6 +156,7 @@ endpoint = \"/svc/net\"\n\
 \n\
 [service.netstack.restart]\n\
 policy = \"always\"\n\
+max_attempts = 5\n\
 backoff = \"exponential\"\n\
 backoff_initial = \"200ms\"\n\
 backoff_max = \"5s\"\n\
