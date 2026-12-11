@@ -1,9 +1,9 @@
 # rsproto — Net operations (`0x12xx`)
 
 **Status: normative for what is built (2026-12-11).** Served by `userspace/netstack/` and encoded
-by `userspace/librsproto/src/net.rs`. Built with Phase 8 Part C.1; see
+by `userspace/librsproto/src/net.rs`. Sockets built with Phase 8 Part C.1, names with C.2; see
 [`phase-8-networking.md`](../planning/phase-8-networking.md) § *Part C* for the design and why each
-piece is shaped as it is. IPv4 alone; names are Part C.2's.
+piece is shaped as it is. IPv4 alone.
 
 ## The shape
 
@@ -19,6 +19,8 @@ piece is shaped as it is. IPv4 alone; names are Part C.2's.
 | `udp/<address>:<port>` | the same, with a default peer |
 | `udp-bind/<port>` | a UDP socket's channel on the port asked for |
 | `ping/<address>` | an ICMP echo channel |
+| `dns/<name>.tsm` | a read-only memory object: a TSM1 table of the name's addresses (§ *Names*) |
+| `dns-via/<address>:<port>/<name>.tsm` | the same, asked of that server alone |
 
 An address is a dotted quad, a host's: not `0.0.0.0`, `255.255.255.255` or multicast. A port is 1
 to 65,535 in decimal digits. **A lookup is refused by its `KError` alone**, as the kernel passes
@@ -35,6 +37,34 @@ of the kernel's eight places for the endpoint's lookups. A channel carries `SEND
 `TRANSFER` and `INSPECT`: it can be handed to another process, and **not duplicated**, as two holders
 would take each other's replies; `Clone` gives a second holder its own. **Closing it closes the
 socket** once no channel holds it.
+
+## Names
+
+**A name's lookup is held while it is resolved**, and answered with a TSM1 table, a row for each
+address: `name`, as asked in lower case; `address`, a dotted quad; and `ttl`, the seconds it is good
+for. A name is labels of letters, digits, `-` and `_`, each 1 to 63 bytes, at most 253 in all;
+**its path past the endpoint is at most 256 bytes**, the kernel's bound, so a name under `dns/` is
+at most 248.
+
+- **Asked of the lease's DNS servers in turn**, each NIC's in order, an A query with recursion
+  desired: a try every 2 s, a server that fails or does not answer giving way to the next, and
+  **the lookup's whole time 6 s**. Each try is asked from a socket and a port of its own, and only
+  the server's answer to its query's number and name is read.
+- **An answer cut short is asked again over TCP** of the same server.
+- **Aliases are followed**, within an answer and by asking for the name an answer ends at, at most
+  eight in all; a loop of them names nothing.
+- **A cache of 64 names**, each kept for the least TTL of the records that led to its addresses,
+  the soonest to end given up first; a TTL of 0 is not kept. **`dns-via` neither reads nor writes
+  it**, so it is the server's own answer.
+- **At most six held at once** on the endpoint: of the kernel's eight places, two stay for the
+  lookups answered at once.
+
+| Refused | When |
+|---|---|
+| `InvalidArgument` | the name is not one to ask |
+| `NotFound` | no such name, or none with an address; or no lease names a server, or no interface reaches it |
+| `TimedOut` | no server answered within 6 s |
+| `WouldBlock` | six lookups are held |
 
 ## The outcome
 

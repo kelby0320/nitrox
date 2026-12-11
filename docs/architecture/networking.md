@@ -2,10 +2,11 @@
 
 **Status: built — the e1000 and its `Net` nodes (Phase 8 Part A, 2026-12-09), smoltcp vendored with
 our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP lease on each
-(Parts B.2 and B.3, 2026-12-10), and sockets, a channel each, with `libnet` (Part C.1,
-2026-12-11); names (C.2), a session's `/dev/net` (C.3), `std::net` (D) and HTTPS (E) are not
-built.** What exists is a machine that takes an address on every network it is plugged into, and
-whose root namespace connects, listens, sends datagrams and pings over one. The plan is
+(Parts B.2 and B.3, 2026-12-10), sockets, a channel each, with `libnet` (Part C.1, 2026-12-11),
+and names, our own resolver's (C.2, 2026-12-11); a session's `/dev/net` (C.3), `std::net` (D) and
+HTTPS (E) are not built.** What exists is a machine that takes an address on every network it is
+plugged into, and whose root namespace resolves names, connects, listens, sends datagrams and pings
+over one. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
 
 ## 1. The path
@@ -155,11 +156,19 @@ answer, host-tested against a peer's smoltcp interface; the binary moves the byt
 - **A closed connection** sends its FIN after what it queued, and is aborted after 10 s; a NIC that
   departs resets what was on it.
 
+**A name is a path too**: `dns/<name>.tsm` is a TSM1 table of its addresses, held while
+`netstack::dns` resolves it, by the lease's servers in turn, for at most 6 s, over TCP when an
+answer is cut short, its aliases followed, and kept in a cache of 64 by TTL; `dns-via/…` asks one
+server, past the cache. Its queries are built here and parsed by smoltcp's DNS wire types
+(`proto-dns`, no socket of smoltcp's). At most six are held at once
+([`rsproto-net-ops.md`](../spec/rsproto-net-ops.md) § *Names*).
+
 **`libnet`** (`userspace/libnet/`) is the client: `Socket::open` looks a path up and waits for the
 outcome, and each request waits for its reply by id. **A request a deadline cut short stays held at
 the server**, so the next of its kind waits for that reply rather than asking again, and a reply
-that comes while another is awaited is kept for it. It stands on `libos` and `librsproto` alone,
-for `std::net`.
+that comes while another is awaited is kept for it. `lookup` reads a name's table, refusing a name
+past what the kernel passes a server, `TooLarge`, rather than leave the kernel to refuse it without
+saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::net`.
 
 ## 8. What holds it
 
@@ -176,6 +185,11 @@ for `std::net`.
   linger; the peer's end read empty and a reset `RESET`; a default peer heard alone; an echo's
   round trip, and `TimedOut` at 5 s; the interface and the port chosen. `libnet`'s hold a read cut
   short waited for again, and a reply kept for it.
+- **The resolver's**, each controlled too: answers crafted byte by byte, pointers forward and to
+  themselves among them; a name asked of the lease's server, each server in turn and `TimedOut` at
+  6 s and not before, a TCP retry after an answer cut short, an alias asked for, no such name at
+  once, the cache to its TTL and passed by for `dns-via`, an answer from another address passed
+  over, and a seventh held refused.
 - **`test-qemu`**, on its two NICs, an 82574L over MSI and an 82540EM over INTx, through `boot-probe`:
   each NIC answers a `Query`; each is leased `10.0.2.15/24` through `10.0.2.2` with DNS `10.0.2.3`;
   its link taken down and brought back by QEMU when the probe asks on the serial line, the table
@@ -183,13 +197,13 @@ for `std::net`.
   `netstack`, asked of `service-mgr`, is counted once and has both leased again within 5 s. Then,
   against what `test-qemu` serves on the host: 256 KiB to an echo server and back; a listener the
   host connects to, through a port QEMU forwards, when the probe asks; a connection to a port
-  nothing listens on, `REFUSED`; and the 21st socket, `TOO_MANY`.
+  nothing listens on, `REFUSED`; the 21st socket, `TOO_MANY`; and names through `dns-via` from the
+  host's DNS server: an address, an alias, three over TCP after an answer cut short, and none.
 - **Every other gate's machine has QEMU's default NIC**, which the release image's server leases;
   none checks it.
 
 ## 9. Not built
 
-- **DNS** (C.2): the servers are kept, and nothing asks them.
 - **A session's `/dev/net`** and the `net-listen` grant (C.3): only the root namespace reaches the
   sockets.
 - **`std::net`** (D) answers `Unsupported`, and **TLS** (E) is not there.

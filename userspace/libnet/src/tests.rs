@@ -87,3 +87,14 @@ fn a_closed_server_end_is_peer_closed() {
     drop(ours);
     assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::kernel(KError::PeerClosed)));
 }
+
+#[test]
+fn a_name_past_what_the_kernel_passes_is_refused_too_large_here() {
+    let a = |n: usize| "a".repeat(n);
+    assert!(name_suffix(&a(248), None).is_ok(), "dns/ and .tsm about 248: 256");
+    assert_eq!(name_suffix(&a(249), None), Err(Error::kernel(KError::TooLarge)));
+    let far = NetEndpoint { addr: [255; 4], port: 65_535 };
+    assert!(name_suffix(&a(222), Some(far)).is_ok());
+    assert_eq!(name_suffix(&a(223), Some(far)).map(|_| ()), Err(Error::kernel(KError::TooLarge)));
+    assert_eq!(Error::kernel(KError::TooLarge).words(), "too long");
+}

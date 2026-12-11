@@ -76,7 +76,7 @@ fn a_datagram_received_is_taken_only_once_its_reply_is_sent_with_its_sender() {
 #[test]
 fn a_datagram_to_an_address_no_interface_reaches_is_unreachable() {
     let mut w = Wire::new(4);
-    w.nic.lease_for_test(smoltcp::wire::Ipv4Cidr::new(OURS, 24), None);
+    w.nic.lease_for_test(smoltcp::wire::Ipv4Cidr::new(OURS, 24), None, &[]);
     let chan = ready(&mut w, Asked::Udp(None));
     let mut body = [0u8; 64];
     let far = NetEndpoint { addr: [8, 8, 8, 8], port: 53 };

@@ -1,18 +1,21 @@
 //! **What `test-qemu` serves boot-probe's sockets on the host** (`bootprobe/sockets.rs`), through
-//! the first NIC's network, which calls the host's loopback `10.0.2.2`: an echo server, a port
-//! nothing listens on, and a connection to the guest's listener when boot-probe asks for one.
+//! the first NIC's network, which calls the host's loopback `10.0.2.2`: an echo server, a DNS
+//! server, a port nothing listens on, and a connection to the guest's listener when boot-probe asks
+//! for one.
 //!
 //! The ports are fixed: no two gates run at once, and CI runs each group on a machine of its own.
 
 use crate::*;
 use std::io::Read as _;
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 const ECHO_PORT: u16 = 47_007;
+/// The DNS server's, over UDP and TCP.
+const DNS_PORT: u16 = 47_053;
 const CLOSED_PORT: u16 = 47_009;
 /// The host's port QEMU forwards to the guest's [`GUEST_LISTEN`].
 const FORWARD_PORT: u16 = 47_080;
@@ -43,7 +46,14 @@ impl Peers {
         let echo = TcpListener::bind(("127.0.0.1", ECHO_PORT))
             .map_err(|e| format!("test-qemu's echo server cannot take 127.0.0.1:{ECHO_PORT}: {e}"))?;
         echo.set_nonblocking(true)?;
+        let taken = |e: std::io::Error| format!("test-qemu's DNS server cannot take 127.0.0.1:{DNS_PORT}: {e}");
+        let dns_udp = UdpSocket::bind(("127.0.0.1", DNS_PORT)).map_err(taken)?;
+        let dns_tcp = TcpListener::bind(("127.0.0.1", DNS_PORT)).map_err(taken)?;
+        dns_udp.set_read_timeout(Some(Duration::from_millis(50)))?;
+        dns_tcp.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        std::thread::spawn(move || serve_dns(dns_udp, dns_tcp, stopped));
         let stopped = stop.clone();
         std::thread::spawn(move || {
             while !stopped.load(Ordering::Relaxed) {
@@ -87,6 +97,70 @@ fn echo_back(mut conn: TcpStream) {
     let _ = conn.shutdown(Shutdown::Both);
 }
 
+/// **The gate's names**, the same over UDP and TCP but one: `gate.nitrox.test` is `10.0.2.99`;
+/// `alias.nitrox.test` an alias of it; `many.nitrox.test` three addresses, too many for UDP, so its
+/// answer there is cut short and asked again over TCP; any other, no such name.
+fn dns_answer(query: &[u8], over_tcp: bool) -> Option<Vec<u8>> {
+    let mut at = 12;
+    let mut labels = Vec::new();
+    while *query.get(at)? != 0 {
+        let n = usize::from(query[at]);
+        labels.push(String::from_utf8_lossy(query.get(at + 1..at + 1 + n)?).to_ascii_lowercase());
+        at += 1 + n;
+    }
+    let question = query.get(12..at + 5)?;
+    let name = labels.join(".");
+    let a = |ip: [u8; 4]| [&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4][..], &ip].concat();
+    let (rcode, truncated, records): (u16, bool, Vec<Vec<u8>>) = match name.as_str() {
+        "gate.nitrox.test" => (0, false, vec![a([10, 0, 2, 99])]),
+        "alias.nitrox.test" => {
+            let target = [&[4][..], b"gate", &[0xC0, 18]].concat();
+            let cname = [&[0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, target.len() as u8][..], &target].concat();
+            let owner = [&[4][..], b"gate", &[6], b"nitrox", &[4], b"test", &[0]].concat();
+            let gate = [&owner[..], &[0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 10, 0, 2, 99]].concat();
+            (0, false, vec![cname, gate])
+        }
+        "many.nitrox.test" if !over_tcp => (0, true, Vec::new()),
+        "many.nitrox.test" => (0, false, vec![a([10, 0, 2, 7]), a([10, 0, 2, 8]), a([10, 0, 2, 9])]),
+        _ => (3, false, Vec::new()),
+    };
+    let flags = 0x8180 | if truncated { 0x0200 } else { 0 } | rcode;
+    let mut m = query[..2].to_vec();
+    m.extend_from_slice(&flags.to_be_bytes());
+    m.extend_from_slice(&[0, 1, 0, records.len() as u8, 0, 0, 0, 0]);
+    m.extend_from_slice(question);
+    records.iter().for_each(|r| m.extend_from_slice(r));
+    Some(m)
+}
+
+fn serve_dns(udp: UdpSocket, tcp: TcpListener, stop: Arc<AtomicBool>) {
+    let mut buf = [0u8; 512];
+    while !stop.load(Ordering::Relaxed) {
+        if let Ok((n, from)) = udp.recv_from(&mut buf)
+            && let Some(answer) = dns_answer(&buf[..n], false)
+        {
+            let _ = udp.send_to(&answer, from);
+        }
+        if let Ok((mut conn, _)) = tcp.accept() {
+            std::thread::spawn(move || {
+                let _ = conn.set_nonblocking(false);
+                let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
+                let mut len = [0u8; 2];
+                let mut query = vec![0u8; 512];
+                if conn.read_exact(&mut len).is_err() || usize::from(u16::from_be_bytes(len)) > query.len() {
+                    return;
+                }
+                query.truncate(usize::from(u16::from_be_bytes(len)));
+                if conn.read_exact(&mut query).is_ok()
+                    && let Some(answer) = dns_answer(&query, true)
+                {
+                    let _ = conn.write_all(&[&(answer.len() as u16).to_be_bytes()[..], &answer].concat());
+                }
+            });
+        }
+    }
+}
+
 /// [`FROM_HOST`] to the guest's listener, and [`FROM_GUEST`] read back to its end.
 fn connect_to_guest() -> Result<(), String> {
     let addr = ([127, 0, 0, 1], FORWARD_PORT).into();
@@ -123,5 +197,38 @@ pub(crate) fn check_peers(peers: &mut Peers) -> R<()> {
         }
         Ok(Err(why)) => Err(format!("the host's connection to the guest's listener failed: {why}").into()),
         Err(_) => Err("the host's connection to the guest's listener panicked".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query(name: &str) -> Vec<u8> {
+        let mut q = vec![0xAB, 0xCD, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        for l in name.split('.') {
+            q.push(l.len() as u8);
+            q.extend_from_slice(l.as_bytes());
+        }
+        q.extend_from_slice(&[0, 0, 1, 0, 1]);
+        q
+    }
+
+    /// `(flags, answers)` of the answer to `name`.
+    fn said(name: &str, over_tcp: bool) -> (u16, u8) {
+        let a = dns_answer(&query(name), over_tcp).unwrap();
+        assert_eq!(&a[..2], &[0xAB, 0xCD]);
+        (u16::from_be_bytes([a[2], a[3]]), a[7])
+    }
+
+    #[test]
+    fn the_gates_names_answer_as_the_guest_checks() {
+        assert_eq!(said("gate.nitrox.test", false), (0x8180, 1));
+        assert_eq!(said("GATE.nitrox.test", false), (0x8180, 1), "case is not a name's");
+        assert_eq!(said("alias.nitrox.test", false), (0x8180, 2));
+        assert_eq!(said("many.nitrox.test", false), (0x8380, 0), "cut short over UDP");
+        assert_eq!(said("many.nitrox.test", true), (0x8180, 3));
+        assert_eq!(said("none.nitrox.test", false), (0x8183, 0), "no such name");
+        assert_eq!(dns_answer(&query("gate.nitrox.test")[..20], false), None, "a query cut short");
     }
 }

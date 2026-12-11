@@ -10,6 +10,8 @@ edition = "2024"
 libkern = { path = "../libkern" }
 libos = { path = "../libos" }
 librsproto = { path = "../librsproto" }
+# A name's TSM1 table, decoded.
+libstream = { path = "../libstream" }
 
 [dev-dependencies]
 libos = { path = "../libos", features = ["mock"] }

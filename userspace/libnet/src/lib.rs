@@ -14,7 +14,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use libkern::{KError, Rights};
-use libos::{CanLookup, Carried, Channel, Deadline, Handle, Msg, Namespace, Only, Ref, WaitSet, block_on};
+use libos::{
+    CanLookup, Carried, Channel, Deadline, File, Handle, MapRead, Msg, Namespace, Only, Ref, WaitSet, block_on,
+};
 use librsproto::error::parse_error;
 use librsproto::net::{
     NET_BYTES_MAX, NET_ERR_ADDR_IN_USE, NET_ERR_MALFORMED, NET_ERR_OUTSTANDING, NET_ERR_REFUSED, NET_ERR_RESET,
@@ -24,6 +26,7 @@ use librsproto::net::{
     parse_datagram, parse_info, parse_round_trip,
 };
 use librsproto::{RS_MAX_BODY, decode, encode};
+use libstream::wire::{Table, Value};
 
 pub use librsproto::net::NetEndpoint;
 
@@ -32,6 +35,10 @@ mod tests;
 
 /// netstack's endpoint in the root namespace.
 pub const ROOT: &str = "/svc/net";
+
+/// The most bytes of a path the server sees, past its endpoint: the kernel's `LOOKUP_SUFFIX_MAX`
+/// (`kernel/src/object/userspace_server.rs`).
+const SUFFIX_MAX: usize = 256;
 
 /// A refusal: its `KError`, and the server's code beside it, a `NET_ERR_*` or 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +69,7 @@ impl Error {
             (_, KError::NotFound) => "not found",
             (_, KError::PeerClosed) => "the socket has closed",
             (_, KError::InvalidArgument) => "invalid",
+            (_, KError::TooLarge) => "too long",
             _ => "failed",
         }
     }
@@ -107,6 +115,50 @@ pub struct Socket {
 
 fn rights() -> Rights {
     Rights::SEND | Rights::RECV | Rights::WAIT | Rights::TRANSFER
+}
+
+/// **`name`'s addresses**, each with the seconds it is good for, asked of the lease's servers through
+/// the endpoint at `base`, or of `server` alone. A name whose path is longer than the server can be
+/// asked is refused `TooLarge` here, before the kernel refuses it without saying why.
+pub fn lookup<'a, M: CanLookup + 'a>(
+    ns: impl Into<Ref<'a, Namespace, M>>,
+    base: &str,
+    name: &str,
+    server: Option<NetEndpoint>,
+) -> Result<Vec<([u8; 4], u32)>, Error> {
+    let suffix = name_suffix(name, server)?;
+    let rights = Rights::MAP_READ | Rights::INSPECT;
+    let file: Handle<File, MapRead> =
+        block_on(ns.into().lookup(&format!("{base}/{suffix}"), rights)).map_err(|e| Error::kernel(e.code()))?;
+    let bad = Error::kernel(KError::InvalidArgument);
+    let size = file.stat().map_err(|e| Error::kernel(e.code()))?.size as usize;
+    let mut bytes = alloc::vec![0u8; size];
+    file.map(size).and_then(|m| m.read_into(0, &mut bytes)).map_err(|e| Error::kernel(e.code()))?;
+    let table = Table::decode(&bytes).map_err(|_| bad)?;
+    let col = |n: &str| table.schema.fields.iter().position(|f| f.name == n).ok_or(bad);
+    let (address, ttl) = (col("address")?, col("ttl")?);
+    table
+        .rows
+        .iter()
+        .map(|row| match (&row[address], &row[ttl]) {
+            (Value::Str(a), Value::Int(t)) => Ok((parse_address(a).ok_or(bad)?, u32::try_from(*t).map_err(|_| bad)?)),
+            _ => Err(bad),
+        })
+        .collect()
+}
+
+/// A name's path past the endpoint; `TooLarge` past what the kernel passes a server.
+fn name_suffix(name: &str, server: Option<NetEndpoint>) -> Result<String, Error> {
+    let suffix = match server {
+        Some(s) => format!("dns-via/{}/{name}.tsm", endpoint_text(s)),
+        None => format!("dns/{name}.tsm"),
+    };
+    if suffix.len() > SUFFIX_MAX { Err(Error::kernel(KError::TooLarge)) } else { Ok(suffix) }
+}
+
+/// A dotted quad's four bytes.
+pub fn parse_address(s: &str) -> Option<[u8; 4]> {
+    s.parse::<core::net::Ipv4Addr>().ok().map(|a| a.octets())
 }
 
 /// `a.b.c.d:port`.

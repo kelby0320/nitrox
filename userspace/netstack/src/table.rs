@@ -4,6 +4,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::net::Ipv4Addr;
 use libstream::wire::{Schema, StreamFlags, Table, TypeModifiers, TypeTag, Value};
 use smoltcp::time::Instant;
 
@@ -62,9 +63,27 @@ fn vec_of<const N: usize>(values: [Value; N]) -> Vec<Value> {
     Vec::from(values)
 }
 
+/// **A name's table**: a row for each of its addresses, each good for `ttl` seconds more.
+pub fn names(name: &str, addresses: &[Ipv4Addr], ttl: u32) -> Vec<u8> {
+    let one = TypeModifiers::NONE;
+    let schema = Schema::new().field("name", TypeTag::String, one).field("address", TypeTag::String, one).field(
+        "ttl",
+        TypeTag::Int,
+        one,
+    );
+    let row = |a: &Ipv4Addr| {
+        Vec::from([Value::Str(String::from(name)), Value::Str(format!("{a}")), Value::Int(i64::from(ttl))])
+    };
+    encode(schema, addresses.iter().map(row).collect())
+}
+
 /// The table of `rows`, encoded.
 pub fn table(rows: Vec<Vec<Value>>) -> Vec<u8> {
-    let table = Table { flags: StreamFlags::NONE, schema: schema(), rows };
+    encode(schema(), rows)
+}
+
+fn encode(schema: Schema, rows: Vec<Vec<Value>>) -> Vec<u8> {
+    let table = Table { flags: StreamFlags::NONE, schema, rows };
     let mut out = Vec::new();
     // A `Vec` sink cannot fail, and every row has the schema's shape by construction.
     let _ = table.encode(&mut out);

@@ -5,7 +5,7 @@ use core::net::Ipv4Addr;
 
 /// A suffix, understood.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Asked {
+pub enum Asked<'a> {
     /// `interfaces.tsm`.
     Interfaces,
     /// `tcp/<address>:<port>`: a connection.
@@ -18,6 +18,10 @@ pub enum Asked {
     UdpBind(u16),
     /// `ping/<address>`.
     Ping(Ipv4Addr),
+    /// `dns/<name>.tsm`.
+    Dns(&'a str),
+    /// `dns-via/<address>:<port>/<name>.tsm`.
+    DnsVia(Ipv4Addr, u16, &'a str),
 }
 
 /// Why a suffix is refused.
@@ -30,7 +34,7 @@ pub enum Unasked {
 }
 
 /// Parse `suffix`.
-pub fn parse(suffix: &[u8]) -> Result<Asked, Unasked> {
+pub fn parse(suffix: &[u8]) -> Result<Asked<'_>, Unasked> {
     let s = core::str::from_utf8(suffix).map_err(|_| Unasked::NotFound)?;
     let Some((head, r)) = s.split_once('/') else {
         return match s {
@@ -45,8 +49,19 @@ pub fn parse(suffix: &[u8]) -> Result<Asked, Unasked> {
         "udp" => endpoint(r).map(|e| Asked::Udp(Some(e))),
         "udp-bind" => port(r).map(Asked::UdpBind),
         "ping" => host(r).map(Asked::Ping),
+        "dns" => name(r).map(Asked::Dns),
+        "dns-via" => {
+            let (server, n) = r.split_once('/').ok_or(Unasked::Malformed)?;
+            let (a, p) = endpoint(server)?;
+            name(n).map(|n| Asked::DnsVia(a, p, n))
+        }
         _ => Err(Unasked::NotFound),
     }
+}
+
+/// `<name>.tsm`, a name [`valid`](crate::dns::codec::valid) to ask.
+fn name(s: &str) -> Result<&str, Unasked> {
+    s.strip_suffix(".tsm").filter(|n| crate::dns::codec::valid(n)).ok_or(Unasked::Malformed)
 }
 
 /// `a.b.c.d:port`, a host's address and a port not 0.
@@ -84,11 +99,13 @@ mod tests {
         assert_eq!(parse(b"udp/10.0.2.2:53"), Ok(Asked::Udp(Some((HOST, 53)))));
         assert_eq!(parse(b"udp-bind/65535"), Ok(Asked::UdpBind(65_535)));
         assert_eq!(parse(b"ping/10.0.2.2"), Ok(Asked::Ping(HOST)));
+        assert_eq!(parse(b"dns/gate.nitrox.test.tsm"), Ok(Asked::Dns("gate.nitrox.test")));
+        assert_eq!(parse(b"dns-via/10.0.2.2:53/x.test.tsm"), Ok(Asked::DnsVia(HOST, 53, "x.test")));
     }
 
     #[test]
     fn a_path_no_socket_has_is_not_found() {
-        for p in ["", "tcp", "interfaces.tsm/x", "dns/x.tsm", "tcpx/1.2.3.4:5", "ping"] {
+        for p in ["", "tcp", "interfaces.tsm/x", "dnsx/x.tsm", "tcpx/1.2.3.4:5", "ping"] {
             assert_eq!(parse(p.as_bytes()), Err(Unasked::NotFound), "{p}");
         }
         assert_eq!(parse(b"tcp/"), Err(Unasked::Malformed));
@@ -114,6 +131,11 @@ mod tests {
             "tcp-listen/080x",
             "udp-bind/",
             "ping/10.0.2.2:7",
+            "dns/x.test",
+            "dns/.tsm",
+            "dns/a..b.tsm",
+            "dns-via/10.0.2.2/x.tsm",
+            "dns-via/10.0.2.2:0/x.tsm",
         ] {
             assert_eq!(parse(p.as_bytes()), Err(Unasked::Malformed), "{p}");
         }

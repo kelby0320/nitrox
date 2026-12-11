@@ -328,6 +328,7 @@ dependencies = [
  "libkern",
  "libos",
  "librsproto",
+ "libstream",
 ]
 
 [[package]]

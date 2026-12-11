@@ -10,6 +10,8 @@ use std::vec::Vec;
 
 pub(super) const OURS: Ipv4Address = Ipv4Address::new(10, 0, 2, 15);
 pub(super) const PEER: Ipv4Address = Ipv4Address::new(10, 0, 2, 2);
+/// The peer's second address, a second DNS server.
+pub(super) const PEER_TOO: Ipv4Address = Ipv4Address::new(10, 0, 2, 3);
 
 pub(super) struct Wire {
     pub(super) nic: Nic,
@@ -29,12 +31,15 @@ impl Wire {
         let mut nic = Nic::new(state, 1, now);
         // The DHCP client's first poll says it is unconfigured, which would drop a lease set before.
         nic.poll(now, &mut Vec::new());
-        nic.lease_for_test(Ipv4Cidr::new(OURS, 24), Some(PEER));
+        nic.lease_for_test(Ipv4Cidr::new(OURS, 24), Some(PEER), &[PEER]);
         let mut link = Link::new();
         let mut config = Config::new(HardwareAddress::Ethernet(PEER_MAC));
         config.random_seed = 2;
         let mut peer = Interface::new(config, &mut link, now);
-        peer.update_ip_addrs(|a| a.push(IpCidr::new(PEER.into(), 24)).unwrap());
+        peer.update_ip_addrs(|a| {
+            a.push(IpCidr::new(PEER.into(), 24)).unwrap();
+            a.push(IpCidr::new(PEER_TOO.into(), 24)).unwrap();
+        });
         let peer_sockets = SocketSet::new(Vec::new());
         Wire { nic, sockets: Sockets::new(cap, 7), peer, peer_sockets, link, now, cut: false }
     }
@@ -100,6 +105,18 @@ impl Wire {
         for o in &out {
             self.sent(o);
         }
+        out
+    }
+
+    /// A name's lookup, and its table if the cache answered at once.
+    pub(super) fn resolve(&mut self, key: u64, asked: Asked<'_>) -> Result<Option<Vec<u8>>, KError> {
+        self.sockets.resolve(key, asked, &mut [Some(&mut self.nic), None, None, None], self.now)
+    }
+
+    /// The names' lookups that ended this pass.
+    pub(super) fn resolved(&mut self) -> Vec<(u64, crate::dns::Answered)> {
+        let mut out = Vec::new();
+        self.sockets.resolved(&mut [Some(&mut self.nic), None, None, None], self.now, &mut out);
         out
     }
 

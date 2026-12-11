@@ -99,7 +99,7 @@ fn a_connect_unanswered_times_out_at_30_s_and_not_before() {
 fn an_address_no_interface_reaches_is_unreachable_at_once() {
     let mut w = Wire::new(4);
     let far = core::net::Ipv4Addr::new(8, 8, 8, 8);
-    w.nic.lease_for_test(smoltcp::wire::Ipv4Cidr::new(OURS, 24), None);
+    w.nic.lease_for_test(smoltcp::wire::Ipv4Cidr::new(OURS, 24), None, &[]);
     assert_eq!(w.open(Asked::Tcp(far, 53)).map(|_| ()), Err(Refusal::UNREACHABLE));
     assert!(w.open(Asked::Tcp(PEER, 53)).is_ok(), "its own subnet needs no route");
 }

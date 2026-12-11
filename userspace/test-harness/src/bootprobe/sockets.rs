@@ -8,7 +8,7 @@ use super::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 use libkern::KError;
-use libnet::{Error, ROOT, Socket};
+use libnet::{Error, NetEndpoint, ROOT, Socket, lookup};
 use librsproto::net::{NET_ERR_REFUSED, NET_ERR_TOO_MANY};
 
 /// `test-qemu`'s echo server, at the host's loopback, which QEMU's network calls `10.0.2.2`.
@@ -23,6 +23,8 @@ const CONNECT_ASK: &[u8] = b"boot-probe: net: listening on 8080; connect";
 const FROM_HOST: &[u8] = b"from the host\n";
 const FROM_GUEST: &[u8] = b"from the guest\n";
 const BYTES: usize = 256 * 1024;
+/// `test-qemu`'s DNS server, asked through `dns-via`: QEMU's own forwards to the host's resolver.
+const DNS: NetEndpoint = NetEndpoint { addr: [10, 0, 2, 2], port: 47_053 };
 /// The sockets the server holds at most.
 const CAP: usize = 20;
 
@@ -48,7 +50,23 @@ pub(super) fn sockets_test(root: Root<'_>) -> bool {
         b"a connection to a port nothing listens on is refused, REFUSED",
         refused == Some(Error { kerror: KError::PeerClosed, code: NET_ERR_REFUSED }),
     );
-    echoed & listened & refused & say(b"the 21st socket is refused, TOO_MANY", capped(root))
+    let capped = say(b"the 21st socket is refused, TOO_MANY", capped(root));
+    let named = say(
+        b"names through dns-via: an address, an alias followed, three over TCP after an answer cut short, and none NotFound",
+        names(root),
+    );
+    echoed & listened & refused & capped & named
+}
+
+/// The host's names, as `test-qemu`'s DNS server answers them.
+fn names(root: Root<'_>) -> bool {
+    let ask = |name: &str| lookup(root, ROOT, name, Some(DNS));
+    let gate = Ok(alloc::vec![([10, 0, 2, 99], 60)]);
+    let many: Result<Vec<[u8; 4]>, _> = ask("many.nitrox.test").map(|r| r.into_iter().map(|a| a.0).collect());
+    ask("gate.nitrox.test") == gate
+        && ask("alias.nitrox.test") == gate
+        && many == Ok(alloc::vec![[10, 0, 2, 7], [10, 0, 2, 8], [10, 0, 2, 9]])
+        && ask("none.nitrox.test") == Err(Error { kerror: KError::NotFound, code: 0 })
 }
 
 /// 256 KiB of a pattern written, and read back as it comes.

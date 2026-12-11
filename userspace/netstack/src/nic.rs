@@ -188,8 +188,8 @@ impl Nic {
     }
 
     #[cfg(test)]
-    pub(crate) fn lease_for_test(&mut self, address: Ipv4Cidr, router: Option<Ipv4Address>) {
-        self.apply(address, router, &[], &mut Vec::new());
+    pub(crate) fn lease_for_test(&mut self, address: Ipv4Cidr, router: Option<Ipv4Address>, dns: &[Ipv4Address]) {
+        self.apply(address, router, dns, &mut Vec::new());
     }
 
     fn drop_lease(&mut self, news: &mut Vec<News>) {

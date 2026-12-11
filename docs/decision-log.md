@@ -40341,3 +40341,18 @@ What the detail left to the build:
 - **The gate's host side is `xtask`'s**: an echo server on `127.0.0.1:47007`, `47009` checked
   closed, and `47080` forwarded to the guest's `8080`, connected to when boot-probe asks on the
   serial line. A ping is a host test, as whether QEMU's network answers one is the host's to allow.
+
+## 2026-12-11 — Phase 8 Part C.2 built: names
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md) § *Names*. What the detail left to the build:
+- **Three tries in all, not three rounds of every server**: a try every 2 s, each failure or
+  silence moving to the next server, so a lookup is held at most 6 s however many servers a lease
+  names, the bound the endpoint's six held lookups were counted against.
+- **smoltcp's DNS wire types parse the answers** (`proto-dns`, no socket of its): its names follow
+  compression pointers only backward, so no loop of pointers spins it, and a parser of what any
+  server sends is better shared than new. The query and the walk through an answer are ours.
+- **A socket and a port of its own for each try**, from the server's generator, and only the
+  server's answer to the query's number and name read, so a forged answer must guess both.
+- **`dns-via` passes the cache by**, as a person asking one server wants its answer.
+- **The gate's DNS server is `xtask`'s**, on `127.0.0.1:47053` over UDP and TCP, its answer to
+  `many.nitrox.test` cut short over UDP so the TCP retry is booted.

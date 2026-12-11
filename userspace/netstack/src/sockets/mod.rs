@@ -19,6 +19,7 @@ use smoltcp::socket::tcp;
 use smoltcp::time::{Duration, Instant};
 use smoltcp::wire::{IpAddress, IpEndpoint};
 
+use crate::dns::{Answered, Resolver};
 use crate::nic::Nic;
 use crate::path::Asked;
 use crate::route::Ports;
@@ -31,6 +32,8 @@ mod udp;
 mod tests;
 #[cfg(test)]
 mod tests_dgram;
+#[cfg(test)]
+mod tests_names;
 #[cfg(test)]
 mod wire;
 
@@ -175,12 +178,13 @@ struct Closing {
     aborted: bool,
 }
 
-/// Every socket's channel and state.
+/// Every socket's channel and state, and every name's lookup.
 pub struct Sockets {
     chans: Vec<Option<Chan>>,
     socks: Vec<Option<Sock>>,
     closing: Vec<Closing>,
     ports: Ports,
+    names: Resolver,
 }
 
 fn set<'a>(nics: &'a mut [Option<&mut Nic>], i: usize) -> Option<&'a mut SocketSet<'static>> {
@@ -208,7 +212,7 @@ impl Sockets {
     /// Room for `cap` channels, ports drawn from `seed`.
     pub fn new(cap: usize, seed: u64) -> Sockets {
         let chans = (0..cap).map(|_| None).collect();
-        Sockets { chans, socks: Vec::new(), closing: Vec::new(), ports: Ports::new(seed) }
+        Sockets { chans, socks: Vec::new(), closing: Vec::new(), ports: Ports::new(seed), names: Resolver::default() }
     }
 
     /// Stir `seed` into the ports' generator.
@@ -223,7 +227,7 @@ impl Sockets {
 
     /// **A socket for `asked`**, on the channel returned: its outcome follows from
     /// [`progress`](Self::progress). A refusal is the outcome the client's channel says at once.
-    pub fn open(&mut self, asked: Asked, nics: Nics<'_, '_>, now: Instant) -> Result<usize, Refusal> {
+    pub fn open(&mut self, asked: Asked<'_>, nics: Nics<'_, '_>, now: Instant) -> Result<usize, Refusal> {
         let chan = self.chans.iter().position(Option::is_none).ok_or(Refusal::TOO_MANY)?;
         let in_use = |s: &Sockets, port: u16, listen: bool| {
             s.socks.iter().flatten().any(|s| match &s.kind {
@@ -233,7 +237,7 @@ impl Sockets {
             })
         };
         let kind = match asked {
-            Asked::Interfaces => return Err(Refusal::UNSUPPORTED),
+            Asked::Interfaces | Asked::Dns(_) | Asked::DnsVia(..) => return Err(Refusal::UNSUPPORTED),
             Asked::Tcp(addr, port) => Kind::Tcp(tcp_conn::Conn::connect(self.ephemeral()?, (addr, port), nics, now)?),
             Asked::TcpListen(port) if in_use(self, port, true) => return Err(Refusal::ADDR_IN_USE),
             Asked::TcpListen(port) => Kind::Listen(tcp_conn::Listen::new(port)),
@@ -263,7 +267,31 @@ impl Sockets {
         }
     }
 
-    fn ephemeral(&mut self) -> Result<u16, Refusal> {
+    /// **A name's lookup, under `key`**: its table at once from the cache, refused, or held, `None`,
+    /// for [`resolved`](Self::resolved) to answer.
+    pub fn resolve(
+        &mut self,
+        key: u64,
+        asked: Asked<'_>,
+        nics: Nics<'_, '_>,
+        now: Instant,
+    ) -> Result<Option<Vec<u8>>, KError> {
+        let (name, server) = match asked {
+            Asked::Dns(name) => (name, None),
+            Asked::DnsVia(a, p, name) => (name, Some(IpEndpoint::new(IpAddress::Ipv4(a), p))),
+            _ => return Err(KError::Unsupported),
+        };
+        self.names.ask(key, name, server, nics, now)
+    }
+
+    /// The names' lookups that have ended this pass, each with its key.
+    pub fn resolved(&mut self, nics: Nics<'_, '_>, now: Instant, out: &mut Vec<(u64, Answered)>) {
+        let taken = self.taken();
+        self.names.progress(nics, now, &mut self.ports, &taken, out);
+    }
+
+    /// Every port a socket or a closing connection holds; a lookup's are its own to add.
+    fn taken(&self) -> Vec<u16> {
         let mut taken: Vec<u16> = self.closing.iter().map(|c| c.port).collect();
         taken.extend(self.socks.iter().flatten().map(|s| match &s.kind {
             Kind::Tcp(c) => c.port,
@@ -271,6 +299,12 @@ impl Sockets {
             Kind::Udp(u) => u.port,
             Kind::Ping(_) => 0,
         }));
+        taken
+    }
+
+    fn ephemeral(&mut self) -> Result<u16, Refusal> {
+        let mut taken = self.taken();
+        taken.extend(self.names.ports());
         self.ports.pick(|p| taken.contains(&p)).ok_or(Refusal::ADDR_IN_USE)
     }
 
@@ -500,6 +534,7 @@ impl Sockets {
 
     /// **The NIC in slot `nic` has gone**, and its sockets with it.
     pub fn nic_gone(&mut self, nic: usize) {
+        self.names.nic_gone(nic);
         self.closing.retain(|c| c.nic != nic);
         for s in self.socks.iter_mut().flatten() {
             match &mut s.kind {
@@ -511,7 +546,7 @@ impl Sockets {
         }
     }
 
-    /// The earliest a connection, an echo or a closing connection must be looked at again.
+    /// The earliest a connection, an echo, a closing connection or a name must be looked at again.
     pub fn due(&self) -> Option<Instant> {
         let connects = self.socks.iter().flatten().filter_map(|s| match &s.kind {
             Kind::Tcp(t) => t.until(),
@@ -521,7 +556,7 @@ impl Sockets {
             Some(Held { arg: Arg::Echo(e), .. }) => e.deadline(),
             _ => None,
         });
-        connects.chain(echoes).chain(self.closing.iter().map(|c| c.until)).min()
+        connects.chain(echoes).chain(self.closing.iter().map(|c| c.until)).chain(self.names.due()).min()
     }
 }
 

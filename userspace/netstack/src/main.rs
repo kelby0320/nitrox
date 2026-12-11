@@ -10,8 +10,8 @@
 //! 3. One loop: a `WaitSet` of the control channel, the subscription, the endpoint, each NIC's
 //!    read and write, and each socket's channel, with a deadline at the earliest an interface or a
 //!    socket must be looked at. Each pass harvests, takes the sockets' requests and the endpoint's
-//!    lookups, polls every interface, sends what the sockets answer, arms the reads, and only then
-//!    writes what was staged, so an answer comes to a read already parked.
+//!    lookups, polls every interface, sends what the sockets answer and the names resolved, arms the
+//!    reads, and only then writes what was staged, so an answer comes to a read already parked.
 
 #![no_std]
 #![no_main]
@@ -426,6 +426,7 @@ impl Server {
             let asked = parse_resolve_request(m.body).filter(|_| m.op == OP_NS_RESOLVE).map(|r| path::parse(r.suffix));
             match asked {
                 Some(Ok(Asked::Interfaces)) => server::reply_object(endpoint, id, &self.table()),
+                Some(Ok(asked @ (Asked::Dns(_) | Asked::DnsVia(..)))) => self.resolve(endpoint, id, asked),
                 Some(Ok(asked)) => self.open(endpoint, id, asked),
                 Some(Err(Unasked::Malformed)) => refuse(KError::InvalidArgument),
                 Some(Err(Unasked::NotFound)) | None => refuse(KError::NotFound),
@@ -433,9 +434,19 @@ impl Server {
         }
     }
 
+    /// **A name's lookup**: answered from the cache or refused at once, or held under its request's
+    /// id until [`Sockets::resolved`] ends it.
+    fn resolve(&mut self, endpoint: &Endpoint, id: u64, asked: Asked<'_>) -> bool {
+        match self.sockets.resolve(id, asked, &mut nics(&mut self.slots), instant(now_ns())) {
+            Ok(Some(table)) => server::reply_object(endpoint, id, &table),
+            Ok(None) => true,
+            Err(err) => server::reply_error(endpoint, OP_NS_RESOLVE, id, err, b""),
+        }
+    }
+
     /// **A socket for a lookup**, answered with its channel at once. A refusal is the channel's
     /// outcome, its server end closed.
-    fn open(&mut self, endpoint: &Endpoint, id: u64, asked: Asked) -> bool {
+    fn open(&mut self, endpoint: &Endpoint, id: u64, asked: Asked<'_>) -> bool {
         let now = instant(now_ns());
         let opened = self.sockets.open(asked, &mut nics(&mut self.slots), now);
         let Some((client, ours)) = socket_pair() else {
@@ -577,6 +588,7 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
     log::write(b"netstack: serving /svc/net\n");
     let mut news = Vec::new();
     let mut outs = Vec::new();
+    let mut resolved = Vec::new();
     loop {
         let now = now_ns();
         for slot in srv.slots.iter_mut().flatten() {
@@ -672,6 +684,13 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
         }
         srv.sockets.progress(&mut nics(&mut srv.slots), instant(now), &mut outs);
         srv.send(&outs);
+        srv.sockets.resolved(&mut nics(&mut srv.slots), instant(now), &mut resolved);
+        for (id, answer) in resolved.drain(..) {
+            match answer {
+                Ok(table) => server::reply_object(endpoint, id, &table),
+                Err(err) => server::reply_error(endpoint, OP_NS_RESOLVE, id, err, b""),
+            };
+        }
         for slot in srv.slots.iter_mut().flatten() {
             slot.arm();
             slot.flush(now);
