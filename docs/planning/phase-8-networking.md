@@ -6,7 +6,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
 parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 to A.4 built
-2026-12-09 — Part A built; Part B detailed 2026-12-09.**
+2026-12-09 — Part A built; Part B detailed 2026-12-09, B.1 built 2026-12-10, B.2, B.3 and their
+gate built 2026-12-10 — Part B built.**
 
 ---
 
@@ -450,6 +451,30 @@ kernel's take-over removed, and the ISR queueing no DPC.
 
 The server has no `unsafe` of its own, and smoltcp denies it, so Miri leaves it out, with that
 reason.
+
+**Built 2026-12-10**, B.2, B.3 and the gate together, as the gate's checks need a lease
+([`networking.md`](../architecture/networking.md)). Where it departs:
+- **A restart's lease does not hold the kernel's take-over.** Without the take-over the DPC still
+  passes over the dead server's read, keeping the offer in the ring, and the new server's read,
+  refused, is asked again every 10 ms for a second, each time draining what waits: both NICs were
+  leased in 35 ms with the take-over removed. **What it holds is a read parked past that second**:
+  the links are taken down after the restart and a pause, and the table is read once, after half a
+  second in which nothing else wakes the server. Without the take-over the first NIC's link is not
+  read; the second's may be, as a late drain of the first opens another second of asking again.
+- **A lease's end is read off the acknowledgement** among the frames handed to smoltcp. smoltcp
+  gives its own only with a received packet's buffer, which must be `'static`, and only
+  `Box::leak`, forbidden here, would give one.
+- **A read's bytes are copied out once**, into the port, which walks them: the walk is host-tested,
+  and a read is at most 64 KiB. **One write buffer**, as a write is read at submission; the stage
+  is the second.
+- **A router at the leased address itself is refused too**, beside one off the subnet. While a
+  link is down its interface is not polled, and its frames are dropped so the read that brings the
+  link back is armed.
+- **The refusal policy moved to `libos::refused`**, from `input-server`, its second consumer.
+- **At most four NICs**; a fifth is said and not driven.
+- **Controls**: a lease not applied fails both NICs' leases; the link's records ignored fails both
+  links; the ISR queueing no DPC fails both leases; the kernel's take-over removed fails the first
+  NIC's link, read after the restart.
 
 ## Part C — Sockets as capabilities
 

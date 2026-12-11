@@ -51,9 +51,10 @@ service that is asked and does not exit within five seconds is reported as still
 stopped if it exits later. There is no way to kill one.
 
 An essential service's stop or restart is refused whoever asks, and `service-mgr`'s reason is
-printed. So the only service the release image lets a person stop or restart is
-`clipboard-server`; any service that is not running, essential or not, can be started. A service
-that has stopped stays down, the policy being `never`, until `--start` or `--restart`.
+printed. So the only services the release image lets a person stop or restart are
+`clipboard-server` and `netstack`; any service that is not running, essential or not, can be
+started. A service that has stopped stays down until `--start` or `--restart`: a stop asked for is
+not undone by a policy, even `netstack`'s `always`.
 
 `service(1)` has the options and the exit status. `with admin log PRINCIPAL` reads what one
 service sent to the log; see `log(1)`.
@@ -97,9 +98,9 @@ Serves `/dev/clipboard`: the clipboard, a ring of what was last copied that `cli
 applications read and write, in either session. A session that has no `/dev/clipboard` bound has
 no clipboard at all.
 
-Without it copying and pasting fail, and nothing else does. It is the one service in the release
-image that is not essential, so it is the one a person can stop and restart:
-`with admin service --restart clipboard-server`. Its policy is `never`, and it is not critical.
+Without it copying and pasting fail, and nothing else does. It is not essential, as `netstack` is
+not, so a person can stop and restart it: `with admin service --restart clipboard-server`. Its
+policy is `never`, and it is not critical.
 
 ### view-broker
 
@@ -117,7 +118,7 @@ restart or shut down. It is essential and `never`, and not critical.
 
 Serves `/svc/devices`: the device manager. It learns what devices the machine has and hands each
 to the service that owns its class: keyboards and pointers to `input-server`, disks to
-`storage-service`. It answers a table of the devices to every session, at `/dev/devices`.
+`storage-service`, network interfaces to `netstack`. It answers a table of the devices to every session, at `/dev/devices`.
 
 Without it no device that arrives later is handed on, and `/dev/devices` fails; an owner keeps what
 it already holds. It is essential and `never`, and not critical.
@@ -138,6 +139,19 @@ writable on any boot.
 A stop writes back and unmounts every filesystem it mounted, so it is given 60 seconds, not five,
 and a shutdown gives it as long. Without it no disk but the root is reachable, and a stick shows
 nowhere. It is essential and `never`, and not critical.
+
+### netstack
+
+Serves `/svc/net`: the network stack. It takes each network interface from `device-mgr`, and asks
+the network each is on for an address, by DHCP. `/svc/net/interfaces.tsm` is a table with a row
+for each interface: its name and MAC; its link, speed and duplex, and how often the link has
+changed; whether it is `down`, `discovering` or `leased`; and what it leased, an address, a router
+and DNS servers, with the seconds the lease has left. A session cannot reach it yet. It holds no
+syscaps.
+
+Without it the machine has no network. It is not essential, and its policy is `always`: if it
+exits it is started again, after 200 ms and then longer, to 5 seconds, and takes the interfaces
+over, each leased again as it starts. It is not critical.
 
 ### input-server
 
