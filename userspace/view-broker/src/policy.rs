@@ -166,11 +166,7 @@ pub struct PolicyError {
 
 impl core::fmt::Display for PolicyError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        if self.line == 0 {
-            write!(f, "{}", self.message)
-        } else {
-            write!(f, "line {}: {}", self.line, self.message)
-        }
+        if self.line == 0 { write!(f, "{}", self.message) } else { write!(f, "line {}: {}", self.line, self.message) }
     }
 }
 
@@ -231,9 +227,8 @@ fn parse_string(s: &str, line: usize) -> Result<String, PolicyError> {
 fn parse_value(s: &str, line: usize) -> Result<Value, PolicyError> {
     let s = s.trim();
     if let Some(inner) = s.strip_prefix('[') {
-        let inner = inner
-            .strip_suffix(']')
-            .ok_or_else(|| err(line, String::from("an array must close on the same line")))?;
+        let inner =
+            inner.strip_suffix(']').ok_or_else(|| err(line, String::from("an array must close on the same line")))?;
         let mut items = Vec::new();
         for part in inner.split(',') {
             let part = part.trim();
@@ -540,9 +535,7 @@ impl Policy {
             .iter()
             .copied()
             .filter(|a| {
-                self.rules
-                    .iter()
-                    .any(|r| r.run == Names::Any && r.who.allows(a) && r.views.iter().any(grants_views))
+                self.rules.iter().any(|r| r.run == Names::Any && r.who.allows(a) && r.views.iter().any(grants_views))
             })
             .collect()
     }

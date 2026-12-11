@@ -13,8 +13,8 @@
 
 extern crate alloc;
 pub mod clock;
-pub mod spawning;
 pub mod policy;
+pub mod spawning;
 
 pub mod pacing {
     //! The delay after a wrong password.
