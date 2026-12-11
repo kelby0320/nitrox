@@ -756,11 +756,14 @@ on this boundary: their namespaces are built, and bind only `/dev/views` at thei
 **`/svc/devices` sits on it too, with a cost of its own: class ownership is first-come**
 (administration Part B, 2026-09-24; PR #333 review, optional 6). `init` binds the device manager at
 `/svc/devices` in the root namespace, and resolving `/svc/devices/<class>` makes the resolver that
-class's one owner, handed every device of it with write. Both classes are taken at boot, before
-any declared service runs: `input` by `input-server`, and since administration Part C.5a
-(2026-09-25) `block` by the storage service, which `init` spawns straight after the manager. So
+class's one owner, handed every device of it with write. Each class is taken at boot by the
+service declared to own it: `input` by `input-server`, `block` by the storage service
+(administration Part C.5a, 2026-09-25), and `net` by `netstack` (Phase 8 Part B.2, 2026-12-10). So
 first-come is met by coming first, and what stays exposed is **the class after its owner exits**:
-nothing restarts either owner, and a process holding the root namespace could then take every disk.
+`input` and `block`'s owners are not restarted, and a process holding the root namespace could take
+every disk. `netstack` is restarted by design, so `net` is free between its exit and its restart:
+a holder of the root namespace that took it then would leave each restart refused, until the
+restarts are spent.
 It is the same trusted set and the same fix, a constructed namespace for supervisors and services
 with `/svc/devices/block` bound only into the storage service's. Sessions are not on this boundary: their
 `/dev/devices` is an info-only endpoint the manager answers nothing but tables on
@@ -785,9 +788,16 @@ bound whole only into the broker's and the two login supervisors'.
 **A throttle in `auth-service` is not the answer, and was rejected on inspection.** It serves
 its clients from one loop with a wait set; sleeping to slow an attacker would stall every other
 supervisor's login, which is the shape of the `TODO(tty-output-queue)` bug. Doing it properly
-needs a timer queue and per-session deferral, which is disproportionate to a hobby OS with no
-network stack. Trigger: a constructed namespace for supervisors, or the first time this system
-has a remote attack surface.
+needs a timer queue and per-session deferral, which is disproportionate to a hobby OS whose
+network reaches nothing but its stack.
+
+**`netstack` parses frames off the wire and holds the root namespace** (Phase 8 Part B.2,
+2026-12-10), so a remote peer now reaches a process that reaches everything above. It reaches no
+further than smoltcp's parsers and the server's own library, neither of which has `unsafe`: a
+crafted frame can make it panic or hang, which its restart covers, not run code, short of a
+memory-safety bug beneath them. Judged not yet the remote attack surface this waits for (the
+maintainer's call, 2026-12-10). Trigger: a constructed namespace for supervisors, or Phase 8 Part
+C, when a socket lets a remote peer reach past smoltcp's parsers into the server's own protocol.
 
 **A supervisor cannot tell its children's exits apart — `TODO(child-exit-attribution)`.**
 `KIND_CHILD_EXITED` carries the child's **pid** (body bytes 0–3), and until 2026-12-04 nothing in
@@ -1723,6 +1733,16 @@ in the shell, which nothing scrubs, where `libprompt`'s buffers are scrubbed onc
 mode wants its own value, one the shell scrubs and never shows, not a flag on `ask`. Trigger: a
 script that must ask for a secret, which today a program does through `libprompt`.
 
+**A full stage whose write waits on a downed link stops a NIC's reads — `TODO(netstack-stuck-write)`.**
+`netstack` reads a NIC again only once every frame of its last read is handed to smoltcp, and
+smoltcp is refused a frame to receive while the stage is full, as it must come with a token to
+answer. The stage empties when its write completes, and a write waits while the NIC's ring is full.
+If that ring does not drain while the link is down, the state record saying so is never read, and
+`interfaces.tsm` shows the link up and leased for the outage. DHCP stages a handful of frames, so in
+Part B no stage fills. The fix is to tell a ring that will not drain from a slow one: a `Query`,
+which takes no read, when a write has waited long, and the stage dropped on a link found down.
+Trigger: Phase 8 Part C, whose sockets can fill a stage.
+
 **An answer typed ahead of a script is the prompt's — `TODO(prompt-type-ahead)`.** The prompt reads
 its terminal in chunks, so a cursor key's bytes arrive with its `ESC`, and hands a line's `ask` what
 it read past that line. A script is a process of its own, so what the prompt read past the line
@@ -2126,8 +2146,8 @@ clean.
 refused `WouldBlock` while a dead holder's read is still parked, at a restart of tty-server, is
 stored as no read, and the serve loop's wait has no deadline: the console is not read until the loop
 wakes for something else. Since Phase 8 Part A.1 the kernel takes such a read over once no one holds
-it, and `input-server` asks again for a second (`input_server::refused`); tty-server does not, as
-before. Trigger: tty-server restarted under supervision, or a console found unread after one.
+it, and `input-server` and `netstack` ask again for a second (`libos::refused`); tty-server does
+not, as before. Trigger: tty-server restarted under supervision, or a console found unread after one.
 
 **A control panel — `TODO(control-panel)` <!-- check-deferrals: no-code-site -->.** Desktop
 settings a person can drive: the theme file, and the desktops `/dev/desktop` already serves. It

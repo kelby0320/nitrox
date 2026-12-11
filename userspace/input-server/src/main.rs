@@ -21,7 +21,6 @@ use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering::Relaxed;
 use input_server::devices::{Arrival, Notice, Table, notice};
 use input_server::leaving::{Act, Leaving};
-use input_server::refused::{self, Next, Refusals, Submit};
 use input_server::{
     BATCH_MAX, Consumer, FRAME_MAX, MAX_DEVICES, MERGE_MAX, PER_DEVICE, batches, lights_request, merge,
 };
@@ -32,6 +31,7 @@ use libkern::{IO_OPCODE_READ, IO_OPCODE_WRITE, IoOp, MAX_WAIT_HANDLES, Rights};
 use libos::boot::Start;
 use libos::control::{self, Control};
 use libos::log::{self, Line};
+use libos::refused::{self, Next, Refusals, Submit};
 use libos::{
     Carried, Channel, Deadline, Handle, MapReadWrite, Mapping, Memory, Msg, Namespace, NsReadOnly, Only, Op, ReadWrite,
     Resource, Signalled, WaitSet, block_on, time,
@@ -172,9 +172,7 @@ impl Device {
                 self.op = Some(op);
                 Submit::Taken
             }
-            Err(e) if e.code() == KError::PeerClosed => Submit::PeerClosed,
-            Err(e) if e.code() == KError::WouldBlock => Submit::WouldBlock,
-            Err(_) => Submit::Failed,
+            Err(e) => Submit::refused(e.code()),
         };
         match self.refusals.after(submit, now_ns().unwrap_or(0)) {
             // Its device has gone and its node has nothing left to read.

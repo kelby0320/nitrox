@@ -5,7 +5,8 @@ since Part C.5a, 2026-09-25; started and bound by `service-mgr` since Part E.1a,
 endpoint reached through its route since E.1b; the installer session's rebinding gone since Part
 G.3; USB devices named since Phase 6 Part A.3, 2026-10-02; the table followed since Phase 6 Part C,
 2026-10-05; the `boot` column since Phase 6 Part D, 2026-10-06; `io.tsm` since Phase 6 Part H.2,
-2026-10-08; last checked 2026-10-08.** What exists:
+2026-10-08; `net` owned by `netstack` since Phase 8 Part B.2, 2026-12-10; last checked 2026-12-10.**
+What exists:
 - the kernel's device table, readable at `/dev/registry` (B.1);
 - `device-mgr`, handing each device to the owner of its class and serving the table as TSM1
   tables (B.2);
@@ -13,6 +14,7 @@ G.3; USB devices named since Phase 6 Part A.3, 2026-10-02; the table followed si
 - `/dev/devices` in every session and application, through an info-only endpoint (B.4);
 - every enumeration of block devices reading the registry or its namespace's own bindings (B.5);
 - `storage-service` as the owner of `block` ([`storage.md`](storage.md), administration Part C.5a);
+- `netstack` as the owner of `net` ([`networking.md`](networking.md), Phase 8 Part B.2);
 - **the manager following the table** (Phase 6 Part C): a read waiting on `/dev/registry/changes`,
   a diff of each new snapshot, and a later `Arrived` or a `Departed` to each class's owner;
 - **`io.tsm`** (Phase 6 Part H.2): what the disks and the page cache have done since boot, from
@@ -117,6 +119,7 @@ calls the console, the keyboard and the mouse all `Char`:
 |---|---|---|
 | `input` | keyboard, mouse | `input-server`, from boot on |
 | `block` | disk, partition, RAM disk | `storage-service`, from boot on (Part C.5a) |
+| `net` | network | `netstack`, from boot on (Phase 8 Part B.2) |
 
 A console, a PCI function or a USB device is in no class, and is only ever information. (A USB
 keyboard, mouse or disk is to be a record of its own, under its device, when Phase 6's class drivers
@@ -210,6 +213,7 @@ records the shape: attenuation by construction, for authority no right on a hand
 | The root namespace: `init`, `service-mgr`, both login supervisors, the view broker, declared services | `/svc/devices` whole, which is every class to subscribe to, and `/dev/registry` |
 | `input-server` | the `input` class, which it owns |
 | `storage-service` | the `block` class, which it owns |
+| `netstack` | the `net` class, which it owns |
 | A session, an application, and `desktop-shell` | the tables, through the info-only endpoint; never a class, never the registry |
 
 The first row is the same ungated boundary `/svc/auth` and `/svc/views` have

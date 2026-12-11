@@ -44,6 +44,7 @@ UEFI firmware (OVMF under QEMU)
                                 ├─ view-broker        /svc/views
                                 ├─ device-mgr         /svc/devices
                                 ├─ storage-service    /svc/storage
+                                ├─ netstack           /svc/net
                                 ├─ input-server       /dev/input/new
                                 ├─ compositor         /dev/draw
                                 └─► session-mgr ─► login ─► nxsh
@@ -345,7 +346,7 @@ either at boot. `init` cannot give the power node away; **it moves the clock nod
 start nine more here, between the profile server and the hand-off: `auth-service`,
 `logging-service`, `tty-server`, `clipboard-server`, the view broker, `device-mgr`,
 `storage-service`, `input-server` and the compositor. They are declarations now, started in that
-order (§6). `init` starts only what it takes to reach `service-mgr`, which is what
+order (§6), with `netstack` between the storage service and the input server since Phase 8. `init` starts only what it takes to reach `service-mgr`, which is what
 [`service-manager.md`](service-manager.md) has said since Phase 3.
 
 **Its two critical-path servers keep the backstop.** A boot without `auth-service` or

@@ -67,6 +67,7 @@ pub(crate) const SYSTEM_SERVICES: &[&str] = &[
     "view-broker",
     "device-mgr",
     "storage-service",
+    "netstack",
 ];
 
 /// The test programs, packaged apart from `system` in selftest/test-harness builds, so the system
@@ -139,6 +140,7 @@ pub(crate) fn cmd_build(mode: BuildMode) -> R<()> {
     build_userspace_bin("view-broker", None)?;
     build_userspace_bin("device-mgr", None)?;
     build_userspace_bin("storage-service", None)?;
+    build_userspace_bin("netstack", None)?;
     // `None`: no reader remains for either feature, and passing one would let a test-only branch
     // compile unnoticed.
     build_userspace_bin("session-mgr", None)?;

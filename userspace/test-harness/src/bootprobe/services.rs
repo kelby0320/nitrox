@@ -2,6 +2,60 @@
 
 use super::*;
 
+/// Where [`Admin::open`] binds the admin endpoint in the namespace it builds.
+pub(super) const ADMIN_AT: &str = "/dev/services/admin";
+const ADMIN_RIGHTS: Rights =
+    Rights::from_bits(Rights::SEND.bits() | Rights::RECV.bits() | Rights::WAIT.bits() | Rights::DUPLICATE.bits());
+
+/// **An admin session on `service-mgr`**, opened as the view broker's `services` grant opens one:
+/// the endpoint `/svc/services/admin-endpoint` mints, bound at [`ADMIN_AT`] in `ns`, and resolved
+/// there.
+pub(super) struct Admin {
+    pub(super) ns: Handle<Namespace, NsMutable>,
+    ch: Handle<Channel, Only>,
+    next: u64,
+}
+
+impl Admin {
+    pub(super) fn open(root: Root<'_>) -> Option<Admin> {
+        let endpoint = lookup::<Channel, Only, _>(root, "/svc/services/admin-endpoint", ADMIN_RIGHTS).ok()?;
+        let ns = Handle::<Namespace, NsMutable>::create().ok()?;
+        ns.bind_server(ADMIN_AT, endpoint.as_ref(), "").ok()?;
+        drop(endpoint);
+        let ch = lookup::<Channel, Only, _>(&ns, ADMIN_AT, ADMIN_RIGHTS).ok()?;
+        Some(Admin { ns, ch, next: 0 })
+    }
+
+    /// Ask `op` of `body`, its answer waited for up to 40 s.
+    pub(super) fn ask(&mut self, op: u16, body: &[u8]) -> Option<Received> {
+        self.next += 1;
+        if !rs_send(&self.ch, op, self.next, body, Carried::new()) {
+            return None;
+        }
+        let deadline = clock_ns() + 40_000_000_000;
+        loop {
+            let m = receive(&self.ch, deadline)?;
+            if m.request_id == self.next {
+                return Some(m);
+            }
+        }
+    }
+}
+
+/// A service's state and restarts, as `/svc/services/all.tsm` lists it.
+pub(super) fn service_row(root: Root<'_>, name: &str) -> Option<(alloc::string::String, i64)> {
+    use libstream::wire::{Table, Value};
+    let h = lookup::<File, MapRead, _>(root, "/svc/services/all.tsm", Rights::MAP_READ | Rights::INSPECT).ok()?;
+    let t = Table::decode(&read_all(&h)?).ok()?;
+    let col = |n: &str| t.schema.fields.iter().position(|f| f.name == n);
+    let (cn, cs, cr) = (col("name")?, col("state")?, col("restarts")?);
+    let r = t.rows.iter().find(|r| r[cn] == Value::Str(alloc::string::String::from(name)))?;
+    match (&r[cs], &r[cr]) {
+        (Value::Str(s), Value::Int(n)) => Some((s.clone(), *n)),
+        _ => None,
+    }
+}
+
 /// **A restarted server is reached again at its path.**
 ///
 /// `restart-probe` is a test image's server (`policy = "always"`). It answers `id` with a token
@@ -79,23 +133,12 @@ pub(super) fn restart_test(root: Root<'_>) -> bool {
 pub(super) fn services_test(root: Root<'_>) -> bool {
     use libkern::KError;
     use librsproto::services::{OP_SERVICES_RESTART, OP_SERVICES_START, OP_SERVICES_STOP};
-    use libstream::wire::{Table, Value};
     let fail = |what: &[u8]| {
         Line::new().s(b"boot-probe: services: ").s(what).s(b" FAIL").end();
         false
     };
-    let chan = Rights::SEND | Rights::RECV | Rights::WAIT | Rights::DUPLICATE;
-    let row = |name: &str| -> Option<(alloc::string::String, i64)> {
-        let h = lookup::<File, MapRead, _>(root, "/svc/services/all.tsm", Rights::MAP_READ | Rights::INSPECT).ok()?;
-        let t = Table::decode(&read_all(&h)?).ok()?;
-        let col = |n: &str| t.schema.fields.iter().position(|f| f.name == n);
-        let (cn, cs, cr) = (col("name")?, col("state")?, col("restarts")?);
-        let r = t.rows.iter().find(|r| r[cn] == Value::Str(alloc::string::String::from(name)))?;
-        match (&r[cs], &r[cr]) {
-            (Value::Str(s), Value::Int(n)) => Some((s.clone(), *n)),
-            _ => None,
-        }
-    };
+    let chan = ADMIN_RIGHTS;
+    let row = |name: &str| service_row(root, name);
     let state = |name: &str| row(name).map(|r| r.0);
     let clipboard_opens = || status(&lookup::<Channel, Only, _>(root, "/dev/clipboard", chan));
 
@@ -103,33 +146,10 @@ pub(super) fn services_test(root: Root<'_>) -> bool {
         return fail(b"all.tsm does not list clipboard-server running, and auth-service");
     }
 
-    let Ok(endpoint) = lookup::<Channel, Only, _>(root, "/svc/services/admin-endpoint", chan) else {
-        return fail(b"no admin endpoint at /svc/services/admin-endpoint");
+    let Some(mut admin) = Admin::open(root) else {
+        return fail(b"no admin session at /svc/services/admin-endpoint");
     };
-    let Ok(ns) = Handle::<Namespace, NsMutable>::create() else {
-        return fail(b"no namespace to bind the admin endpoint into");
-    };
-    let at = "/dev/services/admin";
-    let bound = ns.bind_server(at, endpoint.as_ref(), "");
-    drop(endpoint);
-    let admin = if bound.is_ok() { lookup::<Channel, Only, _>(&ns, at, chan).ok() } else { None };
-    let Some(admin) = admin else {
-        return fail(b"/dev/services/admin opened no admin session");
-    };
-    let mut next = 0u64;
-    let mut ask = |op: u16, body: &[u8]| -> Option<Received> {
-        next += 1;
-        if !rs_send(&admin, op, next, body, Carried::new()) {
-            return None;
-        }
-        let deadline = clock_ns() + 40_000_000_000;
-        loop {
-            let m = receive(&admin, deadline)?;
-            if m.request_id == next {
-                return Some(m);
-            }
-        }
-    };
+    let mut ask = |op: u16, body: &[u8]| admin.ask(op, body);
     let refused = |m: &Option<Received>, err: KError| {
         m.as_ref().is_some_and(|m| {
             m.error && librsproto::error::parse_error(&m.body).is_some_and(|e| e.kerror == err.as_i32())
@@ -177,7 +197,7 @@ pub(super) fn services_test(root: Root<'_>) -> bool {
     // 6. A restart asked on a session that closes before its answer. The request and the close are
     //    handled in one pass: the kernel hands out what is queued before it reports the peer gone.
     let before = row("clipboard-server").map_or(-1, |r| r.1);
-    let sent = lookup::<Channel, Only, _>(&ns, at, chan)
+    let sent = lookup::<Channel, Only, _>(&admin.ns, ADMIN_AT, chan)
         .is_ok_and(|second| rs_send(&second, OP_SERVICES_RESTART, 1, b"clipboard-server", Carried::new()));
     if !sent {
         return fail(b"a second admin session would not take a restart");

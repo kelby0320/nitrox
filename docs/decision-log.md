@@ -40276,3 +40276,24 @@ loosening it would weaken the Linux run.
 **CI stays on Linux**, which keeps the hard-link and kernel-host-test paths the tested ones; what holds the macOS path is
 that the demo machine runs the same gates. A second host is a cost, and it bought one thing worth
 having beyond the demo: every one of these was a place the build read the host and did not say so.
+
+## 2026-12-10 — Phase 8 Part B.2 and B.3 built: netstack, a lease on every NIC
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *Part B*;
+[`networking.md`](architecture/networking.md).
+- **`netstack`, at `/svc/net`**, owns device-mgr's new `net` class and makes each NIC an interface
+  of its own over smoltcp, each leased by its own DHCP client. `/svc/net/interfaces.tsm` says what
+  each holds. It is restarted when it exits, `always` with backoff, and is not essential.
+- **Its library holds what it decides**, host-tested: a read walked into state and frames, a stage
+  of frames to write, the `Device`, the interface and its lease, and the table. The binary moves
+  bytes, keeps time and serves resolves.
+- **`test-qemu`'s NIC checks moved onto the server**: both NICs leased, a restart leasing them
+  again within 5 s, then each link read down and back up while nothing else wakes the server.
+- **The plan's reason for the restart bound was wrong.** Its offer is not lost without the
+  take-over: the DPC passes over a dead read, and the new server asks again for a second, draining
+  what waits. The take-over matters past that second, so that is where the gate holds it.
+- **`libos::refused`**: the policy for a read refused `WouldBlock`, moved from `input-server` to
+  below both it and `netstack`, and one refused for memory asked again for as long as it lasts.
+- **Bounded, and ready first** (the review): `always` with no limit restarted a server that died
+  before its `Ready` as bring-up's, every time, and the login never came; booted, 13 restarts and
+  no login. `netstack` is restarted five times at most, and says it is ready before it takes a NIC.

@@ -1,10 +1,11 @@
 # rsproto — Devices operations (`0x0Fxx`)
 
-**Status: normative for what is built (2026-10-05).** `Arrived`, `Settled` and `Departed` are
+**Status: normative for what is built (2026-12-10).** `Arrived`, `Settled` and `Departed` are
 implemented in `userspace/device-mgr/` and encoded by `userspace/librsproto/src/devices.rs`. **Since
 Phase 6 Part C the manager follows the registry**, so an `Arrived` after `Settled` and a `Departed`
 are sent as devices come and go ([`device-manager.md`](../architecture/device-manager.md) §3a).
-`input-server` subscribes to `input` from boot on (Part B.3), and every session reads the tables at
+`input-server` subscribes to `input` from boot on (Part B.3), `netstack` to `net` (Phase 8 Part B.2,
+2026-12-10), and every session reads the tables at
 `/dev/devices` through an info-only endpoint (Part B.4). Written with administration Part B.2; see
 [`administration.md`](../planning/administration.md) § *Part B in detail* for the design and why
 each piece is shaped as it is.
@@ -20,7 +21,7 @@ the root namespace to reach its forwarding endpoint, through `service-mgr`'s reg
 | Role | Resolved as | Suffix the manager sees | Answer |
 |---|---|---|---|
 | forwarding endpoint | `/svc/devices`, bound by `service-mgr` | — | `Namespace::Resolve` |
-| class owner | `/svc/devices/<class>`, from the root namespace | `input` or `block` | a channel; receives `Arrived`, `Settled`, `Departed` |
+| class owner | `/svc/devices/<class>`, from the root namespace | `input`, `block` or `net` | a channel; receives `Arrived`, `Settled`, `Departed` |
 | directory | `/svc/devices/info` | `info` | a channel answering `File::ReadDir` |
 | table | `/svc/devices/info/<name>.tsm` | `info/<name>.tsm` | a read-only memory object: a TSM1 table |
 | info-only endpoint | `/svc/devices/info-endpoint`, asked for by `service-mgr` each time the manager comes up | `info-endpoint` | a forwarding endpoint of the manager's own — see below |
@@ -37,8 +38,11 @@ info-only endpoint is `WouldBlock` too.
 |---|---|---|
 | `input` | keyboard, mouse | `input-server`, from boot on |
 | `block` | disk, partition, RAM disk | `storage-service`, from boot on (administration Part C.5a) |
+| `net` | network | `netstack`, from boot on (Phase 8 Part B.2) |
 
-A console or a PCI function is in no class, and is only ever information.
+A console or a PCI function is in no class, and is only ever information. **A restarted owner may
+meet its predecessor's subscription**, refused `AlreadyExists` until the manager has seen the dead
+owner's channel close; `netstack` asks again for a second.
 
 ### Subscribing
 
@@ -92,10 +96,13 @@ it could bind it with no base, where `block` on the root endpoint is a subscript
 | keyboard, mouse | `input-<n>` | `/dev/input/raw/<n>` |
 | console | `console` | `/dev/console` |
 | PCI function | `pci-<bus>.<dev>.<fn>` in hex, `pci-<seg>.<bus>.<dev>.<fn>` off segment 0 | — |
+| USB device | `usb-<id>` | — |
+| network | `net-<id>` | — |
 | unknown | `dev-<id>` | — |
 
 `<n>` is the record's served index — the one the kernel resolves the path through — not a count
-within the class.
+within the class. `<id>` is the record's registry id, never reused: a USB port is reused when one
+device leaves and another arrives, and a NIC serves no path of its own.
 
 Each table has these columns. What a device does not have is `Null`, not zero or empty: a
 keyboard has no size, which is different from a size of nothing.
@@ -103,7 +110,7 @@ keyboard has no size, which is different from a size of nothing.
 | Column | Type | Value |
 |---|---|---|
 | `name` | String | as above |
-| `kind` | String | `disk`, `partition`, `ramdisk`, `keyboard`, `mouse`, `console`, `pci`, `unknown` |
+| `kind` | String | `disk`, `partition`, `ramdisk`, `keyboard`, `mouse`, `console`, `pci`, `usb`, `network`, `unknown` |
 | `path` | String, nullable | as above |
 | `size` | Int, nullable | bytes, a block device's |
 | `description` | String, nullable | a disk's model and serial, a partition's label, a RAM disk's module and path; a PCI function's `vendor:device class cc.ss.pi` |
