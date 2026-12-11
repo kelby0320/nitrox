@@ -628,7 +628,8 @@ Measured on `main` at `7d9c4d4f`:
 
 - **`libnet`**, a client library over `libos`: `connect`, `listen`, `udp`, `lookup` and `ping`,
   the codecs in `librsproto::net`. Part D builds `std::net` on it, so it is written to join the six
-  crates `std` depends on: `libos` and below, no external crate.
+  crates `std` depends on: `libos` and below, no external crate. **Built with C.1**, so the gate's
+  sockets are a program's (decision log, 2026-12-11).
 - **A session's `/dev/net`**: netstack derives a `session-endpoint` (`service-mgr`'s `DERIVED`),
   which answers everything but `tcp-listen`, `udp-bind` and `session-endpoint` itself, `NotFound`.
   `libsession` binds it in every session and application. That makes 13 routes in a release image

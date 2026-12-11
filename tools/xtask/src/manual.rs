@@ -35,6 +35,7 @@ pub(crate) const STAGED_SPECS: &[(&str, u8, &str)] = &[
     ("rsproto-input-ops.md", 7, "rsproto-input"),
     ("rsproto-log-ops.md", 7, "rsproto-log"),
     ("rsproto-namespace-ops.md", 7, "rsproto-namespace"),
+    ("rsproto-net-ops.md", 7, "rsproto-net"),
     ("rsproto-services-ops.md", 7, "rsproto-services"),
     ("rsproto-storage-ops.md", 7, "rsproto-storage"),
     ("rsproto-surface-ops.md", 7, "rsproto-surface"),

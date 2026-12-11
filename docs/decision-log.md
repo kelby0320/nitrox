@@ -40318,3 +40318,26 @@ having beyond the demo: every one of these was a place the build read the host a
 - **The resolver is ours**, over a smoltcp UDP socket: CNAME chains, a TCP retry for a truncated
   answer, a cache by TTL, and a server named for a lookup, which the gate needs as QEMU's own DNS
   forwards to the host's.
+
+## 2026-12-11 — Phase 8 Part C.1 built: the protocol, and the server's sockets
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md); [`networking.md`](architecture/networking.md) §7.
+What the detail left to the build:
+- **`libnet` is built with C.1**, not C.3: the gate's sockets are then a program's, and boot-probe
+  has no client of its own to retire. A request a deadline cut short stays held at the server, so
+  `libnet` waits for that reply again rather than asking anew, which the server would refuse
+  `OUTSTANDING`, and keeps a reply that comes while it awaits another.
+- **An answer is offered until it is sent.** `netstack::sockets` offers each held request's answer
+  every pass and changes nothing until the binary says it was sent: bytes taken or queued, a
+  datagram taken or sent, a channel made. A failed send is offered again.
+- **A `Clone` at the cap is refused `TOO_MANY`; an `Accept` waits.** A clone is asked for now, and
+  a connection waiting in the backlog is the peer's to give up on.
+- **A closed connection lingers** with its FIN for 10 s, then is aborted; at most as many linger as
+  there are channels, and one past that is aborted at once, so closes cannot hold memory without
+  bound.
+- **TCP and UDP share the ephemeral ports**, one generator, `/dev/entropy`'s seed stirred by each
+  NIC's.
+- **Keep-alive sets a timeout of three intervals**, as smoltcp's keep-alive alone ends nothing.
+- **The gate's host side is `xtask`'s**: an echo server on `127.0.0.1:47007`, `47009` checked
+  closed, and `47080` forwarded to the guest's `8080`, connected to when boot-probe asks on the
+  serial line. A ping is a host test, as whether QEMU's network answers one is the host's to allow.

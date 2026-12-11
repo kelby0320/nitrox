@@ -20,6 +20,7 @@ pub mod file;
 pub mod log;
 pub mod meta;
 pub mod namespace;
+pub mod net;
 pub mod path;
 #[cfg(feature = "io")]
 pub mod server;

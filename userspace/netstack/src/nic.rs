@@ -96,6 +96,11 @@ impl Nic {
         self.state
     }
 
+    /// Its interface and the sockets on it.
+    pub fn parts(&mut self) -> (&mut Interface, &mut SocketSet<'static>) {
+        (&mut self.iface, &mut self.sockets)
+    }
+
     /// Its lease.
     pub fn lease(&self) -> Option<&Lease> {
         self.lease.as_ref()
@@ -180,6 +185,11 @@ impl Nic {
             news.push(News::Leased);
         }
         self.lease = Some(lease);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lease_for_test(&mut self, address: Ipv4Cidr, router: Option<Ipv4Address>) {
+        self.apply(address, router, &[], &mut Vec::new());
     }
 
     fn drop_lease(&mut self, news: &mut Vec<News>) {

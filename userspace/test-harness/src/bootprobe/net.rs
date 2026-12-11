@@ -85,7 +85,7 @@ pub(super) fn net_test(root: Root<'_>) -> bool {
             ok = false;
         }
     }
-    ok
+    ok & super::sockets::sockets_test(root)
 }
 
 /// An interface's row in `/svc/net/interfaces.tsm`.

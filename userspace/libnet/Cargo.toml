@@ -1,0 +1,19 @@
+[package]
+name = "libnet"
+version = "0.1.0"
+edition = "2024"
+
+# `libnet` — sockets, as `netstack` serves them (docs/spec/rsproto-net-ops.md): a channel each,
+# looked up by path. Written to join the crates `std` depends on, for `std::net`: `libos` and
+# `librsproto`, and no external crate.
+[dependencies]
+libkern = { path = "../libkern" }
+libos = { path = "../libos" }
+librsproto = { path = "../librsproto" }
+
+[dev-dependencies]
+libos = { path = "../libos", features = ["mock"] }
+
+[lib]
+name = "libnet"
+path = "src/lib.rs"

@@ -35,6 +35,8 @@ liblog = { path = "../liblog" }
 libsession = { path = "../libsession" }
 # The rule for a home, held to the kernel's by binding one.
 libusers = { path = "../libusers" }
+# Sockets, through netstack's endpoint, as a program holds them.
+libnet = { path = "../libnet" }
 
 [[bin]]
 name = "test-harness"
