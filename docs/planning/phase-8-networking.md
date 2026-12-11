@@ -381,7 +381,8 @@ Measured on `main` at `6f3f85bb`, and in smoltcp's source at its `v0.14.0` tag:
   - **each pass** harvests what completed, polls each interface, applies DHCP's events, arms the
     reads, and only then writes what was staged. So an answer comes to a read already parked,
     through the NIC's interrupt, as boot-probe's exchanges taught (A.2 to A.4);
-  - **four NICs take 11 of the set's 32**. Part C says how its clients are waited on beyond that.
+  - **four NICs take 11 of the set's 32**. Part C caps its sockets at what is left, and
+    `TODO(server-fanout)` is what would wait beyond it.
 - **A refused first read** (`WouldBlock`, a dead server's read parked for a moment) is asked again
   every 10 ms for a second, then the refusal is said once, as `input-server` does.
 - **What a person or a test reads**: `/svc/net/interfaces.tsm`, a TSM1 table with a row for each
@@ -501,14 +502,25 @@ Measured on `main` at `7d9c4d4f`:
   - A receive buffer must stay at most 65,535 bytes, as #1227 is not patched (B.1).
 - **Each NIC is an interface of its own**, with its own socket set.
 - **The server's wait set holds 32**: its endpoint, control channel and subscription, and a read
-  and a write for each of up to four NICs, 11, so 21 are left.
+  and a write for each of up to four NICs, 11, so 21 are left. **A server that mints an endpoint
+  keeps its end in the set too**, as the storage service and the device manager count theirs, and
+  refuses minting on a minted one.
   - Escaping the limit is `TODO(server-fanout)`, a readiness mechanism in the kernel: one wait
     slot for any number of channels.
   - Its trigger is a server that needs more than about 31 clients at once.
 - **A lookup is asynchronous**: a resolve a server is forwarded is answered whenever the server
   replies, with no deadline, so a server must answer every one.
-- **An IPC message is 4 KiB with up to 8 handles**: 4,008 bytes of payload, less the RS header.
-- **An error reply carries a `KError`, a `server_code` and a message.**
+  - **The kernel holds at most 8 forwarded lookups at once for each endpoint** (`US_PENDING_MAX`),
+    and refuses a ninth `WouldBlock`. netstack's endpoint ring is 4 deep, served one message a pass.
+  - **A lookup refused reaches its caller as a `KError` alone**: the kernel reads no `server_code`
+    and no message of a resolve's error reply.
+  - **A lookup's suffix is at most 256 bytes** (`LOOKUP_SUFFIX_MAX`).
+- **An IPC message is 4 KiB with up to 8 handles**: an RS body is at most 3,980 bytes
+  (`RS_MAX_BODY`).
+- **An error reply carries a `KError`, a `server_code` and a message**, all of which a client reads
+  when the reply comes on a channel of its own.
+- **`service-mgr` derives an endpoint once, waiting 5 s** (`DERIVE_TIMEOUT_NS`), and does not ask
+  again. netstack answers no resolve until it has subscribed and settled its NICs.
 - **`service-mgr` routes 14 endpoints**: a release image uses 12, its 10 servers and 2 derived
   endpoints, and a test image 13.
 - **A session binds a fixed set of endpoints** (`libsession::Members`), and a view adds by named
@@ -530,8 +542,8 @@ Measured on `main` at `7d9c4d4f`:
 
   | Path | Answers | Endpoint |
   |---|---|---|
-  | `tcp/<address>:<port>` | a connection, once its handshake completes | both |
-  | `tcp-listen/<port>` | a listener | full |
+  | `tcp/<address>:<port>` | a connection's channel, at once, its handshake's outcome on it | both |
+  | `tcp-listen/<port>` | a listener's channel | full |
   | `udp` | a UDP socket on a port the server picks | both |
   | `udp/<address>:<port>` | one with a default peer | both |
   | `udp-bind/<port>` | one on a port the caller picks | full |
@@ -540,38 +552,59 @@ Measured on `main` at `7d9c4d4f`:
   | `dns-via/<address>:<port>/<name>.tsm` | the same, by one server | both |
   | `interfaces.tsm` | the interfaces, as now | both |
 
-- **A connection's lookup** is answered once the handshake completes. It is refused `NotFound` at
-  once when no interface reaches the address, and `TimedOut` after 30 s. A reset is refused with
-  the server code `REFUSED`.
+- **A socket's lookup is answered at once with its channel, and none is held.** The kernel keeps 8
+  lookups at a time for each endpoint, so a connect held for its handshake would let one program's
+  stalled connects refuse every other lookup on the endpoint, every session's.
+  - **Its first message is its outcome**, sent unasked: `Ready`, with its local and peer
+    addresses, once a connection's handshake completes or a listener or a UDP socket is bound; or
+    `Failed`, with a `KError` and a server code, the server's end then closed.
+  - A connection fails `UNREACHABLE` at once when no interface reaches its address, `REFUSED` on a
+    reset, and `TimedOut` after 30 s. A `tcp-listen` or `udp-bind` fails `ADDR_IN_USE`.
+  - **So the server codes travel on the socket's own channel**, whose replies a client reads whole.
+  - A socket past the cap is answered with a channel carrying `Failed`, `TOO_MANY`, its end closed
+    at once, so it takes no wait slot.
+- **The endpoint is served whole each pass**, its ring 32 deep.
 - **A connection's channel**:
-  - `Read`, with a count of at most 4,000, held until bytes arrive or the peer ends; an empty
-    answer is the end.
-  - `Write`, answered with how many bytes smoltcp took, and **held while none fit: the window the
-    server keeps**, so a slow reader holds its sender back.
+  - `Read`, with a count of at most 3,968 bytes, a reply's body less its own fields, held until
+    bytes arrive or the peer ends; an empty answer is the end. **The server peeks, sends, and only
+    then takes what it sent out of smoltcp**, so a reply that fails to send loses no bytes.
+  - `Write`, of at most 3,968 bytes, answered with how many smoltcp took, and **held while none
+    fit: the window the server keeps**, so a slow reader holds its sender back.
   - `Shutdown`, of the write half, sends a FIN.
   - `Info`: the local and peer addresses, and the state.
   - `SetOption`: no-delay and keep-alive.
+  - `Clone`, answered with a second channel to the same socket, a second wait slot: how a second
+    holder gets one, as a channel's rights carry no `DUPLICATE`.
   - **Closing the handle closes the connection**: a FIN after what is queued, then an abort if
     it is not acknowledged within 10 s.
-  - One `Read` and one `Write` are outstanding at a time.
+  - One `Read` and one `Write` are outstanding on a channel at a time, each reply carrying its
+    request's id.
 - **A listener's channel**: `Accept`, held until a connection is established, answered with that
   connection's channel. It listens on every leased interface, with four listening smoltcp sockets
-  on each as its backlog.
+  on each as its backlog. At the cap an `Accept` waits, its connection kept in the backlog until a
+  slot frees.
 - **A UDP socket's channel**: `SendTo` and `RecvFrom` (held), each with a datagram and its peer,
   and `Send` and `Recv` for one with a default peer. A datagram is at most 1,472 bytes.
 - **A ping channel**: `Echo`, with a sequence number and a payload, answered with the round trip,
   or `TimedOut` after 5 s.
-- **Rights**: a socket's channel carries `SEND`, `RECV`, `WAIT`, `TRANSFER` and `DUPLICATE`, so a
-  process can hand one to another, as it can any capability.
-- **Errors**: a `KError` and a `server_code`: `REFUSED`, `RESET`, `UNREACHABLE`, `ADDR_IN_USE`,
-  `NAME_NOT_FOUND` (with `NotFound`) and `TOO_MANY` (with `WouldBlock`).
+- **Rights**: a socket's channel carries `SEND`, `RECV`, `WAIT` and `TRANSFER`, so a process can hand
+  one to another, as it can any capability. Not `DUPLICATE`: two holders of one channel would take
+  each other's replies, so a second holder asks for its own, `Clone`.
+- **Errors**: on a socket's channel, a `KError` and a server code: `REFUSED`, `RESET`,
+  `UNREACHABLE`, `ADDR_IN_USE` and `TOO_MANY`. A name's lookup is refused by its `KError` alone:
+  `NotFound` for a name that does not exist, and `TimedOut` when no server answers.
 - **Ports**: an ephemeral one is chosen at random from 49,152 to 65,535, from the server's own
   generator, skipping those in use.
 - **Interfaces**: a connection or a datagram leaves by the first leased interface whose subnet
   holds its destination, else by the first with a default route.
-- **The cap**: at most **21 sockets**, the wait set's 32 less 11. One past it is refused
-  `WouldBlock`, `TOO_MANY`. `TODO(server-fanout)`'s trigger moves to Phase 9's browser: the
-  protocol does not change when it lands, only how the server waits.
+- **The cap**: at most **20 socket channels**, the wait set's 32 less 3 for the endpoint, control
+  channel and subscription, 8 for four NICs, and 1 for the session endpoint's end (C.3).
+  - A slot is free once the server has read its channel's close, so an open straight after a close
+    may meet `TOO_MANY`.
+  - **Every addition to the wait set is held to that budget at compile time**: a channel the set
+    has no room for would never be woken, and its client would wait for good.
+  - `TODO(server-fanout)`'s trigger moves to Phase 9's browser: the protocol does not change when
+    it lands, only how the server waits.
 - **Buffers**: 32 KiB each way for a TCP connection, under #1227's bound, and 16 KiB for a UDP
   socket.
 
@@ -583,7 +616,12 @@ Measured on `main` at `7d9c4d4f`:
   - a retry over TCP when an answer is truncated;
   - a cache of 64 names, each kept for its TTL.
 - **An answer is a TSM1 table**: `name`, `address` and `ttl`, a row for each address. A name that
-  does not exist is refused `NotFound`, `NAME_NOT_FOUND`.
+  does not exist is refused `NotFound`, and one no server answered for, `TimedOut`.
+- **A name's lookup is held while it is resolved**, at most about 6 s, so **at most six are held at
+  once on an endpoint**, a seventh refused `WouldBlock`: of the kernel's 8 places, two stay for
+  sockets' and tables' lookups, which are answered at once.
+- **A name in a path is at most 248 characters**, `dns/` and `.tsm` within the kernel's 256, and
+  fewer under `dns-via`. `libnet` refuses a longer one before the kernel does, saying why.
 - **`dns-via`** asks one server, for a person checking one and for the gate.
 
 ### C.3 Native clients
@@ -592,11 +630,14 @@ Measured on `main` at `7d9c4d4f`:
   the codecs in `librsproto::net`. Part D builds `std::net` on it, so it is written to join the six
   crates `std` depends on: `libos` and below, no external crate.
 - **A session's `/dev/net`**: netstack derives a `session-endpoint` (`service-mgr`'s `DERIVED`),
-  which answers everything but `tcp-listen` and `udp-bind`, `NotFound`. `libsession` binds it in
-  every session and application. That makes 13 routes in a release image and 14, all of them, in a
-  test image.
-- **A view grant, `net-listen`**: the full endpoint, bound at `/dev/net` in the view, so
-  `with admin connect --listen 8080` serves.
+  which answers everything but `tcp-listen`, `udp-bind` and `session-endpoint` itself, `NotFound`.
+  `libsession` binds it in every session and application. That makes 13 routes in a release image
+  and 14, all of them, in a test image.
+  - **netstack serves its endpoint from its `Ready`**, and subscribes and settles its NICs within
+    its loop, so `service-mgr`'s 5 s wait for the session endpoint never meets the NICs'.
+  - One is minted at a time; a second is refused `WouldBlock`.
+- **A view grant, `net-listen`**: the root's route to the full endpoint, bound at `/dev/net` in the
+  view, so `with admin connect --listen 8080` serves. Nothing is minted for it.
 - **Commands**, in coreutils, each with its manual page:
   - `net`: the interfaces, as a table;
   - `lookup NAME`: its addresses, as a table;
@@ -604,7 +645,7 @@ Measured on `main` at `7d9c4d4f`:
   - `connect HOST:PORT`: the pipe's bytes to a connection and its bytes back; `--listen PORT`
     serves one.
 - **Docs**: `rsproto-net-ops.md`; `networking.md`'s sockets and names; the session's `/dev/net` and <!-- check-docs: allow-missing -->
-  the grant in their architecture docs; `TODO(server-fanout)`'s trigger.
+  the grant in their architecture docs.
 
 ### The gate
 
@@ -612,24 +653,34 @@ Measured on `main` at `7d9c4d4f`:
   - a TCP echo server on `127.0.0.1`;
   - a DNS server on `127.0.0.1`, answering one name;
   - `hostfwd` of a host port to a guest port.
-  The ports are fixed, and a port already taken fails the gate saying so.
+  The ports are fixed, as no two gates run at once and CI runs each group on a machine of its own;
+  a port already taken fails the gate saying so.
 - **boot-probe**, on the root endpoint:
   - **connects** to the echo server at `10.0.2.2`, writes 256 KiB and reads it back: past one
     message and past a window;
   - **listens**, asks xtask on the serial line to connect, and exchanges bytes both ways;
   - **resolves** the gate's name through `dns-via`, and a name the server does not have,
     `NotFound`;
-  - is **refused** a connection to a port nothing listens on, `REFUSED`;
-  - meets the **cap**: a 22nd socket refused `WouldBlock`;
-  - and through a **session's endpoint**, is refused `tcp-listen`.
+  - **connects** to a port nothing listens on, and is told `Failed`, `REFUSED`, on the channel;
+  - meets the **cap**: a 21st socket told `Failed`, `TOO_MANY`;
+  - through a **session's endpoint**, is refused `tcp-listen`;
+  - and **after Part B's restart of netstack**, reaches a session's `/dev/net` again, its endpoint
+    derived anew.
 - **`test-interactive`**: `net` and `lookup` at the prompt, the lookup through the lease's server
   answered or refused as the host's network allows.
-- **A ping of the gateway**, if both CI's QEMU and the local one answer one; else a host test only.
-- **Host tests**: the protocol's codecs; paths parsed; ports chosen; the interface chosen; the
-  resolver against crafted answers, truncation, CNAME loops and the cache; the cap.
+- **A ping is a host test**: whether QEMU's user network answers one is the host's to allow, so no
+  gate depends on it.
+- **Host tests**: the protocol's codecs; paths parsed; ports chosen; the interface chosen; a reply's
+  bytes taken from smoltcp only once sent; the resolver against crafted answers, truncation, CNAME
+  loops and the cache; the cap.
 
-Each check is controlled against its mutation: the window not held, the listener's backlog not
-re-armed, the session endpoint answering `tcp-listen`, the resolver's cache never expiring.
+Each check is controlled against its mutation:
+- the window not held, and the bytes taken before their reply is sent;
+- the listener's backlog not re-armed;
+- the session endpoint answering `tcp-listen`, and not minted again after a restart;
+- the cap's refusal answered as another failure, and a reset answered `TimedOut`;
+- the resolver's CNAME bound removed, its truncation retry removed, and its cache never expiring;
+- an ephemeral port in use chosen again, and a connection always leaving by the first interface.
 
 ## Part D — `std::net`
 

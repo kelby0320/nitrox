@@ -40302,13 +40302,17 @@ having beyond the demo: every one of these was a place the build read the host a
 
 [`phase-8-networking.md`](planning/phase-8-networking.md) § *Part C*. The maintainer's calls:
 - **A socket is its own channel**, a capability a process can hold, hand on or close, **capped at
-  the server's wait set for now**: 21 sockets, the 32 less what the server and four NICs take.
+  the server's wait set for now**: 20 sockets, the 32 less what the server, four NICs and its
+  session endpoint take.
   `TODO(server-fanout)`, the kernel's readiness mechanism, is what lifts the cap, and its trigger
   moves to Phase 9's browser; the protocol does not change when it lands. A socket numbered within
   a per-process session would fit the limit, and would not be a capability.
 - **Sockets and names are paths** under netstack's endpoint: a lookup of `tcp/<address>:<port>`
   connects, `tcp-listen/<port>` listens, and `dns/<name>.tsm` is a TSM1 table of addresses, so
   `open` reads a name in the shell. Lookups were already asynchronous operations returning handles.
+  **A socket's lookup is answered at once with its channel**, its outcome the channel's first
+  message: the kernel passes a lookup's refusal on as a `KError` alone, and holds 8 lookups at a
+  time for an endpoint, which connects held through their handshakes would take (the review).
 - **A session connects out; listening is a grant**: a session's `/dev/net` is a derived endpoint
   that refuses `tcp-listen` and `udp-bind`, and the view grant `net-listen` binds the full one.
 - **The resolver is ours**, over a smoltcp UDP socket: CNAME chains, a TCP retry for a truncated
