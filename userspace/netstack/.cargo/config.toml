@@ -1,0 +1,4 @@
+# Built for `x86_64-unknown-nitrox`, the spec one directory up, relative to the build's cwd, which
+# xtask sets to this crate. The spec carries the link: its script, static and non-PIE.
+[build]
+target = "../x86_64-unknown-nitrox.json"

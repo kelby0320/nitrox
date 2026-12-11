@@ -113,7 +113,7 @@ impl Link {
     }
 }
 
-fn frame(dst: EthernetAddress, kind: EthernetProtocol, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(dst: EthernetAddress, kind: EthernetProtocol, payload: &[u8]) -> Vec<u8> {
     let mut bytes = std::vec![0u8; 14 + payload.len()];
     let mut eth = EthernetFrame::new_unchecked(&mut bytes[..]);
     eth.set_src_addr(PEER_MAC);

@@ -3,10 +3,15 @@ name = "netstack"
 version = "0.1.0"
 edition = "2024"
 
+[dependencies]
+libkern = { path = "../libkern" }
+libheap = { path = "../libheap" }
+libos = { path = "../libos" }
+librsproto = { path = "../librsproto", features = ["io"] }
+libstream = { path = "../libstream" }
 # Vendored in `third_party/smoltcp/` with our fixes, through the workspace's `[patch.crates-io]`.
 # No `std` and no `log`; pings answered by the interface, and Reno, as nothing else controls
 # congestion without `std`.
-[dependencies]
 smoltcp = { version = "0.14.0", default-features = false, features = [
     "alloc",
     "medium-ethernet",
@@ -20,6 +25,12 @@ smoltcp = { version = "0.14.0", default-features = false, features = [
     "socket-icmp",
 ] }
 
+# A library + binary split, like `input-server`'s: the library holds everything the server decides
+# with, host-tested, and the binary its syscalls.
 [lib]
 name = "netstack"
 path = "src/lib.rs"
+
+[[bin]]
+name = "netstack"
+path = "src/main.rs"

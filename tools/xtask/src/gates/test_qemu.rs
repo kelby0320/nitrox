@@ -271,8 +271,8 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     &["pci 00:1f.2 8086:2922 class 01.06.01 pin 1 caps msi64"],
     &["drivers: 00:1f.2 claimed by ahci, MSI vec "],
     // The two NICs [`gate_nics`] gives the machine: the 82574L over MSI, the 82540EM over INTx,
-    // each published, each reaching QEMU's network from boot-probe, and each link taken down and
-    // brought back, which only an interrupt's DPC reports.
+    // each published, each leased by `netstack` from QEMU's network, both taken over by a restart,
+    // and then each link taken down and brought back, which only an interrupt's DPC reports.
     &["pci 00:02.0 8086:10d3 class 02.00.00 pin 1 caps msi64"],
     &["drivers: 00:02.0 claimed by e1000, MSI vec "],
     &["e1000: 00:02.0 52:54:00:4e:58:01, link up 1000 Mbit/s full duplex"],
@@ -280,10 +280,18 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     &["drivers: 00:04.0 claimed by e1000, INTx GSI "],
     &["e1000: 00:04.0 52:54:00:4e:58:02, link up "],
     &[
-        "boot-probe: net: 52:54:00:4e:58:01 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over, its link goes down and comes back ok",
+        "boot-probe: net: 52:54:00:4e:58:01 answers its state, and is leased 10.0.2.15/24 through 10.0.2.2 with DNS 10.0.2.3 ok",
     ],
     &[
-        "boot-probe: net: 52:54:00:4e:58:02 answers its state, 10.0.2.2 answers its ARP, 10.0.2.15 is offered, a dead read is taken over, its link goes down and comes back ok",
+        "boot-probe: net: 52:54:00:4e:58:01's link goes down, read with nothing else waking the server, and comes back leased ok",
+    ],
+    &["netstack: net-", " 52:54:00:4e:58:01 driven, link up, 1000 Mbit/s full duplex"],
+    &["boot-probe: net: a restart of netstack is counted once, and both NICs are leased again within 5 s, in "],
+    &[
+        "boot-probe: net: 52:54:00:4e:58:02 answers its state, and is leased 10.0.2.15/24 through 10.0.2.2 with DNS 10.0.2.3 ok",
+    ],
+    &[
+        "boot-probe: net: 52:54:00:4e:58:02's link goes down, read with nothing else waking the server, and comes back leased ok",
     ],
     // Every device vector the i8042 asks for is had: a pool run dry would leave a port polled.
     &["ps2: ", " armed (kbd vec0x", ", aux vec0x"],

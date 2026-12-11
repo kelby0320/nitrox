@@ -1,0 +1,234 @@
+//! **One NIC, an interface of its own**: its port, its smoltcp `Interface` and sockets, its DHCP
+//! client, and the lease that client holds.
+
+use alloc::vec::Vec;
+use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
+use smoltcp::socket::dhcpv4;
+use smoltcp::time::{Duration, Instant};
+use smoltcp::wire::{
+    DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, HardwareAddress, IpCidr,
+    IpProtocol, Ipv4Address, Ipv4Cidr, Ipv4Packet, UdpPacket,
+};
+
+use crate::port::Port;
+use crate::records::State;
+
+/// The most DNS servers a lease keeps.
+pub const DNS_MAX: usize = 3;
+
+/// An address leased, and what came with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lease {
+    /// The address and its subnet.
+    pub address: Ipv4Cidr,
+    /// The default route's router, if the lease named one this server would route through.
+    pub router: Option<Ipv4Address>,
+    /// Its DNS servers, kept for name lookups.
+    pub dns: Vec<Ipv4Address>,
+    /// When it ends, by the last acknowledgement read; `None` if that said nothing.
+    pub ends: Option<Instant>,
+}
+
+/// Where an interface is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Its link is down.
+    Down,
+    /// Its link is up, and it holds no lease.
+    Discovering,
+    /// It holds a lease.
+    Leased,
+}
+
+impl Phase {
+    /// Its word in the table.
+    pub fn word(self) -> &'static str {
+        match self {
+            Phase::Down => "down",
+            Phase::Discovering => "discovering",
+            Phase::Leased => "leased",
+        }
+    }
+}
+
+/// What a pass did that is worth saying.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    /// The link changed, or bounced, to this state.
+    Link(State),
+    /// A lease was taken, or changed.
+    Leased,
+    /// The lease was lost.
+    Lost,
+    /// A lease named a router not unicast or off its subnet, so no default route.
+    RouterRefused(Ipv4Address),
+}
+
+/// One NIC's interface.
+pub struct Nic {
+    /// Its frames in and out.
+    pub port: Port,
+    iface: Interface,
+    sockets: SocketSet<'static>,
+    dhcp: SocketHandle,
+    state: State,
+    lease: Option<Lease>,
+    /// The lease time the last acknowledgement to this NIC gave, and when it was read: smoltcp
+    /// keeps its own to itself.
+    acked: Option<(Instant, u32)>,
+}
+
+impl Nic {
+    /// An interface for the NIC `state` describes, `seed` its own: two given one would draw the
+    /// same sequence numbers and transaction ids.
+    pub fn new(state: State, seed: u64, now: Instant) -> Nic {
+        let mut port = Port::new();
+        let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(state.mac)));
+        config.random_seed = seed;
+        let iface = Interface::new(config, &mut port, now);
+        let mut sockets = SocketSet::new(Vec::new());
+        let dhcp = sockets.add(dhcpv4::Socket::new());
+        Nic { port, iface, sockets, dhcp, state, lease: None, acked: None }
+    }
+
+    /// Its state, as the NIC last said.
+    pub fn state(&self) -> State {
+        self.state
+    }
+
+    /// Its lease.
+    pub fn lease(&self) -> Option<&Lease> {
+        self.lease.as_ref()
+    }
+
+    /// Where it is.
+    pub fn phase(&self) -> Phase {
+        match (self.state.link, &self.lease) {
+            (false, _) => Phase::Down,
+            (true, None) => Phase::Discovering,
+            (true, Some(_)) => Phase::Leased,
+        }
+    }
+
+    /// **One pass**: the state the last read brought applied, its frames handed to smoltcp, and the
+    /// DHCP client's news applied. A link down polls nothing, and its frames are dropped so the
+    /// next read, which brings the link back, is armed.
+    pub fn poll(&mut self, now: Instant, news: &mut Vec<News>) {
+        if let Some(s) = self.port.take_state() {
+            self.set_state(s, news);
+        }
+        if !self.state.link {
+            self.port.discard();
+            return;
+        }
+        self.read_acks(now);
+        self.iface.poll(now, &mut self.port, &mut self.sockets);
+        let event = match self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).poll() {
+            Some(dhcpv4::Event::Configured(c)) => Some((c.address, c.router, c.dns_servers.clone())),
+            Some(dhcpv4::Event::Deconfigured) => None,
+            None => return self.renewed(),
+        };
+        match event {
+            Some((address, router, dns)) => self.apply(address, router, &dns, news),
+            None => self.drop_lease(news),
+        }
+    }
+
+    /// When it must be polled next, `None` while its link is down.
+    pub fn poll_at(&mut self, now: Instant) -> Option<Instant> {
+        self.state.link.then(|| self.iface.poll_at(now, &self.sockets)).flatten()
+    }
+
+    /// **A state read**: a link down or a count of changes moved drops the lease and starts the DHCP
+    /// client again, as the network beyond a bounce may be another.
+    fn set_state(&mut self, s: State, news: &mut Vec<News>) {
+        let was = core::mem::replace(&mut self.state, s);
+        let bounced = s.changes != was.changes;
+        if s.link != was.link || bounced {
+            news.push(News::Link(s));
+        }
+        if bounced || !s.link {
+            self.drop_lease(news);
+            self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).reset();
+        }
+    }
+
+    fn apply(&mut self, address: Ipv4Cidr, router: Option<Ipv4Address>, dns: &[Ipv4Address], news: &mut Vec<News>) {
+        self.iface.update_ip_addrs(|addrs| {
+            addrs.clear();
+            let _ = addrs.push(IpCidr::Ipv4(address));
+        });
+        let routes = self.iface.routes_mut();
+        let router = match router {
+            Some(r) if unicast(r) && address.contains_addr(&r) && r != address.address() => {
+                let _ = routes.add_default_ipv4_route(r);
+                Some(r)
+            }
+            other => {
+                routes.remove_default_ipv4_route();
+                if let Some(r) = other {
+                    news.push(News::RouterRefused(r));
+                }
+                None
+            }
+        };
+        let dns = dns.iter().copied().take(DNS_MAX).collect();
+        let ends = self.ends();
+        let lease = Lease { address, router, dns, ends };
+        if self.lease.as_ref() != Some(&lease) {
+            news.push(News::Leased);
+        }
+        self.lease = Some(lease);
+    }
+
+    fn drop_lease(&mut self, news: &mut Vec<News>) {
+        if self.lease.take().is_some() {
+            news.push(News::Lost);
+        }
+        self.acked = None;
+        self.iface.update_ip_addrs(|addrs| addrs.clear());
+        self.iface.routes_mut().remove_default_ipv4_route();
+    }
+
+    /// A renewal that changed nothing says nothing, so the lease's end is moved here.
+    fn renewed(&mut self) {
+        let ends = self.ends();
+        if let Some(lease) = self.lease.as_mut() {
+            lease.ends = ends.or(lease.ends);
+        }
+    }
+
+    fn ends(&self) -> Option<Instant> {
+        self.acked.map(|(at, secs)| at + Duration::from_secs(u64::from(secs)))
+    }
+
+    /// Note the lease time of a DHCP acknowledgement to this NIC among the frames about to be handed
+    /// to smoltcp, which decides whether to take it.
+    fn read_acks(&mut self, now: Instant) {
+        let mac = EthernetAddress(self.state.mac);
+        if let Some(secs) = self.port.pending().filter_map(|f| ack_lease(f, mac)).last() {
+            self.acked = Some((now, secs));
+        }
+    }
+}
+
+/// Unicast as smoltcp has it: not broadcast, multicast or unspecified.
+fn unicast(a: Ipv4Address) -> bool {
+    !(a.is_broadcast() || a.is_multicast() || a.is_unspecified())
+}
+
+/// The lease time of `frame`, if it is a DHCP acknowledgement to `mac` that gives one.
+fn ack_lease(frame: &[u8], mac: EthernetAddress) -> Option<u32> {
+    let eth = EthernetFrame::new_checked(frame).ok()?;
+    let ip = (eth.ethertype() == EthernetProtocol::Ipv4).then(|| Ipv4Packet::new_checked(eth.payload()).ok())??;
+    let udp = (ip.next_header() == IpProtocol::Udp).then(|| UdpPacket::new_checked(ip.payload()).ok())??;
+    let dhcp = (udp.dst_port() == 68).then(|| DhcpPacket::new_checked(udp.payload()).ok())??;
+    let repr = DhcpRepr::parse(&dhcp).ok()?;
+    (repr.message_type == DhcpMessageType::Ack && repr.client_hardware_address == mac)
+        .then_some(repr.lease_duration)
+        .flatten()
+}
+
+#[cfg(test)]
+#[path = "nic_tests.rs"]
+mod tests;

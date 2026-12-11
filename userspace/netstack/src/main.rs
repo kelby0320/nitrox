@@ -1,0 +1,558 @@
+//! `netstack` — the network stack's server, at `/svc/net`.
+//!
+//! Decisions live in the library half ([`netstack`]); this file reads and writes the NICs' nodes,
+//! keeps time and serves resolves.
+//!
+//! 1. Subscribe to `/svc/devices/net`: the manager replays every NIC as an `Arrived` carrying its
+//!    node, then `Settled` (`docs/spec/rsproto-devices-ops.md`). Each NIC, queried for its MAC,
+//!    becomes an interface of its own.
+//! 2. Serve from `Settled`: `Meta::Ready` hands the supervisor the endpoint it binds at `/svc/net`.
+//! 3. One loop: a `WaitSet` of the control channel, the subscription, the endpoint, and each NIC's
+//!    read and write, with a deadline at the earliest an interface must be polled. Each pass
+//!    harvests, polls every interface, arms the reads, and only then writes what was staged, so an
+//!    answer comes to a read already parked.
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use libkern::abi::CTRL_OP_SHUTDOWN;
+use libkern::device::DeviceRecord;
+use libkern::error::KError;
+use libkern::net::{NET_IO_MAX, NET_STATE_RECORD_LEN};
+use libkern::{IO_OPCODE_QUERY, IO_OPCODE_READ, IO_OPCODE_WRITE, IoOp, MAX_WAIT_HANDLES, Rights};
+use libos::boot::Start;
+use libos::control::{self, Control};
+use libos::entropy::Source;
+use libos::log::{self, Line};
+use libos::refused::{self, Next, Refusals, Submit};
+use libos::{
+    Channel, Deadline, Handle, MapReadWrite, Mapping, Memory, Msg, Namespace, NsReadOnly, Only, Op, ReadWrite,
+    Resource, Signalled, WaitSet, block_on, time,
+};
+use librsproto::namespace::parse_resolve_request;
+use librsproto::server;
+use librsproto::{OP_NS_RESOLVE, decode};
+use netstack::devices::{Notice, notice};
+use netstack::nic::{News, Nic};
+use netstack::records::State;
+use netstack::table;
+use smoltcp::time::Instant;
+
+#[global_allocator]
+static ALLOC: libheap::Heap = libheap::Heap;
+
+type Endpoint = Handle<Channel, Only>;
+type Node = Handle<Resource, ReadWrite>;
+type Buffer = Handle<Memory, MapReadWrite>;
+
+/// Where the device manager hands over NICs: resolving it is the subscription.
+const SUBSCRIPTION: &str = "/svc/devices/net";
+/// A predecessor's subscription may outlive it a moment, so a refusal `AlreadyExists` is asked
+/// again, this often, for this long.
+const SUBSCRIBE_RETRY_NS: u64 = 10_000_000;
+const SUBSCRIBE_WINDOW_NS: u64 = 1_000_000_000;
+const SETTLE_TIMEOUT_NS: u64 = 5_000_000_000;
+/// How long a NIC's query, answered at once, is waited for.
+const QUERY_NS: u64 = 1_000_000_000;
+/// A write refused at submission, for memory or beside a dead server's, is asked again after this.
+const WRITE_RETRY_NS: u64 = 10_000_000;
+const CONTROL_QUEUE_DEPTH: u32 = 4;
+/// The NICs driven at once: two operations each, beside the endpoint, the control channel and the
+/// subscription.
+const MAX_NICS: usize = 4;
+const _: () = assert!(3 + 2 * MAX_NICS <= MAX_WAIT_HANDLES);
+/// The one file `/svc/net` serves.
+const TABLE: &[u8] = b"interfaces.tsm";
+
+fn now_ns() -> u64 {
+    time::now().unwrap_or(0)
+}
+
+fn instant(ns: u64) -> Instant {
+    Instant::from_micros((ns / 1000) as i64)
+}
+
+/// A buffer for a NIC's reads or writes, and its mapping.
+struct Io {
+    mem: Buffer,
+    map: Mapping<MapReadWrite>,
+}
+
+impl Io {
+    fn new() -> Option<Io> {
+        let mem = Buffer::create(NET_IO_MAX).ok()?;
+        let map = mem.map(NET_IO_MAX).ok()?;
+        Some(Io { mem, map })
+    }
+
+    fn io(&self, opcode: u32, length: usize) -> IoOp {
+        IoOp { opcode, flags: 0, buffer: self.mem.raw().0, buf_offset: 0, offset: 0, length: length as u64 }
+    }
+
+    /// **Stop waiting on `op`, giving it this buffer**: a NIC's read may never complete, and a
+    /// write may wait on a ring a link down never drains, so a drop, which waits, would hang.
+    fn abandon(self, op: Option<Op>) {
+        drop(self.map);
+        match op {
+            Some(op) => op.abandon(self.mem),
+            None => drop(self.mem),
+        }
+    }
+}
+
+/// One NIC: its node, its interface, and the read and write it has out.
+struct Slot {
+    id: u32,
+    name: String,
+    node: Node,
+    nic: Nic,
+    read: Option<Op>,
+    rx: Io,
+    write: Option<Op>,
+    tx: Io,
+    refusals: Refusals,
+    /// When a write refused at submission is asked again.
+    write_at: Option<u64>,
+    /// `false` once the node has said its device has gone.
+    reading: bool,
+}
+
+impl Slot {
+    /// Let the NIC go, its operations abandoned.
+    fn retire(self) {
+        let Slot { read, rx, write, tx, .. } = self;
+        rx.abandon(read);
+        tx.abandon(write);
+    }
+
+    fn say(&self, what: &str) {
+        Line::new().s(b"netstack: ").s(self.name.as_bytes()).s(b" ").s(what.as_bytes()).end();
+    }
+
+    /// Submit a read if none is out, the last one's frames are all handed over, and its node is
+    /// still read.
+    fn arm(&mut self) {
+        if self.read.is_some() || !self.reading || !self.nic.port.drained() {
+            return;
+        }
+        let submit = match Op::submit(self.node.raw(), &self.rx.io(IO_OPCODE_READ, NET_IO_MAX)) {
+            Ok(op) => {
+                self.read = Some(op);
+                Submit::Taken
+            }
+            Err(e) if e.code() == KError::PeerClosed => Submit::PeerClosed,
+            Err(e) if e.code() == KError::WouldBlock => Submit::WouldBlock,
+            Err(_) => Submit::Failed,
+        };
+        match self.refusals.after(submit, now_ns()) {
+            Next::Closed => self.reading = false,
+            Next::GiveUp => self.say("is refused its reads; it is read only when something else wakes the server"),
+            Next::Failed => self.say("refused a read"),
+            Next::Wait | Next::Retry | Next::Quiet => {}
+        }
+    }
+
+    /// Take a completed read into the interface's port.
+    fn harvest_read(&mut self, signalled: &Signalled<MAX_WAIT_HANDLES>) {
+        let Some(done) = self.read.as_mut().and_then(|op| op.completion_in(signalled)) else { return };
+        self.read = None;
+        match done {
+            Ok(done) => {
+                let n = (done.result as usize).min(NET_IO_MAX);
+                if !self.nic.port.load(n, |buf| self.rx.map.read_into(0, buf).is_ok()) {
+                    self.say("read could not be copied out; its frames are lost");
+                }
+            }
+            Err(e) if e.code() == KError::PeerClosed => self.reading = false,
+            Err(_) => self.say("read completed with an error; its frames are lost"),
+        }
+    }
+
+    fn harvest_write(&mut self, signalled: &Signalled<MAX_WAIT_HANDLES>) {
+        let Some(done) = self.write.as_mut().and_then(|op| op.completion_in(signalled)) else { return };
+        self.write = None;
+        if done.is_err() {
+            self.say("write completed with an error; its frames are lost");
+        }
+    }
+
+    /// **Write what is staged**, if no write is out: refused for memory or beside a dead server's
+    /// write, it is asked again in [`WRITE_RETRY_NS`]; refused as malformed, it is this server's
+    /// fault, and its frames are dropped.
+    fn flush(&mut self, now: u64) {
+        let staged = self.nic.port.stage().bytes();
+        if self.write.is_some() || staged.is_empty() || self.write_at.is_some_and(|t| now < t) {
+            return;
+        }
+        if self.tx.map.write_from(0, staged).is_err() {
+            return self.say("write could not be staged");
+        }
+        self.write_at = None;
+        match Op::submit(self.node.raw(), &self.tx.io(IO_OPCODE_WRITE, staged.len())) {
+            Ok(op) => {
+                self.write = Some(op);
+                self.nic.port.clear_stage();
+            }
+            Err(e) if matches!(e.code(), KError::WouldBlock | KError::OutOfMemory) => {
+                self.write_at = Some(now.saturating_add(WRITE_RETRY_NS));
+            }
+            Err(e) if e.code() == KError::PeerClosed => self.nic.port.clear_stage(),
+            Err(_) => {
+                self.nic.port.clear_stage();
+                self.say("write was refused as malformed; its frames are dropped");
+            }
+        }
+    }
+
+    /// When this NIC must be served next, if it must: its interface's poll, unless its stage is
+    /// full, when it waits on its write; and a refused read or write asked again.
+    fn due(&mut self, now: u64) -> Option<u64> {
+        let poll = (!self.nic.port.full()).then(|| self.nic.poll_at(instant(now))).flatten();
+        let poll = poll.map(|t| (t.total_micros().max(0) as u64).saturating_mul(1000));
+        let read = self.refusals.due().then(|| now.saturating_add(refused::RETRY_NS));
+        [poll, read, self.write_at].into_iter().flatten().min()
+    }
+}
+
+/// What woke the loop.
+#[derive(Clone, Copy)]
+enum Waited {
+    Endpoint,
+    Control,
+    Subscription,
+    Read(usize),
+    Write(usize),
+}
+
+struct Server {
+    slots: [Option<Slot>; MAX_NICS],
+    subscription: Option<Endpoint>,
+    control: Option<Endpoint>,
+    entropy: Option<Source>,
+}
+
+impl Server {
+    /// **A NIC handed over**: queried for its state, seeded, and made an interface of its own.
+    fn arrive(&mut self, r: DeviceRecord, node: Node) {
+        let name = format!("net-{}", r.id);
+        let say = |what: &[u8]| Line::new().s(b"netstack: ").s(name.as_bytes()).s(what).end();
+        if self.slots.iter().flatten().any(|s| s.id == r.id) {
+            return say(b" arrived again; the second node closed");
+        }
+        let Some(free) = self.slots.iter().position(Option::is_none) else {
+            return say(b": every slot is taken; not driven");
+        };
+        let Some(state) = query(&node) else {
+            return say(b" answered no state to a query; not driven");
+        };
+        // Waited for until the pool is seeded: an interface's sequence numbers come from it.
+        let mut seed = [0u8; 8];
+        if !self.entropy.as_ref().is_some_and(|e| e.fill(&mut seed).is_ok()) {
+            return say(b" has no seed: /dev/entropy did not answer; not driven");
+        }
+        let (Some(rx), Some(tx)) = (Io::new(), Io::new()) else {
+            return say(b" has no buffers; not driven");
+        };
+        let nic = Nic::new(state, u64::from_le_bytes(seed), instant(now_ns()));
+        let slot = Slot {
+            id: r.id,
+            name,
+            node,
+            nic,
+            read: None,
+            rx,
+            write: None,
+            tx,
+            refusals: Refusals::default(),
+            write_at: None,
+            reading: true,
+        };
+        slot.say(&format!("{} driven, {}", table::mac_text(&state.mac), link_words(state)));
+        self.slots[free] = Some(slot);
+    }
+
+    fn depart(&mut self, id: u32) {
+        if let Some(slot) =
+            self.slots.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.id == id)).and_then(Option::take)
+        {
+            slot.say("departed");
+            slot.retire();
+        }
+    }
+
+    /// Take every message waiting on the subscription. Whether one of them was `Settled`.
+    fn take_notices(&mut self) -> bool {
+        let mut settled = false;
+        while let Some(subscription) = &self.subscription {
+            let mut msg = Msg::new();
+            let mut handles = match subscription.recv(&mut msg) {
+                Ok(handles) => handles,
+                Err(e) if e.code() == KError::PeerClosed => {
+                    log::write(b"netstack: the device manager has gone; the NICs already driven stay driven\n");
+                    self.subscription = None;
+                    break;
+                }
+                Err(_) => break,
+            };
+            let n = match decode(msg.payload()) {
+                Ok(m) => notice(m.op, m.body, handles.len()),
+                Err(_) => Notice::Malformed,
+            };
+            match n {
+                Notice::Arrived(r) => match handles.take(0) {
+                    Some(node) => self.arrive(r, node),
+                    None => log::write(b"netstack: a NIC arrived with no node\n"),
+                },
+                Notice::NotNet(id, _) => {
+                    Line::new().s(b"netstack: device ").u(u64::from(id)).s(b" is no NIC; refused").end();
+                }
+                Notice::Settled(_) => settled = true,
+                Notice::Departed(id) => self.depart(id),
+                Notice::Malformed => log::write(b"netstack: a malformed message from the device manager; ignored\n"),
+            }
+        }
+        settled
+    }
+
+    /// Take the manager's replay until `Settled` or [`SETTLE_TIMEOUT_NS`]. Whether it settled.
+    fn settle(&mut self) -> bool {
+        let deadline = Deadline::at(now_ns().saturating_add(SETTLE_TIMEOUT_NS));
+        while self.subscription.is_some() {
+            if self.take_notices() {
+                return true;
+            }
+            let Some(subscription) = &self.subscription else { break };
+            let mut set = WaitSet::<1>::new();
+            if set.add(subscription).is_err() || !set.wait(deadline).is_ok_and(|s| !s.is_empty()) {
+                break;
+            }
+        }
+        false
+    }
+
+    /// `interfaces.tsm` as it is now.
+    fn table(&self) -> Vec<u8> {
+        let now = instant(now_ns());
+        table::table(self.slots.iter().flatten().map(|s| table::row(&s.name, &s.nic, now)).collect())
+    }
+
+    /// Answer a resolve on the endpoint. `false` if the endpoint is gone.
+    fn serve(&self, endpoint: &Endpoint) -> bool {
+        let mut msg = Msg::new();
+        if let Err(e) = endpoint.recv(&mut msg) {
+            return e.code() != KError::PeerClosed;
+        }
+        let Ok(m) = decode(msg.payload()) else { return true };
+        let asked = parse_resolve_request(m.body).map(|r| r.suffix);
+        if m.op == OP_NS_RESOLVE && asked == Some(TABLE) {
+            server::reply_object(endpoint, m.request_id, &self.table());
+        } else {
+            server::reply_error(endpoint, OP_NS_RESOLVE, m.request_id, KError::NotFound, b"");
+        }
+        true
+    }
+}
+
+/// The NIC's state, from a `Query`, which a node answers at once.
+fn query(node: &Node) -> Option<State> {
+    let buf = Buffer::create(NET_STATE_RECORD_LEN).ok()?;
+    let io = IoOp {
+        opcode: IO_OPCODE_QUERY,
+        flags: 0,
+        buffer: buf.raw().0,
+        buf_offset: 0,
+        offset: 0,
+        length: NET_STATE_RECORD_LEN as u64,
+    };
+    let mut op = Op::submit(node.raw(), &io).ok()?;
+    let mut set = WaitSet::<1>::new();
+    set.add_op(&op).ok()?;
+    let done = set.wait(Deadline::at(now_ns().saturating_add(QUERY_NS))).ok().and_then(|s| op.completion_in(&s));
+    let Some(Ok(done)) = done else {
+        op.abandon(buf);
+        return None;
+    };
+    drop(op);
+    let mut record = [0u8; NET_STATE_RECORD_LEN];
+    let n = (done.result as usize).min(record.len());
+    buf.map(NET_STATE_RECORD_LEN).ok()?.read_into(0, &mut record[..n]).ok()?;
+    State::parse_record(&record[..n])
+}
+
+fn link_words(s: State) -> String {
+    if s.link {
+        let duplex = if s.full_duplex { "full" } else { "half" };
+        format!("link up, {} Mbit/s {duplex} duplex, {} change(s)", s.mbits, s.changes)
+    } else {
+        format!("link down, {} change(s)", s.changes)
+    }
+}
+
+/// Say what a pass did to `slot`'s interface.
+fn tell(slot: &Slot, news: &[News]) {
+    for n in news {
+        match n {
+            News::Link(s) => slot.say(&link_words(*s)),
+            News::Leased => {
+                let Some(l) = slot.nic.lease() else { continue };
+                let router = l.router.map_or(String::from("none"), |r| format!("{r}"));
+                let dns: Vec<String> = l.dns.iter().map(|d| format!("{d}")).collect();
+                slot.say(&format!("leased {}, router {router}, DNS {}", l.address, dns.join(", ")));
+            }
+            News::Lost => slot.say("lost its lease"),
+            News::RouterRefused(r) => slot.say(&format!("was offered router {r}, off its subnet; no default route")),
+        }
+    }
+}
+
+/// Subscribe to the NIC class, asking again while a predecessor's subscription is still held.
+fn subscribe(root: &Handle<Namespace, NsReadOnly>) -> Option<Endpoint> {
+    let until = now_ns().saturating_add(SUBSCRIBE_WINDOW_NS);
+    loop {
+        match block_on(root.lookup(SUBSCRIPTION, Rights::SEND | Rights::RECV | Rights::WAIT)) {
+            Ok(s) => return Some(s),
+            Err(e) if e.code() == KError::AlreadyExists && now_ns() < until => {
+                let _ = time::sleep(SUBSCRIBE_RETRY_NS);
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
+    log::write(b"netstack: serving /svc/net\n");
+    let mut news = Vec::new();
+    loop {
+        let now = now_ns();
+        for slot in srv.slots.iter_mut().flatten() {
+            slot.arm();
+        }
+        let due = srv.slots.iter_mut().flatten().filter_map(|s| s.due(now)).min();
+        let mut names = [Waited::Endpoint; MAX_WAIT_HANDLES];
+        let signalled = {
+            let mut set = WaitSet::<MAX_WAIT_HANDLES>::new();
+            let mut watch = |at: Result<usize, _>, what| {
+                if let Ok(i) = at {
+                    names[i] = what;
+                }
+            };
+            watch(set.add(endpoint), Waited::Endpoint);
+            if let Some(c) = &srv.control {
+                watch(set.add(c), Waited::Control);
+            }
+            if let Some(s) = &srv.subscription {
+                watch(set.add(s), Waited::Subscription);
+            }
+            for (i, slot) in srv.slots.iter().enumerate() {
+                let Some(slot) = slot else { continue };
+                if let Some(op) = &slot.read {
+                    watch(set.add_op(op), Waited::Read(i));
+                }
+                if let Some(op) = &slot.write {
+                    watch(set.add_op(op), Waited::Write(i));
+                }
+            }
+            set.wait(due.map_or(Deadline::NEVER, Deadline::at))
+        };
+        let signalled = match signalled {
+            Ok(s) => s,
+            // Retrying an error at once would spin the loop.
+            Err(_) => {
+                log::write(b"netstack: sys_wait FAILED\n");
+                let _ = time::sleep(WRITE_RETRY_NS);
+                continue;
+            }
+        };
+        let (mut serve, mut notices) = (false, false);
+        for (i, _) in signalled.iter() {
+            match names[i] {
+                Waited::Endpoint => serve = true,
+                Waited::Control => {
+                    if control::recv(&mut srv.control) == Control::Op(CTRL_OP_SHUTDOWN) {
+                        // Exiting abandons every NIC's operations: the next server takes them over.
+                        log::write(b"netstack: asked to stop, exiting\n");
+                        libos::exit(0);
+                    }
+                }
+                Waited::Subscription => notices = true,
+                Waited::Read(slot) => {
+                    if let Some(s) = srv.slots[slot].as_mut() {
+                        s.harvest_read(&signalled);
+                    }
+                }
+                Waited::Write(slot) => {
+                    if let Some(s) = srv.slots[slot].as_mut() {
+                        s.harvest_write(&signalled);
+                    }
+                }
+            }
+        }
+        // After the harvest: a departure abandons a NIC's operations, which this wait may name.
+        if notices {
+            srv.take_notices();
+        }
+        let now = now_ns();
+        for slot in srv.slots.iter_mut().flatten() {
+            news.clear();
+            slot.nic.poll(instant(now), &mut news);
+            tell(slot, &news);
+        }
+        for slot in srv.slots.iter_mut().flatten() {
+            slot.arm();
+            slot.flush(now);
+        }
+        if serve && !srv.serve(endpoint) {
+            log::write(b"netstack: its endpoint closed\n");
+            libos::exit(1);
+        }
+    }
+}
+
+/// ELF entry; `rdx` is the control channel the supervisor spawned this server with.
+#[unsafe(no_mangle)]
+pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
+    // SAFETY: the kernel's bootstrap registers, read once, here.
+    let mut start = unsafe { Start::from_registers(notif, root_ns, ctrl, arg0) };
+    log::write(b"netstack: up\n");
+    let control: Option<Endpoint> = start.take_handle0();
+    let root = start.root.as_ref();
+    let mut srv = Server {
+        slots: [const { None }; MAX_NICS],
+        subscription: root.and_then(subscribe),
+        control: None,
+        entropy: root.and_then(|r| Source::open(r).ok()),
+    };
+    if srv.subscription.is_none() {
+        Line::new().s(b"netstack: could not subscribe at ").s(SUBSCRIPTION.as_bytes()).s(b" -- driving no NICs").end();
+    } else {
+        let settled = srv.settle();
+        let n = srv.slots.iter().flatten().count();
+        Line::new()
+            .s(b"netstack: ")
+            .u(n as u64)
+            .s(b" NIC(s) from the device manager")
+            .s(if settled { b"" } else { b", which did not settle; serving them" })
+            .end();
+    }
+    let Ok((kernel_end, endpoint)) = Handle::pair(CONTROL_QUEUE_DEPTH) else {
+        log::write(b"netstack: channel create FAIL\n");
+        libos::exit(1);
+    };
+    if !control.as_ref().is_some_and(|c| server::ready(c, b"netstack", kernel_end)) {
+        log::write(b"netstack: Ready send FAIL\n");
+        libos::exit(1);
+    }
+    srv.control = control;
+    serve_loop(&endpoint, &mut srv);
+}
+
+#[panic_handler]
+fn panic(_info: &core::panic::PanicInfo) -> ! {
+    log::write(b"netstack: panic\n");
+    libos::exit(2);
+}

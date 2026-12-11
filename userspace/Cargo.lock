@@ -454,6 +454,11 @@ dependencies = [
 name = "netstack"
 version = "0.1.0"
 dependencies = [
+ "libheap",
+ "libkern",
+ "libos",
+ "librsproto",
+ "libstream",
  "smoltcp",
 ]
 

@@ -146,6 +146,19 @@ stop_timeout = \"60s\"\n\
 [service.storage-service.restart]\n\
 policy = \"never\"\n\
 \n\
+# **Restarted, and not essential**: a crash ends its connections and its clients see them fail,\n\
+# as a network program can; the next server takes the NICs over, as a dead reader's reads are.\n\
+[service.netstack]\n\
+executable = \"/bin/netstack\"\n\
+description = \"The network stack\"\n\
+endpoint = \"/svc/net\"\n\
+\n\
+[service.netstack.restart]\n\
+policy = \"always\"\n\
+backoff = \"exponential\"\n\
+backoff_initial = \"200ms\"\n\
+backoff_max = \"5s\"\n\
+\n\
 [service.input-server]\n\
 executable = \"/bin/input-server\"\n\
 description = \"Keyboards and pointers, merged\"\n\
