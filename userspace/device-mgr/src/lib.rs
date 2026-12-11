@@ -1,8 +1,8 @@
 //! `device-mgr` — the part of the device manager that can be wrong about a device.
 //!
 //! The manager learns what devices the machine has and hands each to the service that owns its
-//! class: the keyboard and mouse to `input-server`, disks to the storage service. It does not
-//! drive devices. `docs/spec/rsproto-devices-ops.md` is the protocol.
+//! class: the keyboard and mouse to `input-server`, disks to the storage service, NICs to
+//! `netstack`. It does not drive devices. `docs/spec/rsproto-devices-ops.md` is the protocol.
 //!
 //! This library is everything it decides with, apart from the syscalls, so it can be tested on
 //! the host:
@@ -88,25 +88,23 @@ pub mod classes {
         Input,
         /// Disks, partitions and RAM disks — the storage service's.
         Block,
+        /// NICs — `netstack`'s.
+        Net,
     }
 
     impl Class {
         /// Every class, in the order the manager keeps them.
-        pub const ALL: [Class; 2] = [Class::Input, Class::Block];
+        pub const ALL: [Class; 3] = [Class::Input, Class::Block, Class::Net];
 
         /// The class a device of `kind` belongs to, if any owner takes it.
         pub fn of(kind: DeviceKind) -> Option<Class> {
             match kind {
                 DeviceKind::Keyboard | DeviceKind::Mouse => Some(Class::Input),
                 DeviceKind::Disk | DeviceKind::Partition | DeviceKind::RamDisk => Some(Class::Block),
+                DeviceKind::Network => Some(Class::Net),
                 // A USB device is no class's until a driver binds an interface of it: what is
                 // handed out then is the keyboard or the disk, not the device.
-                // A NIC is no class's until the network stack's server takes one.
-                DeviceKind::Console
-                | DeviceKind::PciFunction
-                | DeviceKind::UsbDevice
-                | DeviceKind::Network
-                | DeviceKind::Unknown => None,
+                DeviceKind::Console | DeviceKind::PciFunction | DeviceKind::UsbDevice | DeviceKind::Unknown => None,
             }
         }
 
@@ -115,6 +113,7 @@ pub mod classes {
             match name {
                 b"input" => Some(Class::Input),
                 b"block" => Some(Class::Block),
+                b"net" => Some(Class::Net),
                 _ => None,
             }
         }
@@ -124,6 +123,7 @@ pub mod classes {
             match self {
                 Class::Input => "input",
                 Class::Block => "block",
+                Class::Net => "net",
             }
         }
     }
@@ -138,24 +138,25 @@ pub mod classes {
     /// handed.
     #[derive(Debug, Default)]
     pub struct Owners {
-        owner: [Option<u64>; 2],
+        owner: [Option<u64>; Class::ALL.len()],
         /// **The devices each class's owner has been handed**, by registry id: a
         /// `Departed` is owed for these alone. A device whose `Arrived` did not send, or whose node
         /// the manager never took, was not handed over.
-        handed: [Vec<u32>; 2],
+        handed: [Vec<u32>; Class::ALL.len()],
     }
 
     fn slot(class: Class) -> usize {
         match class {
             Class::Input => 0,
             Class::Block => 1,
+            Class::Net => 2,
         }
     }
 
     impl Owners {
         /// Nobody owns anything.
         pub const fn new() -> Owners {
-            Owners { owner: [None, None], handed: [Vec::new(), Vec::new()] }
+            Owners { owner: [None; Class::ALL.len()], handed: [const { Vec::new() }; Class::ALL.len()] }
         }
 
         /// Make `channel` the owner of `class`. `false` if the class already has one — the
@@ -646,6 +647,11 @@ mod tests {
         assert_eq!(ids(Class::Block), [2, 3, 4]);
         assert_eq!(Class::of(DeviceKind::Console), None);
         assert_eq!(Class::of(DeviceKind::PciFunction), None);
+        let mut with_nic = b.to_vec();
+        with_nic.push(rec(9, DeviceKind::Network, NOT_SERVED, 1, ""));
+        let nics: Vec<u32> = replay(&with_nic, Class::Net).iter().map(|r| r.id).collect();
+        assert_eq!(nics, [9], "a NIC is the net class's");
+        assert_eq!(name(&with_nic[8]), "net-9");
     }
 
     #[test]
@@ -787,6 +793,7 @@ mod tests {
     fn a_suffix_asks_for_a_class_the_directory_or_a_file() {
         assert_eq!(suffix::parse(b"input"), Asked::Subscribe(Class::Input));
         assert_eq!(suffix::parse(b"block"), Asked::Subscribe(Class::Block));
+        assert_eq!(suffix::parse(b"net"), Asked::Subscribe(Class::Net));
         assert_eq!(suffix::parse(b"info"), Asked::Directory);
         assert_eq!(suffix::parse(b"info/all.tsm"), Asked::File("all"));
         assert_eq!(suffix::parse(b"info/blk-0.tsm"), Asked::File("blk-0"));
@@ -798,7 +805,7 @@ mod tests {
 
     #[test]
     fn an_info_only_endpoint_answers_the_information_and_nothing_else() {
-        for asked in [b"input".as_slice(), b"block", b"info-endpoint"] {
+        for asked in [b"input".as_slice(), b"block", b"net", b"info-endpoint"] {
             let whole = suffix::parse(asked);
             assert_ne!(whole, Asked::Unknown, "the root endpoint would act on {:?}", core::str::from_utf8(asked));
             assert_eq!(info_only(whole), Asked::Unknown, "{:?}", core::str::from_utf8(asked));
