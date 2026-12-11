@@ -40356,3 +40356,24 @@ What the detail left to the build:
 - **`dns-via` passes the cache by**, as a person asking one server wants its answer.
 - **The gate's DNS server is `xtask`'s**, on `127.0.0.1:47053` over UDP and TCP, its answer to
   `many.nitrox.test` cut short over UDP so the TCP retry is booted.
+
+## 2026-12-11 — Phase 8 Part C.3 built: a session's `/dev/net`, the grant and the commands
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md) § *The session endpoint*; [`networking.md`](architecture/networking.md) §7.
+What the detail left to the build:
+- **`net-listen` binds a route `service-mgr` hands the view broker**, not one it could look up: a
+  route is `service-mgr`'s alone, and a forwarding endpoint minted for the broker would take a
+  wait slot of `netstack`'s and die with each restart. A declaration's new `routes` key names the
+  servers a service is handed a route to after the clock; the broker's names `netstack`, and the
+  grant binds it at `/dev/net`, through a restart too.
+- **A session's endpoints are handed down the chain** as every other's: a ninth to `session-mgr`,
+  a tenth to `desktop-session-mgr`, whose control channel is 11 deep, and on to `desktop-shell`,
+  which receives the four it only hands on as one group.
+- **The session endpoint is minted before any NIC is taken**, as the storage service's is before a
+  disk is read; a boot that settles slower than `service-mgr`'s wait shows the difference
+  (`test-qemu`, a control of the change).
+- **Where the files were at their size entries**, the change came by refactors that shrank them: the
+  routes a session binds became one table in `service-mgr`'s `chain.rs`, after a move, and the
+  broker's four endpoint grants one table in its `grants.rs`.
+- **The commands are coreutils**, written by the implementer to a brief: `net`, `lookup`, `ping`
+  and `connect`, which reads what is piped in as text and writes what arrives as lines.

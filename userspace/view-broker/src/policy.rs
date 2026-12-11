@@ -50,6 +50,9 @@ pub enum Grant {
     /// is made, bound at `/dev/log`. A view is made for each request, so a program run in one
     /// reads the log as it stood then.
     KernelLog,
+    /// **Listening, and a port of the program's choosing**: `service-mgr`'s route to `netstack`,
+    /// bound at `/dev/net` in place of the session's, which refuses both.
+    NetListen,
 }
 
 impl Grant {
@@ -65,6 +68,7 @@ impl Grant {
             "clock" => Some(Grant::Clock),
             "logs" => Some(Grant::Logs),
             "kernel-log" => Some(Grant::KernelLog),
+            "net-listen" => Some(Grant::NetListen),
             _ => None,
         }
     }
@@ -81,6 +85,7 @@ impl Grant {
             Grant::Clock => "clock",
             Grant::Logs => "logs",
             Grant::KernelLog => "kernel-log",
+            Grant::NetListen => "net-listen",
         }
     }
 }
@@ -96,6 +101,7 @@ pub const KNOWN_GRANTS: &[Grant] = &[
     Grant::Clock,
     Grant::Logs,
     Grant::KernelLog,
+    Grant::NetListen,
 ];
 
 /// A profile: a named set of grants. A request names one as its view.
@@ -430,7 +436,7 @@ pub fn seed(name: &str) -> String {
          \n\
          [profile.admin]\n\
          grants = [\"disks\", \"storage\", \"views\", \"accounts\", \"services\", \"power\", \"clock\", \"logs\", \
-         \"kernel-log\"]\n\
+         \"kernel-log\", \"net-listen\"]\n\
          \n\
          [profile.install]\n\
          grants = [\"disks\"]\n\

@@ -8,7 +8,7 @@ use super::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 use libkern::KError;
-use libnet::{Error, NetEndpoint, ROOT, Socket, lookup};
+use libnet::{Error, NetEndpoint, ROOT, Socket};
 use librsproto::net::{NET_ERR_REFUSED, NET_ERR_TOO_MANY};
 
 /// `test-qemu`'s echo server, at the host's loopback, which QEMU's network calls `10.0.2.2`.
@@ -55,12 +55,23 @@ pub(super) fn sockets_test(root: Root<'_>) -> bool {
         b"names through dns-via: an address, an alias followed, three over TCP after an answer cut short, and none NotFound",
         names(root),
     );
-    echoed & listened & refused & capped & named
+    let derived = say(
+        b"a second session endpoint is refused WouldBlock: service-mgr derived the one there is again after the restart",
+        derived_again(root),
+    );
+    echoed & listened & refused & capped & named & derived
+}
+
+/// **One session endpoint at a time**, and `service-mgr` holds it: so a restarted server it did not
+/// ask again would mint this one.
+fn derived_again(root: Root<'_>) -> bool {
+    let asked = lookup::<Channel, Only, _>(root, &path("session-endpoint"), Rights::SEND | Rights::RECV | Rights::WAIT);
+    asked.err().map(|e| e.code()) == Some(KError::WouldBlock)
 }
 
 /// The host's names, as `test-qemu`'s DNS server answers them.
 fn names(root: Root<'_>) -> bool {
-    let ask = |name: &str| lookup(root, ROOT, name, Some(DNS));
+    let ask = |name: &str| libnet::lookup(root, ROOT, name, Some(DNS));
     let gate = Ok(alloc::vec![([10, 0, 2, 99], 60)]);
     let many: Result<Vec<[u8; 4]>, _> = ask("many.nitrox.test").map(|r| r.into_iter().map(|a| a.0).collect());
     ask("gate.nitrox.test") == gate

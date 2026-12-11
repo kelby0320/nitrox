@@ -17,11 +17,12 @@ struct Eps {
     storage: Handle<Channel, Only>,
     services: Handle<Channel, Only>,
     desktop: Handle<Channel, Only>,
+    net: Handle<Channel, Only>,
     _peers: Vec<Handle<Channel, Only>>,
 }
 
 fn eps() -> Eps {
-    let made: Vec<_> = (40..50).map(endpoint).collect();
+    let made: Vec<_> = (40..51).map(endpoint).collect();
     let (mut eps, peers): (Vec<_>, Vec<_>) = made.into_iter().unzip();
     let mut next = || eps.remove(0);
     Eps {
@@ -35,6 +36,7 @@ fn eps() -> Eps {
         storage: next(),
         services: next(),
         desktop: next(),
+        net: next(),
         _peers: peers,
     }
 }
@@ -57,6 +59,7 @@ fn full<'a>(e: &'a Eps, root: Option<Ref<'a, Namespace, NsReadOnly>>) -> Members
         devices_endpoint: Some(e.devices.as_ref()),
         storage_endpoint: Some(e.storage.as_ref()),
         services_endpoint: Some(e.services.as_ref()),
+        net_endpoint: Some(e.net.as_ref()),
         bind_applications: true,
         draw_endpoint: Some(e.draw.as_ref()),
         desktop_endpoint: Some(e.desktop.as_ref()),
@@ -81,6 +84,7 @@ fn bare<'a>() -> Members<'a> {
         devices_endpoint: None,
         storage_endpoint: None,
         services_endpoint: None,
+        net_endpoint: None,
         bind_applications: false,
         draw_endpoint: None,
         desktop_endpoint: None,
@@ -134,6 +138,7 @@ fn a_session_binds_each_member_to_its_own_endpoint() {
             "/storage",
             "/dev/storage",
             "/dev/services",
+            "/dev/net",
             "/system/fonts",
             "/system/manual",
             "/dev/console",
@@ -156,6 +161,7 @@ fn a_session_binds_each_member_to_its_own_endpoint() {
         ("/storage", 47, "/fs"),
         ("/dev/storage", 47, "/info"),
         ("/dev/services", 48, ""),
+        ("/dev/net", 50, ""),
         ("/dev/desktop", 49, ""),
         ("/dev/console", -1, ""),
         ("/dev/entropy", -1, ""),
@@ -178,6 +184,7 @@ fn a_session_binds_each_member_to_its_own_endpoint() {
         views: true,
         devices: true,
         storage: true,
+        net: true,
         desktop: true,
         entropy: true,
         cpus: true,

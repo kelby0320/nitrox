@@ -639,7 +639,8 @@ Measured on `main` at `7d9c4d4f`:
     its loop, so `service-mgr`'s 5 s wait for the session endpoint never meets the NICs'.
   - One is minted at a time; a second is refused `WouldBlock`.
 - **A view grant, `net-listen`**: the root's route to the full endpoint, bound at `/dev/net` in the
-  view, so `with admin connect --listen 8080` serves. Nothing is minted for it.
+  view, so `with admin connect --listen 8080` serves. Nothing is minted for it. (Built as a route
+  `service-mgr` hands the broker, a declaration's `routes`: decision log, 2026-12-11.)
 - **Commands**, in coreutils, each with its manual page:
   - `net`: the interfaces, as a table;
   - `lookup NAME`: its addresses, as a table;

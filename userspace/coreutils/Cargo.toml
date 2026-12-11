@@ -40,6 +40,8 @@ libgpt = { path = "../libgpt" }
 fs-server-fat = { path = "../fs-server-fat" }
 fs-server-ext4 = { path = "../fs-server-ext4" }
 libfsserver = { path = "../libfsserver" }
+# Sockets, as `netstack` serves them: `net`, `lookup`, `ping` and `connect` reach the network with it.
+libnet = { path = "../libnet" }
 
 [dev-dependencies]
 libos = { path = "../libos", features = ["mock"] }
@@ -128,3 +130,21 @@ path = "src/bin/terminal.rs"
 [[bin]]
 name = "page"
 path = "src/bin/page.rs"
+
+# The network (Phase 8 Part C): the interfaces' table, a name's addresses, echoes, and a connection
+# on stdio, all through `/dev/net`.
+[[bin]]
+name = "net"
+path = "src/bin/net.rs"
+
+[[bin]]
+name = "lookup"
+path = "src/bin/lookup.rs"
+
+[[bin]]
+name = "ping"
+path = "src/bin/ping.rs"
+
+[[bin]]
+name = "connect"
+path = "src/bin/connect.rs"

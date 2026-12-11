@@ -133,6 +133,9 @@ pub struct ServiceDecl {
     pub essential: bool,
     /// **Handed the clock node** at its start, moved, so it reaches one service once.
     pub clock: bool,
+    /// **Handed a route to each of these servers** at its start, after the clock, in this order:
+    /// a server binding another in the namespaces it makes, as the view broker does `netstack`.
+    pub routes: Vec<String>,
     /// **How long it may take to exit once asked to stop**, in nanoseconds — at a shutdown, or
     /// on `service --stop` — or `None` for `service-mgr`'s own bound. For a service whose stop
     /// is work that grows with what it holds: the storage service writes back and unmounts every
@@ -191,6 +194,7 @@ struct RestartSeen {
     critical: bool,
     essential: bool,
     clock: bool,
+    routes: bool,
     stop_timeout: bool,
     policy: bool,
     max_attempts: bool,
@@ -323,6 +327,7 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
     let mut critical = false;
     let mut essential = false;
     let mut clock = false;
+    let mut routes: Vec<String> = Vec::new();
     let mut stop_timeout: Option<u64> = None;
     let mut restart = RestartConfig::default();
     let mut seen = RestartSeen::default();
@@ -356,6 +361,7 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
                     critical,
                     essential,
                     clock,
+                    routes: routes.clone(),
                     stop_timeout,
                 });
             }
@@ -364,6 +370,7 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
             // Pinned by `an_after_on_a_skipped_declaration_does_not_leak`.
             after.clear();
             syscaps.clear();
+            routes.clear();
         };
     }
 
@@ -437,6 +444,10 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
             Section::Root if key == "clock" && !seen.clock => {
                 seen.clock = true;
                 clock = value == "true";
+            }
+            Section::Root if key == "routes" && !seen.routes => {
+                seen.routes = true;
+                routes = parse_string_array(value);
             }
             // A duration that does not read is `service-mgr`'s own bound, as a backoff's is.
             Section::Root if key == "stop_timeout" && !seen.stop_timeout => {
@@ -707,6 +718,9 @@ backoff_max = \"2s\"\n";
         assert!(e.after.is_empty());
         let f = one("[service.c]\nexecutable=\"/c\"\nafter=[]\n");
         assert!(f.after.is_empty());
+        let r = one("[service.v]\nexecutable=\"/v\"\nroutes=[\"netstack\", \"tty-server\"]\nroutes=[\"x\"]\n");
+        assert_eq!(r.routes, ["netstack", "tty-server"], "in order, and the first value wins");
+        assert!(f.routes.is_empty());
     }
 
     #[test]

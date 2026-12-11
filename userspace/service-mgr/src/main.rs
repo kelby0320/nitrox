@@ -99,7 +99,7 @@ fn create_control_channel() -> Option<(Endpoint, Endpoint)> {
     // **Depth 10, and the number bounds the send count rather than being a round one.** The
     // handoffs below are `SENDMODE_NOBLOCK` against a child that has not run yet, so a ring shorter
     // than the number of them does not block — it **drops the last handle silently**, and the
-    // send reports success. Nine handoffs go to `desktop-session-mgr`, so it is ten deep for one
+    // send reports success. Ten handoffs go to `desktop-session-mgr`, so it is eleven deep for one
     // spare. `libsession::run_leader` carries the same warning.
     Handle::pair(CONTROL_DEPTH).ok()
 }
@@ -187,6 +187,7 @@ fn spawn_service(
     registry: Option<&BindNs>,
     decl: &ServiceDecl,
     clock: &mut Option<Clock>,
+    routes: Vec<Option<Endpoint>>,
 ) -> (Option<Handle<Process, Only>>, Option<Endpoint>) {
     let Some(image) = lookup::<File, MapRead, _>(root, &decl.executable, Rights::MAP_READ | Rights::INSPECT) else {
         Line::new().s(b"service-mgr: image not found: ").s(decl.executable.as_bytes()).end();
@@ -251,7 +252,7 @@ fn spawn_service(
     // The spawn ABI delivers one handle to a register, so the log endpoint follows on the
     // control channel, as a non-server's first message: empty without one, as heartbeat takes it.
     if let Some(ours) = &smgr_end {
-        hand_on(ours, decl.endpoint.is_some(), log_ep, decl.clock, clock);
+        hand_on(ours, decl.endpoint.is_some(), log_ep, decl.clock, clock, routes);
     }
     (Some(process), smgr_end)
 }
@@ -757,7 +758,9 @@ impl Mgr {
 
     fn start(&mut self, i: usize, bringup: bool) -> bool {
         let server = self.svcs[i].decl.endpoint.is_some();
-        let (h, ctrl) = spawn_service(&self.root, self.registry.as_ref(), &self.svcs[i].decl, &mut self.clock);
+        let named = self.svcs[i].decl.routes.clone();
+        let routes = named.iter().map(|n| self.route_copy(n, None)).collect();
+        let (h, ctrl) = spawn_service(&self.root, self.registry.as_ref(), &self.svcs[i].decl, &mut self.clock, routes);
         let s = &mut self.svcs[i];
         if h.is_some() {
             s.proc_h = h;
@@ -1567,13 +1570,8 @@ impl Mgr {
         let chain = ChainEndpoints {
             fs: self.fs_endpoint.take(),
             profile: self.profile_endpoint.take(),
-            tty: self.route_copy("tty-server", None),
-            draw: self.route_copy("compositor", None),
-            clip: self.route_copy("clipboard-server", None),
-            views: self.route_copy("view-broker", None),
-            devices: self.route_copy("device-mgr", Some("info-endpoint")),
-            storage: self.route_copy("storage-service", Some("session-endpoint")),
             services: dup_endpoint(self.services.session_client.as_ref()),
+            ..ChainEndpoints::routes(|name, through| self.route_copy(name, through))
         };
         self.supervisors = bring_up_login_chain(&self.root, chain);
     }

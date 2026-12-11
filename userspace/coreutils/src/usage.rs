@@ -416,10 +416,55 @@ pub const TEXT: Usage = Usage {
     flags: &[],
 };
 
+/// `net`.
+pub const NET: Usage = Usage {
+    name: "net",
+    about: "usage: net\n\
+            \n\
+            The network interfaces, as the network stack's table:\n\
+            Table<{name, mac, link, speed, duplex, changes, state,\n\
+            address, router, dns, lease}>",
+    flags: &[],
+};
+
+/// `lookup`.
+pub const LOOKUP: Usage = Usage {
+    name: "lookup",
+    about: "usage: lookup NAME [--server ADDRESS[:PORT]]\n\
+            \n\
+            The addresses of a name, a row each:\n\
+            Table<{name: String, address: String, ttl: Int}>",
+    flags: &[
+        Flag::long_only("server", "ask this DNS server alone, at port 53 if none is given").with_args("ADDRESS[:PORT]")
+    ],
+};
+
+/// `ping`.
+pub const PING: Usage = Usage {
+    name: "ping",
+    about: "usage: ping HOST [--count N]\n\
+            \n\
+            Send echoes to HOST, an address or a name, a second apart, and write a row for\n\
+            each:\n\
+            Table<{seq: Int, address: String, ms: Float}>, ms null where none came back.",
+    flags: &[Flag::long_only("count", "send N echoes, 1 to 1000; 4 if not given").with_args("N")],
+};
+
+/// `connect`.
+pub const CONNECT: Usage = Usage {
+    name: "connect",
+    about: "usage: connect HOST:PORT | connect --listen PORT\n\
+            \n\
+            Open a TCP connection, send what is piped in, and write what comes back as\n\
+            lines.\n\
+            Listening needs the net-listen grant: run it with `with admin`.",
+    flags: &[Flag::long_only("listen", "wait for one connection on this port instead of making one").with_args("PORT")],
+};
+
 /// Every coreutil's usage, as `/bin` has them.
 pub const PROGRAMS: &[Usage] = &[
     LIST, COPY, MKDIR, REMOVE, RENAME, MOVE, TOUCH, DATE, SLEEP, WHOAMI, DESKTOP, CLIP, WITH, DISK, ACCOUNT, SERVICE,
-    SHUTDOWN, LOG, MAN, TERMINAL, PAGE, LINES, TEXT,
+    SHUTDOWN, LOG, MAN, TERMINAL, PAGE, LINES, TEXT, NET, LOOKUP, PING, CONNECT,
 ];
 
 #[cfg(test)]

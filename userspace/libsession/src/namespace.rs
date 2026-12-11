@@ -58,6 +58,9 @@ pub struct Members<'a> {
     pub storage_endpoint: Option<Ref<'a, Channel, Only>>,
     /// `service-mgr`'s **session endpoint**, bound at `/dev/services`; it answers only the table.
     pub services_endpoint: Option<Ref<'a, Channel, Only>>,
+    /// `netstack`'s **session endpoint**, bound at `/dev/net`: sockets out and names, never a
+    /// listener, which is the `net-listen` grant's.
+    pub net_endpoint: Option<Ref<'a, Channel, Only>>,
     /// Bind `/applications`: **true for a session**, **false for an application**.
     pub bind_applications: bool,
     /// The compositor's forwarding endpoint, bound at **`/dev/draw/new` alone**, with the base
@@ -89,6 +92,8 @@ pub struct Bound {
     pub devices: bool,
     /// `/storage` and `/dev/storage` both bound.
     pub storage: bool,
+    /// `/dev/net` bound.
+    pub net: bool,
     /// `/dev/desktop` bound.
     pub desktop: bool,
     /// `/dev/entropy` bound.
@@ -125,6 +130,7 @@ pub fn build_namespace(members: &Members<'_>) -> Option<Constructed> {
         devices_endpoint,
         storage_endpoint,
         services_endpoint,
+        net_endpoint,
         bind_applications,
         draw_endpoint,
         desktop_endpoint,
@@ -232,6 +238,14 @@ pub fn build_namespace(members: &Members<'_>) -> Option<Constructed> {
         && ns.bind_server("/dev/services", services, "").is_err()
     {
         log::write(b"libsession: /dev/services bind FAIL (no service list in this session)\n");
+    }
+
+    // `/dev/net` → `netstack`'s session endpoint, with no base. Non-fatal.
+    if let Some(net) = net_endpoint {
+        bound.net = ns.bind_server("/dev/net", net, "").is_ok();
+        if !bound.net {
+            log::write(b"libsession: /dev/net bind FAIL (no network in this session)\n");
+        }
     }
 
     // `/system/fonts` → the root's fs-server scoped to that subtree, which every session can write

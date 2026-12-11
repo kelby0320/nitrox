@@ -125,6 +125,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
     let devices_endpoint = recv_handoff(ctrl.as_ref(), notif);
     let storage_endpoint = recv_handoff(ctrl.as_ref(), notif);
     let services_endpoint = recv_handoff(ctrl.as_ref(), notif);
+    let net_endpoint = recv_handoff(ctrl.as_ref(), notif);
     // Resolved once: the oracle lives as long as the machine. `WAIT` is required, or
     // `sys_wait` rejects the set and a login prompts, takes the password, and never answers.
     let rights = Rights::SEND | Rights::RECV | Rights::WAIT;
@@ -177,6 +178,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
                         devices_endpoint: borrowed(&devices_endpoint),
                         storage_endpoint: borrowed(&storage_endpoint),
                         services_endpoint: borrowed(&services_endpoint),
+                        net_endpoint: borrowed(&net_endpoint),
                         bind_applications: true,
                         draw_endpoint: None,
                         desktop_endpoint: None,

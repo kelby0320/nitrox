@@ -7,7 +7,8 @@ use libos::{Channel, Deadline, Handle, Msg, Namespace, NsMutable, Only, Resource
 /// The clock node.
 pub type Clock = Handle<Resource, WriteOnly>;
 
-const RECEIVE_NS: u64 = 5_000_000_000;
+/// How long what `service-mgr` hands on at start is waited for.
+pub const RECEIVE_NS: u64 = 5_000_000_000;
 
 /// **The clock node `service-mgr` moves here**, the first message on `control`, or `None`, said.
 pub fn receive(control: Option<&Handle<Channel, Only>>) -> Option<Clock> {

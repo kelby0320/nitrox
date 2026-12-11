@@ -41,6 +41,9 @@ pub(crate) const COREUTILS: &[&str] = &[
     // The shell's adapters between bytes and the typed stream, which it places where a program
     // that writes one meets a program that reads the other.
     "lines", "text",
+    // The network through `/dev/net`: the interfaces, a name's addresses, echoes, and a connection
+    // on stdio.
+    "net", "lookup", "ping", "connect",
 ];
 
 /// The system services, packaged into the store like any other program.

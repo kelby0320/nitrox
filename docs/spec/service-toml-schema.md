@@ -142,6 +142,16 @@ control channel right after the spawn — after the log endpoint, for a non-serv
 once**: the service holds the node and `service-mgr` does not. Only the view broker declares it
 (with `syscaps = ["BIND_NAMESPACE"]`, and a restart policy of `never`, so there is one move).
 
+### `routes` (optional, array of strings; default `[]`)
+
+**Since Phase 8 Part C.3** (2026-12-11). A service that names servers here is **handed a route to
+each**, `service-mgr`'s own endpoint that continues every resolve into whichever instance of that
+server runs: one message apiece on its control channel, after the clock node, in the order named,
+and an empty message for a server this boot does not declare. A route to a server not up yet answers
+`NotFound` until it is. Only the view broker declares it, `routes = ["netstack"]`, which its
+`net-listen` grant binds at `/dev/net` in a view ([`views-toml-schema.md`](views-toml-schema.md)).
+A route reaches one server, the whole of it, so naming one is granting the service what it serves.
+
 ### `stop_timeout` (optional, duration string; default: the service manager's)
 
 **Since administration Part E.4** (PR #343 review): how long the service may take to exit once asked

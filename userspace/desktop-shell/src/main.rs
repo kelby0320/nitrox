@@ -191,13 +191,7 @@ pub extern "C" fn _start(notif: u64, session_ns: u64, setup: u64, arg0: u64) -> 
     // namespace so `with` works in a terminal launched here. Either absent means no `/dev/views`.
     let views_endpoint = recv_endpoint(setup.as_ref());
     let views_base: &str = argv.get(2).map(|s| s.as_str()).unwrap_or("");
-    // An info-only endpoint of the device manager's, bound at `/dev/devices` with base `/info`:
-    // nothing reached through it can subscribe to a device.
-    let devices_endpoint = recv_endpoint(setup.as_ref());
-    // The storage service's session endpoint, bound at `/storage` and `/dev/storage`: it answers
-    // the filesystems and table only, so this shell cannot mount with it.
-    let storage_endpoint = recv_endpoint(setup.as_ref());
-    let services_endpoint = recv_endpoint(setup.as_ref());
+    let handed = Handed::receive(setup.as_ref());
     if draw_endpoint.is_none() {
         log::write(b"desktop-shell: no compositor endpoint; cannot launch applications\n");
     }
@@ -289,9 +283,10 @@ pub extern "C" fn _start(notif: u64, session_ns: u64, setup: u64, arg0: u64) -> 
         clipboard: borrowed(&clipboard_endpoint),
         views: borrowed(&views_endpoint),
         views_base,
-        devices: borrowed(&devices_endpoint),
-        storage: borrowed(&storage_endpoint),
-        services: borrowed(&services_endpoint),
+        devices: borrowed(&handed.devices),
+        storage: borrowed(&handed.storage),
+        services: borrowed(&handed.services),
+        net: borrowed(&handed.net),
         home,
         user: &user,
         env: &env,
@@ -305,8 +300,8 @@ pub extern "C" fn _start(notif: u64, session_ns: u64, setup: u64, arg0: u64) -> 
             &built.ns,
             !home.is_empty(),
             desktop_endpoint.is_some(),
-            devices_endpoint.is_some(),
-            storage_endpoint.is_some(),
+            handed.devices.is_some(),
+            handed.storage.is_some(),
             !user.is_empty(),
         );
         // The namespace closes here; nothing has been launched into it yet.

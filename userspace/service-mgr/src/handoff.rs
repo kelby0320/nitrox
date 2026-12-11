@@ -1,5 +1,6 @@
 //! Handles moved over a channel one to a message, read positionally.
 
+use alloc::vec::Vec;
 use libos::{Carried, Channel, Deadline, Handle, Msg, Only, Resource, WaitSet, WriteOnly, log};
 
 /// A channel end.
@@ -36,19 +37,24 @@ pub fn send_handle<T, M>(ctrl: &Endpoint, handle: Option<Handle<T, M>>) {
 }
 
 /// **What a service is handed after its spawn, in order**: its log endpoint, if it is not a
-/// server; then the clock node if it declares `clock`, moved, so a later declarer gets none.
+/// server; then the clock node if it declares `clock`, moved, so a later declarer gets none; then
+/// a route to each server its `routes` names, `None` for one this boot lacks.
 pub fn hand_on(
     ours: &Endpoint,
     server: bool,
     log_ep: Option<Endpoint>,
     declares_clock: bool,
     clock: &mut Option<Clock>,
+    routes: Vec<Option<Endpoint>>,
 ) {
     if !server {
         send_handle(ours, log_ep);
     }
     if declares_clock {
         send_handle(ours, clock.take());
+    }
+    for route in routes {
+        send_handle(ours, route);
     }
 }
 

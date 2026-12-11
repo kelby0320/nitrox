@@ -99,6 +99,7 @@ dependencies = [
  "libheap",
  "libkern",
  "libline",
+ "libnet",
  "libos",
  "libprompt",
  "librsproto",

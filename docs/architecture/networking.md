@@ -3,10 +3,10 @@
 **Status: built — the e1000 and its `Net` nodes (Phase 8 Part A, 2026-12-09), smoltcp vendored with
 our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP lease on each
 (Parts B.2 and B.3, 2026-12-10), sockets, a channel each, with `libnet` (Part C.1, 2026-12-11),
-and names, our own resolver's (C.2, 2026-12-11); a session's `/dev/net` (C.3), `std::net` (D) and
-HTTPS (E) are not built.** What exists is a machine that takes an address on every network it is
-plugged into, and whose root namespace resolves names, connects, listens, sends datagrams and pings
-over one. The plan is
+names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `net-listen` grant and
+four commands (C.3, 2026-12-11); `std::net` (D) and HTTPS (E) are not built.** What exists is a
+machine that takes an address on every network it is plugged into, and whose sessions resolve
+names, connect, send datagrams and ping over one, and listen through a grant. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
 
 ## 1. The path
@@ -36,7 +36,8 @@ flowchart LR
 ## 2. The server
 
 **One server drives every NIC**, at `/svc/net`, declared after `device-mgr`. It holds no syscaps,
-and is reached only from the root namespace: a session sees nothing of it until Part C.3 binds it.
+and is reached at `/svc/net` in the root namespace; a session reaches it at `/dev/net`, through its
+session endpoint (§7).
 
 **It is restarted when it exits**, `always` with backoff from 200 ms to 5 s, at most five times,
 and is not `essential`: a crash, from a frame no fix foresaw, ends what it held, and a new server
@@ -163,6 +164,20 @@ server, past the cache. Its queries are built here and parsed by smoltcp's DNS w
 (`proto-dns`, no socket of smoltcp's). At most six are held at once
 ([`rsproto-net-ops.md`](../spec/rsproto-net-ops.md) § *Names*).
 
+**A session reaches it through its session endpoint**, which `service-mgr` asks for each time
+`netstack` comes up and the login supervisors bind at `/dev/net` in every session and application.
+It answers every path but `tcp-listen`, `udp-bind` and `session-endpoint`, `NotFound`, so a
+session connects out and never listens; its end takes the wait set's slot kept for it, and one is
+minted at a time. `netstack` mints it before it takes a NIC, within `service-mgr`'s 5 s wait for
+it. **Listening is the view broker's `net-listen` grant**: `service-mgr` hands the broker its route
+to `netstack` at the broker's start (a declaration's `routes`), and the grant binds that route at
+`/dev/net` in a view, so `with admin connect --listen 8080` serves, through a restart too
+([`rsproto-net-ops.md`](../spec/rsproto-net-ops.md) § *The session endpoint*).
+
+**Four commands** use it: `net`, the interfaces' table; `lookup NAME`, a name's addresses;
+`ping HOST`, echoes and their round trips; and `connect HOST:PORT`, what is piped in sent and what
+comes back written as lines, or `connect --listen PORT` with the grant.
+
 **`libnet`** (`userspace/libnet/`) is the client: `Socket::open` looks a path up and waits for the
 outcome, and each request waits for its reply by id. **A request a deadline cut short stays held at
 the server**, so the next of its kind waits for that reply rather than asking again, and a reply
@@ -198,13 +213,17 @@ saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::
   against what `test-qemu` serves on the host: 256 KiB to an echo server and back; a listener the
   host connects to, through a port QEMU forwards, when the probe asks; a connection to a port
   nothing listens on, `REFUSED`; the 21st socket, `TOO_MANY`; and names through `dns-via` from the
-  host's DNS server: an address, an alias, three over TCP after an answer cut short, and none.
+  host's DNS server: an address, an alias, three over TCP after an answer cut short, and none;
+  and a second session endpoint refused, as `service-mgr` asked for the first again after the
+  restart.
+- **`test-interactive`**, in a session on the release image, against the same host servers: `net`
+  shows its NIC leased; `lookup --server` resolves the host's name; a line crosses `connect` to the
+  echo server and back; `connect --listen` is refused for the grant, and served under
+  `with admin`; and after `service --restart netstack`, `net` answers again.
 - **Every other gate's machine has QEMU's default NIC**, which the release image's server leases;
   none checks it.
 
 ## 9. Not built
 
-- **A session's `/dev/net`** and the `net-listen` grant (C.3): only the root namespace reaches the
-  sockets.
 - **`std::net`** (D) answers `Unsupported`, and **TLS** (E) is not there.
 - **More than four NICs**: a fifth is said and not driven.

@@ -116,8 +116,10 @@ pub mod registry {
     /// the route to it.
     /// - `device-mgr`'s `info-endpoint` answers its tables and never a class;
     /// - `storage-service`'s `session-endpoint` answers the filesystems and the tables and never
-    ///   an admin endpoint.
-    pub const DERIVED: &[(&str, &str)] = &[("device-mgr", "info-endpoint"), ("storage-service", "session-endpoint")];
+    ///   an admin endpoint;
+    /// - `netstack`'s `session-endpoint` answers sockets out and names, and never a listener.
+    pub const DERIVED: &[(&str, &str)] =
+        &[("device-mgr", "info-endpoint"), ("storage-service", "session-endpoint"), ("netstack", "session-endpoint")];
 
     /// The suffixes `name` derives endpoints from, in [`DERIVED`]'s order.
     pub fn derives(name: &str) -> impl Iterator<Item = &'static str> + '_ {
@@ -728,6 +730,7 @@ mod tests {
         }
         assert_eq!(derives("device-mgr").collect::<std::vec::Vec<_>>(), ["info-endpoint"]);
         assert_eq!(derives("storage-service").collect::<std::vec::Vec<_>>(), ["session-endpoint"]);
+        assert_eq!(derives("netstack").collect::<std::vec::Vec<_>>(), ["session-endpoint"]);
         assert_eq!(derives("tty-server").count(), 0);
     }
 

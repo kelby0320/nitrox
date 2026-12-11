@@ -96,16 +96,18 @@ service-mgr spawns session-mgr with a control channel (`rdx`) + re-delegated
 7. the route to the **storage service's session endpoint** (administration Part C.6; resolved
    here from `/svc/storage/session-endpoint` until Part E.1b);
 8. **`service-mgr`'s own session endpoint** for its services (administration Part E.2b), bound at
-   `/dev/services`: the table of services, and nothing that starts or stops one.
+   `/dev/services`: the table of services, and nothing that starts or stops one;
+9. the route to **`netstack`'s session endpoint** (Phase 8 Part C.3), bound at `/dev/net`: sockets
+   out and names, and no listener.
 
-**3–7 are `service-mgr`'s routes, not the servers' own endpoints** (administration Part E.1b): each
+**3–7 and 9 are `service-mgr`'s routes, not the servers' own endpoints** (administration Part E.1b): each
 is an endpoint of `service-mgr`'s that continues every resolve into whichever instance of that one
 server is running, so a session bound before a restart reaches the new server. **A server not up
 yet is handed its route too**, which answers `NotFound` until it is. `0` is handed only for a server
 not declared, or one with no route, and the session then binds nothing there.
 
-session-mgr `recv`s all eight before doing anything. `desktop-session-mgr` gets the same with the
-compositor's route fourth, nine in all, and the control channels are 10 deep; `service-mgr`'s
+session-mgr `recv`s all nine before doing anything. `desktop-session-mgr` gets the same with the
+compositor's route fourth, ten in all, and the control channels are 11 deep; `service-mgr`'s
 `create_control_channel` says why the depth is a bound on the count rather than a round number.
 This list was three long until the PR #333 review, three parts after it had stopped being true,
 and six long until the PR #340 review, one part after.
@@ -140,6 +142,8 @@ from the same `Members`, with `/applications` and the console off and `/dev/draw
 - `/storage` and `/dev/storage` — the storage service's session endpoint, at the bases `/fs` (every
   mounted filesystem) and `/info` (the table), through the route `service-mgr` hands over;
 - `/dev/services` — `service-mgr`'s table of services (administration Part E.2b);
+- `/dev/net` — `netstack`'s session endpoint (Phase 8 Part C.3): connecting out, UDP on a port it
+  picks, pings and names, and **never a listener**, which is the view broker's `net-listen` grant;
 - `/dev/console` — **this column only** (`bind_console`); a graphical session has none;
 - `/dev/entropy` — the kernel's generator, in **every** namespace it builds, an application's too:
   random bytes and nothing else, which every process could read before the generator was a node;

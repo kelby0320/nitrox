@@ -237,7 +237,9 @@ impl Sockets {
             })
         };
         let kind = match asked {
-            Asked::Interfaces | Asked::Dns(_) | Asked::DnsVia(..) => return Err(Refusal::UNSUPPORTED),
+            Asked::Interfaces | Asked::Dns(_) | Asked::DnsVia(..) | Asked::SessionEndpoint => {
+                return Err(Refusal::UNSUPPORTED);
+            }
             Asked::Tcp(addr, port) => Kind::Tcp(tcp_conn::Conn::connect(self.ephemeral()?, (addr, port), nics, now)?),
             Asked::TcpListen(port) if in_use(self, port, true) => return Err(Refusal::ADDR_IN_USE),
             Asked::TcpListen(port) => Kind::Listen(tcp_conn::Listen::new(port)),

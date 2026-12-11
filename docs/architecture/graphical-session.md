@@ -285,6 +285,11 @@ view broker's `storage` grant.
 the table of services and nothing else; starting and stopping reach a program only through the
 `services` grant ([`rsproto-services-ops.md`](../spec/rsproto-services-ops.md)).
 
+**`netstack`'s session endpoint last** (Phase 8 Part C.3): its tenth extra, received with the three
+before it as the endpoints the shell only hands on, and bound at `/dev/net` in every application, so
+a terminal's shell connects and resolves names; listening reaches a program only through the
+`net-listen` grant ([`rsproto-net-ops.md`](../spec/rsproto-net-ops.md)).
+
 ## 4. The session recipe, and what the two supervisors share
 
 Both supervisors run the same five steps. Only the first and last differ.

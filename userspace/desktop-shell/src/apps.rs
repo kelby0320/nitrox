@@ -71,7 +71,8 @@ pub(super) fn read_applications(ns: Root<'_>) -> alloc::vec::Vec<Application> {
 /// - `/dev/views` at the session's base, so `with` reaches the broker as this session; an
 ///   application cannot choose another base.
 /// - `/dev/devices`, `/storage`, `/dev/storage`, `/dev/services`: info-only, none reaching a
-///   class, a mount or a start. `/session/user`: who the session is for.
+///   class, a mount or a start. `/dev/net`: sockets out and names, no listener. `/session/user`:
+///   who the session is for.
 /// - No disks: a program reaches one only through the broker's `disks` grant, as `with admin
 ///   nxinstall` does.
 ///
@@ -94,6 +95,7 @@ pub(super) fn build_app_namespace(l: &Launcher<'_>) -> Option<libsession::Constr
         devices_endpoint: l.devices,
         storage_endpoint: l.storage,
         services_endpoint: l.services,
+        net_endpoint: l.net,
         bind_applications: false,
         draw_endpoint: l.draw,
         desktop_endpoint: l.desktop,
@@ -236,6 +238,28 @@ fn status_of(ns: &Handle<Namespace, NsMutable>, path: &str, rights: Rights) -> i
 }
 
 /// Everything a launch needs: the authority this shell holds to start an application.
+/// **The session's endpoints this shell only hands on**, received after the view broker's, in
+/// order: none can do more than its session could.
+pub(super) struct Handed {
+    /// An info-only endpoint of the device manager's, at `/dev/devices` with base `/info`: nothing
+    /// reached through it can subscribe to a device.
+    pub(super) devices: Option<Endpoint>,
+    /// The storage service's session endpoint, at `/storage` and `/dev/storage`: the filesystems
+    /// and the table, so this shell cannot mount with it.
+    pub(super) storage: Option<Endpoint>,
+    pub(super) services: Option<Endpoint>,
+    /// `netstack`'s session endpoint, at `/dev/net`: no listener.
+    pub(super) net: Option<Endpoint>,
+}
+
+impl Handed {
+    pub(super) fn receive(setup: Option<&Endpoint>) -> Handed {
+        let (devices, storage) = (recv_endpoint(setup), recv_endpoint(setup));
+        let (services, net) = (recv_endpoint(setup), recv_endpoint(setup));
+        Handed { devices, storage, services, net }
+    }
+}
+
 pub(super) struct Launcher<'a> {
     /// The session's namespace, which is where `/bin/<program>` is resolved from.
     pub(super) session_ns: Root<'a>,
@@ -259,6 +283,8 @@ pub(super) struct Launcher<'a> {
     pub(super) storage: Peer<'a>,
     /// `service-mgr`'s services endpoint, bound at `/dev/services`.
     pub(super) services: Peer<'a>,
+    /// `netstack`'s session endpoint, bound at `/dev/net`.
+    pub(super) net: Peer<'a>,
     /// The user's home, bound as `/home` in an application's namespace.
     pub(super) home: &'a str,
     /// The session's user, bound as `/session/user` in an application's namespace; empty binds

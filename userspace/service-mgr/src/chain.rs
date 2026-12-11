@@ -17,6 +17,8 @@ pub(crate) struct ChainEndpoints {
     pub(crate) storage: Option<Endpoint>,
     /// The session endpoint for `/svc/services`: the table, and no admin.
     pub(crate) services: Option<Endpoint>,
+    /// `netstack`'s session endpoint: connecting out, and no listener.
+    pub(crate) net: Option<Endpoint>,
 }
 
 /// A copy of `h` to hand on, or `None`.
@@ -25,9 +27,24 @@ pub(crate) fn dup_endpoint(h: Option<&Endpoint>) -> Option<Endpoint> {
 }
 
 impl ChainEndpoints {
+    /// **The routes a session binds**, each `route(server, through)`: a server's, or one it derives.
+    pub(crate) fn routes(mut route: impl FnMut(&str, Option<&'static str>) -> Option<Endpoint>) -> ChainEndpoints {
+        ChainEndpoints {
+            tty: route("tty-server", None),
+            draw: route("compositor", None),
+            clip: route("clipboard-server", None),
+            views: route("view-broker", None),
+            devices: route("device-mgr", Some("info-endpoint")),
+            storage: route("storage-service", Some("session-endpoint")),
+            net: route("netstack", Some("session-endpoint")),
+            ..ChainEndpoints::default()
+        }
+    }
+
     /// Every handle, in the order `desktop-session-mgr` receives them.
-    fn all(self) -> [Option<Endpoint>; 9] {
-        [self.fs, self.profile, self.tty, self.draw, self.clip, self.views, self.devices, self.storage, self.services]
+    fn all(self) -> [Option<Endpoint>; 10] {
+        let s = self;
+        [s.fs, s.profile, s.tty, s.draw, s.clip, s.views, s.devices, s.storage, s.services, s.net]
     }
 
     fn duplicate(&self) -> ChainEndpoints {
@@ -41,6 +58,7 @@ impl ChainEndpoints {
             devices: dup_endpoint(self.devices.as_ref()),
             storage: dup_endpoint(self.storage.as_ref()),
             services: dup_endpoint(self.services.as_ref()),
+            net: dup_endpoint(self.net.as_ref()),
         }
     }
 }
@@ -67,7 +85,7 @@ pub(crate) fn bring_up_login_chain(root: &Handle<Namespace, NsReadOnly>, chain: 
     };
     // **Positional**: a reorder silently makes a session bind its home to the profile server.
     let s = serial;
-    for h in [s.fs, s.profile, s.tty, s.clip, s.views, s.devices, s.storage, s.services] {
+    for h in [s.fs, s.profile, s.tty, s.clip, s.views, s.devices, s.storage, s.services, s.net] {
         send_handle(&sess_ctrl, h);
     }
     // Kept, not closed: shutdown asks the supervisors to end their sessions.

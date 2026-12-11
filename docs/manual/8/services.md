@@ -108,8 +108,9 @@ Serves `/svc/views`: the view broker. When `with` asks for a view, such as `admi
 reads `/system/views.toml`, decides whether this account may have it and whether to ask for its
 password, and builds the view, a namespace holding what the view grants. It audits each request to
 the log. It fronts the account operations and the changes to the policy, and the desktop's power
-menu asks it to run `shutdown` in the `power` view. It holds `BIND_NAMESPACE`, to build views, and
-the clock, so that the `clock` grant can bind it into a view.
+menu asks it to run `shutdown` in the `power` view. It holds `BIND_NAMESPACE`, to build views; the
+clock, so that the `clock` grant can bind it into a view; and a route to `netstack`, which the
+`net-listen` grant binds at `/dev/net`.
 
 Without it `with` fails, so nothing can be administered from a session, and the desktop cannot
 restart or shut down. It is essential and `never`, and not critical.
@@ -147,8 +148,10 @@ Serves `/svc/net`: the network stack. It takes each network interface from `devi
 the network each is on for an address, by DHCP. `/svc/net/interfaces.tsm` is a table with a row
 for each interface: its name and MAC; its link, speed and duplex, and how often the link has
 changed; whether it is `down`, `discovering` or `leased`; and what it leased, an address, a router
-and DNS servers, with the seconds the lease has left. A session cannot reach it yet. It holds no
-syscaps.
+and DNS servers, with the seconds the lease has left. Under it, each socket is a path, as
+`tcp/10.0.2.2:7`, and a name's addresses are `dns/NAME.tsm` (`rsproto-net(7)`). **A session reaches
+it at `/dev/net`**, which connects, sends datagrams, pings and resolves names, and never listens:
+that is the `net-listen` grant's, as `with admin connect --listen PORT`. It holds no syscaps.
 
 Without it the machine has no network. It is not essential, and its policy is `always`: if it
 exits it is started again, after 200 ms and then longer, to 5 seconds, five times at most, and

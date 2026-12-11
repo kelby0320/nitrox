@@ -19,9 +19,10 @@ namespace of its own, at `/<name>` — and each path in the root is bound once, 
 **route**: an endpoint of `service-mgr`'s own, one per server. A resolve there is answered with a
 `SUBNAMESPACE` continuation into the registry, so **a restart rebinds only the registry** and
 reaches every binding of the path. The login supervisors are handed the same routes (Part E.1b),
-so that includes every session's. Two servers' routes lead to an endpoint the server minted for
-sessions (`registry::DERIVED`), re-derived each time it comes up. See the design doc's § *Servers,
-and the registry*.
+so that includes every session's. Three servers' routes lead to an endpoint the server minted for
+sessions (`registry::DERIVED`), re-derived each time it comes up. A declaration's `routes` names
+the servers a service is handed a route to at its start, as the view broker is `netstack`'s. See
+the design doc's § *Servers, and the registry*.
 
 Design doc: **`docs/architecture/service-manager.md`** — read it before significant
 work. The init/service-mgr boundary, the capability posture, the RS startup protocol,

@@ -22,6 +22,16 @@ pub enum Asked<'a> {
     Dns(&'a str),
     /// `dns-via/<address>:<port>/<name>.tsm`.
     DnsVia(Ipv4Addr, u16, &'a str),
+    /// `session-endpoint`: an endpoint of the server's own for sessions, which `service-mgr` asks for.
+    SessionEndpoint,
+}
+
+impl Asked<'_> {
+    /// **Whether a session's endpoint answers it**: not a listener, a port of the caller's choosing,
+    /// or another endpoint. Listening is the `net-listen` grant's.
+    pub fn sessions(&self) -> bool {
+        !matches!(self, Asked::TcpListen(_) | Asked::UdpBind(_) | Asked::SessionEndpoint)
+    }
 }
 
 /// Why a suffix is refused.
@@ -40,6 +50,7 @@ pub fn parse(suffix: &[u8]) -> Result<Asked<'_>, Unasked> {
         return match s {
             "interfaces.tsm" => Ok(Asked::Interfaces),
             "udp" => Ok(Asked::Udp(None)),
+            "session-endpoint" => Ok(Asked::SessionEndpoint),
             _ => Err(Unasked::NotFound),
         };
     };
@@ -101,6 +112,18 @@ mod tests {
         assert_eq!(parse(b"ping/10.0.2.2"), Ok(Asked::Ping(HOST)));
         assert_eq!(parse(b"dns/gate.nitrox.test.tsm"), Ok(Asked::Dns("gate.nitrox.test")));
         assert_eq!(parse(b"dns-via/10.0.2.2:53/x.test.tsm"), Ok(Asked::DnsVia(HOST, 53, "x.test")));
+        assert_eq!(parse(b"session-endpoint"), Ok(Asked::SessionEndpoint));
+    }
+
+    #[test]
+    fn a_session_is_answered_all_but_a_listener_a_port_it_picks_and_an_endpoint() {
+        let refused = ["tcp-listen/80", "udp-bind/53", "session-endpoint"];
+        for p in refused {
+            assert!(!parse(p.as_bytes()).unwrap().sessions(), "{p}");
+        }
+        for p in ["tcp/10.0.2.2:7", "udp", "udp/10.0.2.2:53", "ping/10.0.2.2", "dns/x.tsm", "interfaces.tsm"] {
+            assert!(parse(p.as_bytes()).unwrap().sessions(), "{p}");
+        }
     }
 
     #[test]

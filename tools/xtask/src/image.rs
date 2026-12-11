@@ -120,6 +120,8 @@ essential = true\n\
 syscaps = [\"BIND_NAMESPACE\"]\n\
 # The clock node, moved here once: the `clock` grant binds it into a view at `/dev/clock`.\n\
 clock = true\n\
+# A route to netstack, which the `net-listen` grant binds at `/dev/net` in a view.\n\
+routes = [\"netstack\"]\n\
 \n\
 [service.view-broker.restart]\n\
 policy = \"never\"\n\

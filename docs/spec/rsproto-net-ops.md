@@ -1,14 +1,16 @@
 # rsproto — Net operations (`0x12xx`)
 
 **Status: normative for what is built (2026-12-11).** Served by `userspace/netstack/` and encoded
-by `userspace/librsproto/src/net.rs`. Sockets built with Phase 8 Part C.1, names with C.2; see
+by `userspace/librsproto/src/net.rs`. Sockets built with Phase 8 Part C.1, names with C.2, and a
+session's `/dev/net` with C.3; see
 [`phase-8-networking.md`](../planning/phase-8-networking.md) § *Part C* for the design and why each
 piece is shaped as it is. IPv4 alone.
 
 ## The shape
 
-`netstack` is served at `/svc/net` in the root namespace. **Every socket is a path** under it, and
-**a lookup is the operation**: resolving `tcp/10.0.2.2:7` connects.
+`netstack` is served at `/svc/net` in the root namespace, and at `/dev/net` in every session and
+application through its **session endpoint** (§ *The session endpoint*). **Every socket is a path**
+under it, and **a lookup is the operation**: resolving `tcp/10.0.2.2:7` connects.
 
 | Path | Answer |
 |---|---|
@@ -21,6 +23,7 @@ piece is shaped as it is. IPv4 alone.
 | `ping/<address>` | an ICMP echo channel |
 | `dns/<name>.tsm` | a read-only memory object: a TSM1 table of the name's addresses (§ *Names*) |
 | `dns-via/<address>:<port>/<name>.tsm` | the same, asked of that server alone |
+| `session-endpoint` | a forwarding endpoint of the server's own for sessions: the root's alone |
 
 An address is a dotted quad, a host's: not `0.0.0.0`, `255.255.255.255` or multicast. A port is 1
 to 65,535 in decimal digits. **A lookup is refused by its `KError` alone**, as the kernel passes
@@ -37,6 +40,23 @@ of the kernel's eight places for the endpoint's lookups. A channel carries `SEND
 `TRANSFER` and `INSPECT`: it can be handed to another process, and **not duplicated**, as two holders
 would take each other's replies; `Clone` gives a second holder its own. **Closing it closes the
 socket** once no channel holds it.
+
+## The session endpoint
+
+**`service-mgr` asks for it** each time `netstack` comes up, as a derived endpoint, binds it in its
+registry, and hands the login supervisors the route to it, which they bind at `/dev/net` in every
+session and application ([`service-manager.md`](../architecture/service-manager.md)). **It answers
+every path but three, `NotFound`**: `tcp-listen/…` and `udp-bind/…`, so a session connects out,
+sends datagrams from a port the server picks, pings and resolves, and never listens or takes a port
+of its choosing; and `session-endpoint`, so it mints nothing. Listening is the view broker's
+`net-listen` grant, which binds `service-mgr`'s route to the whole endpoint at `/dev/net` in a view
+([`views-toml-schema.md`](views-toml-schema.md)).
+
+- **One is minted at a time**, as its end takes a slot of the server's wait set: a second is
+  refused `WouldBlock` while the first is open.
+- **Minted before any NIC is taken**: `netstack` serves its endpoint from its `Ready` until it is
+  asked for the session endpoint, for at most the 5 s `service-mgr` waits for it, and only then
+  subscribes to its NICs.
 
 ## Names
 
