@@ -106,7 +106,6 @@ pub(crate) fn cmd_qemu(
         .arg("-no-reboot")
         .arg("-no-shutdown");
     if grab {
-        // macOS QEMU has no GTK backend at all; Cocoa's `full-grab` is the same bargain.
         if cfg!(target_os = "macos") {
             qemu.arg("-display").arg("cocoa,full-grab=on");
             println!(

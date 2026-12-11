@@ -104,10 +104,13 @@ supervisors share it.
 
 ## Testing
 
-There is no syscall mock here. On the host a syscall is Linux's of that number, so a test stops
-short of the first one; libos's model of the kernel, its `mock` feature, is the seam for code above
-this crate. Under Miri `cfg(miri)` twins stand in for the assembly: `syscall6` refuses every
-syscall `Unsupported`, and `exit` panics, failing the test that reaches it.
+There is no syscall mock here. **On an x86_64 host the real assembly is compiled and a syscall is
+that host's of the same number** — Linux's on Linux, XNU's on an Intel Mac — so a test stops short
+of the first one; libos's model of the kernel, its `mock` feature, is the seam for code above this
+crate. Where the instruction cannot be emitted, under Miri and on a **non-x86_64 host**, twins
+stand in for the assembly: `syscall6` refuses every syscall `Unsupported`, and `exit` panics,
+failing the test that reaches it. A twin is for a host build alone: a Nitrox target that is not
+x86_64 is a `compile_error!` in `lib.rs`, not a system whose syscalls all answer `Unsupported`.
 
 For tests that need real syscalls, use the QEMU integration test harness.
 

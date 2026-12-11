@@ -6,6 +6,7 @@
 //! hard link has a path of its own, and costs nothing on the same filesystem. The source is copied,
 //! as `tools/std/library/`'s files are written over it in place, which through a hard link would
 //! rewrite the stock toolchain's file too.
+//! **Not on macOS**: no hard link has a path of its own there, so every file is copied ([`install`]).
 
 use std::fs;
 use std::io;
@@ -71,8 +72,7 @@ pub(crate) fn cmd_toolchain() -> R<()> {
     Ok(())
 }
 
-/// Put one stock file into the assembly: hard-linked, but **copied on macOS, where a link makes
-/// [`check_sysroot`] answer the stock toolchain at random** (`docs/architecture/toolchain.md`).
+/// Put one stock file in. **Copied on macOS**, where a link makes [`check_sysroot`] answer at random.
 fn install(from: &Path, to: &Path) -> io::Result<()> {
     if cfg!(target_os = "macos") { fs::copy(from, to).map(|_| ()) } else { fs::hard_link(from, to) }
 }

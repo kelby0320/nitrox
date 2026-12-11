@@ -40236,10 +40236,13 @@ one:
 - **`libkern`'s `asm!` named x86 registers with no `target_arch` gate**, and `xtask` links the
   crate — through `libui`, `libterm`, `view-broker` and the ext4 library, whose expected answers a
   gate computes rather than stores. On an x86_64 Linux host that compiles by accident; it is the
-  whole of the error on aarch64. The six sites already had `cfg(miri)` twins for "no assembly
-  here", so the fix was to widen that condition rather than add one: `cfg(all(not(miri),
-  target_arch = "x86_64"))` and its complement. **No shipped binary can reach a twin** — no Nitrox
-  target is anything but x86_64 — so the arm is host tooling, not a second implementation.
+  whole of the error on aarch64. The five `asm!` sites already had `cfg(miri)` twins for "no
+  assembly here", so the fix was to widen that condition rather than add one: `cfg(all(not(miri),
+  target_arch = "x86_64"))` and its complement. **A twin is host tooling, not a second
+  implementation**, and `lib.rs` now enforces that: a Nitrox target that is not x86_64 is a
+  `compile_error!`, since the cfg alone would have let the aarch64 port the architecture designs in
+  build a system answering every syscall `Unsupported` — a silent runtime failure where the missing
+  port had been a compile error (#494's review, finding 2).
 - **The toolchain assembly cannot hard-link on macOS.** It reported the stock sysroot about as
   often as its own, between runs of the same unchanged binary, which first read like an
   intermittent bug in the check. dyld resolves the driver library's `@executable_path` through the
@@ -40257,8 +40260,10 @@ one:
   the same bargain GTK's grab makes. Homebrew's firmware path joined the OVMF list beside the
   Intel prefix already there.
 
-- **The kernel's host unit tests cannot run off x86_64**: `crate::arch` has an arm for that
-  alone, so the crate does not compile there, let alone test. `cargo xtask test` skips them saying
+- **The kernel's host unit tests need an x86_64 *Linux* host**: `crate::arch` has one arm, and the
+  Limine requests' `link_section`s are ELF names a Mach-O target rejects outright, so an Intel Mac
+  is as unable as an Apple Silicon one — the arch alone is the wrong question to ask, and asking it
+  was the review's first finding. `cargo xtask test` and `cargo xtask miri` skip that step saying
   why, rather than failing. `test-qemu` tests the kernel as it really runs.
 
 **One host test is left failing, deliberately.** Homebrew's `mcopy` writes a long name's comma as

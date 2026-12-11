@@ -15,6 +15,10 @@
 
 #![cfg_attr(not(test), no_std)]
 
+// The no-asm twins are for a host build alone; a missing port must fail here, not at runtime.
+#[cfg(all(not(miri), target_os = "nitrox", not(target_arch = "x86_64")))]
+compile_error!("libkern has no syscall assembly for this Nitrox target: port syscall.rs and debug.rs to it");
+
 pub mod abi;
 pub mod channel;
 pub mod clock;

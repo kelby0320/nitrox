@@ -137,8 +137,7 @@ pub unsafe fn syscall6(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5:
     ret
 }
 
-/// [`syscall6`] where the instruction cannot be emitted: under Miri, and on the non-x86_64 host
-/// `xtask` links this crate for. A host test that reaches a syscall is refused; no target does.
+/// [`syscall6`] where the instruction cannot be emitted: under Miri, and on a non-x86_64 host.
 ///
 /// # Safety
 /// None of its own: it touches nothing, and is `unsafe` to be called as the real one is.

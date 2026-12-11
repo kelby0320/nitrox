@@ -115,6 +115,17 @@ jobs:
           (cd userspace && cargo clippy --keep-going --all-features -- $D)
           (cd userspace && cargo clippy --keep-going --workspace --lib --profile test --all-features --target $H -- $D)
 
+      # **The macOS build, held from Linux.** `xtask` links libkern through libui, libterm,
+      # view-broker and the ext4 library, so an `asm!` or `core::arch::x86_64` there that no
+      # `target_arch` gate covers breaks an aarch64 developer machine while everything above stays
+      # green. These two compile the arms that machine takes: libkern for a non-x86_64 bare target,
+      # and the whole of xtask for an Apple Silicon host. Neither links, so neither needs a linker.
+      - name: the non-x86_64 host arms compile
+        run: |
+          rustup target add aarch64-apple-darwin
+          (cd userspace && cargo check -p libkern --lib --target aarch64-unknown-none -Z build-std=core)
+          (cd tools && cargo check --all-targets --target aarch64-apple-darwin)
+
       # The three workflows' control flow, every agent stubbed. No workflow runs.
       - name: workflow checks
         run: |

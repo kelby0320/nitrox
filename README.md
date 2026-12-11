@@ -38,9 +38,10 @@ The system call ABI, the wire formats and the kernel's internals are not yet sta
 
 ## Building it
 
-It builds on a Linux or a macOS host, Apple Silicon included — the guest is x86_64 either way, and
-nothing in the build cares what the host's architecture is. The package names below are Debian's
-and Ubuntu's, with Homebrew's after them.
+It builds on a Linux or a macOS host, Apple Silicon included: the guest is x86_64 either way, and
+everything the build produces is cross-compiled to it. **One thing is bound to the host**, and is
+skipped elsewhere with a reason — the kernel's own *host* unit tests, which need an x86_64 Linux
+host (below). The package names below are Debian's and Ubuntu's, with Homebrew's after them.
 
 **Rust, by [rustup](https://rustup.rs).** The kernel and the tools build on an exact stable;
 userspace builds on an exact nightly, used only to rebuild the standard library for its hard-float
@@ -67,11 +68,17 @@ requires.
 guest on an Apple Silicon host at all, so leave `--kvm` off. Homebrew's QEMU is ≥ 9.0 and carries
 the firmware. Two differences follow from the host rather than from choice: `e2fsprogs` and
 `util-linux` are keg-only there, so `xtask` adds their `sbin` to the PATH it gives its children,
-and QEMU has no GTK backend, so `--grab` asks the Cocoa window for a full keyboard grab
-(`Ctrl-Opt-G` releases it, where Linux uses `Ctrl-Alt-G`). The integration suite passes: `cargo
-xtask test-qemu` boots in about 80 s emulated. The kernel's *host* unit tests are the one thing
-that cannot run, since `crate::arch` has an x86_64 arm only; `cargo xtask test` says so and skips
-them.
+and QEMU has no GTK backend, so `--grab` asks Cocoa for `full-grab` instead: click in the window to
+take the pointer, and `Ctrl-Opt-G` releases it where Linux uses `Ctrl-Alt-G`. How much of the
+keyboard that wins is **not** established here — Cocoa's capture of the system chords is reported
+to need Accessibility permission for QEMU, and to hold only while the pointer is grabbed, where
+GTK's `grab-on-hover` needs no click. The integration suite passes: `cargo xtask test-qemu` boots
+in about 80 s emulated.
+
+**The kernel's host unit tests cannot run** off an x86_64 Linux host: `crate::arch` has one arm, and
+the Limine requests' `link_section`s are ELF names that a Mach-O target rejects outright — so an
+Intel Mac is as unable as an Apple Silicon one. `cargo xtask test` and `cargo xtask miri` both skip
+that step saying why; `test-qemu` exercises the kernel as it really runs.
 
 **One host test fails there, for a reason outside this repository.** Homebrew's `mcopy` writes a
 long name's comma as `_` non-deterministically — six runs in eight, from an unchanged command in an
@@ -79,6 +86,11 @@ unchanged directory — so the fixture
 `fs-server-fat`'s `a_long_name_with_a_part_out_of_place_is_dropped` asks for is not the one it
 gets, and the test says so on its control assertion. A comma is legal in a long name and Linux's
 mtools writes it, so the test is right and the tool is wrong; it has not been loosened to suit it.
+
+**Mind what that costs**, because `cargo xtask test` stops at the first step that fails: with
+`fs-server-fat` failing, the fifteen userspace packages after it and smoltcp's suite never run on
+that invocation. Until the host tool is fixed, reach them directly — `cargo test -p <name> --lib
+--target "$(rustc -vV | sed -n 's/^host: //p')"` from `userspace/`.
 
 ## Running it
 
@@ -99,7 +111,7 @@ starts, and `man shell` is a tour of the shell.
 ## Testing it
 
 ```
-cargo xtask test           # the host-side unit tests
+cargo xtask test           # the host-side unit tests (the kernel's need an x86_64 Linux host)
 cargo xtask test-qemu      # boot a self-test image headless; pass or fail by its exit code
 cargo xtask test-interactive   # boot the release image and drive a login and a shell
 ```

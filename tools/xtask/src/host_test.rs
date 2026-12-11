@@ -10,13 +10,14 @@ pub(crate) fn cmd_test() -> R<()> {
     // harness, so the host triple is forced; `--lib` skips the `#![no_main]` bin.
     let host = host_triple()?;
     let kernel_dir = repo_root().join("kernel");
-    if host.starts_with("x86_64") {
+    if kernel_builds_for_host(&host) {
         run(Command::new("cargo").arg("test").arg("--lib").arg("--target").arg(&host).current_dir(&kernel_dir))?;
     } else {
         println!(
-            "xtask: SKIPPING the kernel's host tests — `crate::arch` has an arm for x86_64 only, \
-             so on {host} the crate does not compile at all, let alone test. Everything else here \
-             runs. CI is x86_64, and `cargo xtask test-qemu` tests the kernel as it really runs."
+            "xtask: SKIPPING the kernel's host tests — the crate does not compile for {host} at \
+             all, let alone test: `crate::arch` has an x86_64 arm only, and the Limine requests' \
+             sections are ELF names. CI is x86_64 Linux, and `cargo xtask test-qemu` tests the \
+             kernel as it really runs."
         );
     }
 

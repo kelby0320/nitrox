@@ -54,7 +54,7 @@ pub fn exit(status: i64) -> ! {
     panic!("exit({status})")
 }
 
-/// [`crash`] under Miri, as [`exit`] is.
+/// [`crash`] without the instruction, as [`exit`] is.
 #[cfg(any(miri, not(target_arch = "x86_64")))]
 pub fn crash(code: i32) -> ! {
     panic!("crash({code})")
@@ -76,7 +76,7 @@ pub fn thread_exit(status: i64) -> ! {
     }
 }
 
-/// [`thread_exit`] under Miri, as [`exit`] is.
+/// [`thread_exit`] without the instruction, as [`exit`] is.
 #[cfg(any(miri, not(target_arch = "x86_64")))]
 pub fn thread_exit(status: i64) -> ! {
     panic!("thread_exit({status})")
@@ -107,9 +107,9 @@ pub unsafe fn thread_exit_unmapping(addr: u64, len: u64, status: i64) -> ! {
     }
 }
 
-/// [`thread_exit_unmapping`] under Miri, as [`exit`] is.
+/// [`thread_exit_unmapping`] without the instruction, as [`exit`] is.
 /// # Safety
-/// None under Miri, where nothing is unmapped.
+/// None of its own: nothing is unmapped, as nothing is mapped.
 #[cfg(any(miri, not(target_arch = "x86_64")))]
 pub unsafe fn thread_exit_unmapping(_addr: u64, _len: u64, status: i64) -> ! {
     panic!("thread_exit({status})")
