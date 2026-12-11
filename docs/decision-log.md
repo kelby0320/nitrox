@@ -40297,3 +40297,24 @@ having beyond the demo: every one of these was a place the build read the host a
 - **Bounded, and ready first** (the review): `always` with no limit restarted a server that died
   before its `Ready` as bring-up's, every time, and the login never came; booted, 13 restarts and
   no login. `netstack` is restarted five times at most, and says it is ready before it takes a NIC.
+
+## 2026-12-11 — Phase 8 Part C detailed: sockets as paths, each its own channel
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *Part C*. The maintainer's calls:
+- **A socket is its own channel**, a capability a process can hold, hand on or close, **capped at
+  the server's wait set for now**: 20 sockets, the 32 less what the server, four NICs and its
+  session endpoint take.
+  `TODO(server-fanout)`, the kernel's readiness mechanism, is what lifts the cap, and its trigger
+  moves to Phase 9's browser; the protocol does not change when it lands. A socket numbered within
+  a per-process session would fit the limit, and would not be a capability.
+- **Sockets and names are paths** under netstack's endpoint: a lookup of `tcp/<address>:<port>`
+  connects, `tcp-listen/<port>` listens, and `dns/<name>.tsm` is a TSM1 table of addresses, so
+  `open` reads a name in the shell. Lookups were already asynchronous operations returning handles.
+  **A socket's lookup is answered at once with its channel**, its outcome the channel's first
+  message: the kernel passes a lookup's refusal on as a `KError` alone, and holds 8 lookups at a
+  time for an endpoint, which connects held through their handshakes would take (the review).
+- **A session connects out; listening is a grant**: a session's `/dev/net` is a derived endpoint
+  that refuses `tcp-listen` and `udp-bind`, and the view grant `net-listen` binds the full one.
+- **The resolver is ours**, over a smoltcp UDP socket: CNAME chains, a TCP retry for a truncated
+  answer, a cache by TTL, and a server named for a lookup, which the gate needs as QEMU's own DNS
+  forwards to the host's.

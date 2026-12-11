@@ -27,6 +27,8 @@ make the browser a compiler-porting project rather than a browser project.
 
 - [ ] A restricted HTML/CSS/JS engine on pure-Rust crates
 - [ ] `rustls`-based HTTPS (from [Phase 8](phase-8-networking.md))
+- [ ] More than netstack's 20 sockets at once: `TODO(server-fanout)`, the kernel's readiness
+      mechanism, whose trigger Phase 8 Part C moved here
 - [ ] Layout and painting onto `libui` / `libdraw`
 
 ### The parallel track: package management and system administration

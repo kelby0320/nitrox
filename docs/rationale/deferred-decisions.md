@@ -1526,10 +1526,11 @@ queue already exists and is the architecture's answer to async events, so this i
 extension rather than a new concept. The sharp edge is that the queue drops on overflow
 (`KIND_NOTIFICATIONS_DROPPED`), and a dropped readiness wakeup is a permanently stuck
 client unless the server treats that notification as "rescan everything" — which means the
-mechanism has to be designed with the fallback, not have it bolted on. Trigger: a server
-that genuinely needs more than ~31 concurrent clients, or the first time a stalled client
-starving others is observed rather than theorised — most likely the desktop, where a
-compositor holds a channel per window rather than per short-lived listing.
+mechanism has to be designed with the fallback, not have it bolted on. Trigger: Phase 9's
+browser, which needs more than netstack's 20 sockets at once (Phase 8 Part C, 2026-12-11, caps a
+socket's channels at its wait set until then), or the first time a stalled client starving others
+is observed rather than theorised — most likely the desktop, where a compositor holds a channel
+per window rather than per short-lived listing.
 
 **The bug bash found the class** (2026-10-20: sec-4, sup-6, and the rest in pre-Phase-7 Part H's
 detail). Every server a session reaches is one pool for the machine:
