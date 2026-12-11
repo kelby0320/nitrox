@@ -7,7 +7,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
 parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 to A.4 built
 2026-12-09 — Part A built; Part B detailed 2026-12-09, B.1 built 2026-12-10, B.2, B.3 and their
-gate built 2026-12-10 — Part B built.**
+gate built 2026-12-10 — Part B built; Part C detailed 2026-12-11.**
 
 ---
 
@@ -483,20 +483,153 @@ reason.
 
 ## Part C — Sockets as capabilities
 
-**The architectural question of this phase.** A socket is a capability obtained from a server,
-not a number in a per-process table.
-- **C.1 The protocol**, a spec of its own on `librsproto`. It says:
-  - what a TCP connection, a listening socket, a connection it accepted, and a UDP endpoint each
-    are as namespace objects, where each is reached, and which rights each carries;
-  - how bytes flow: a window the server keeps, so a slow reader holds its sender back;
-  - shutdown, close, and errors. No smoltcp type is in it.
-- **C.2 Names**: DNS by a resolver the server holds. **This sub-part decides** between smoltcp's
-  client, which holds one server and one answer by default and has no TCP fallback, and our own
-  over a UDP socket.
-- **C.3 Native clients**: a client library over `libos`, and the commands a person needs to see
-  the network: its address, a ping, a lookup, each with its manual page.
-- **Gate**: boot-probe connects to a server xtask runs on the host and exchanges bytes both ways,
-  accepts a connection the host makes, and resolves a name.
+**Detailed 2026-12-11**, on `main` at #496's merge (`7d9c4d4f`). No kernel or ABI change: a
+protocol of its own on `librsproto`, the server's sockets and resolver, a session endpoint, a view
+grant, a client library and four commands. **The maintainer's calls: a socket is its own channel,
+capped at the server's wait set for now; sockets and names are paths; a session connects out, and
+listening is a grant; the resolver is ours.**
+
+### Where C starts
+
+Measured on `main` at `7d9c4d4f`:
+- **`/svc/net` answers one resolve**, `interfaces.tsm`, and only the root namespace reaches it: no
+  session binds the server.
+- **smoltcp is built with `socket-tcp`, `socket-udp` and `socket-icmp`**, and not `socket-dns`.
+  - A listening TCP socket **becomes** the connection it accepts: there is no backlog, so taking
+    several at once means several listening sockets.
+  - It chooses no local port, and refuses 0.
+  - A receive buffer must stay at most 65,535 bytes, as #1227 is not patched (B.1).
+- **Each NIC is an interface of its own**, with its own socket set.
+- **The server's wait set holds 32**: its endpoint, control channel and subscription, and a read
+  and a write for each of up to four NICs, 11, so 21 are left.
+  - Escaping the limit is `TODO(server-fanout)`, a readiness mechanism in the kernel: one wait
+    slot for any number of channels.
+  - Its trigger is a server that needs more than about 31 clients at once.
+- **A lookup is asynchronous**: a resolve a server is forwarded is answered whenever the server
+  replies, with no deadline, so a server must answer every one.
+- **An IPC message is 4 KiB with up to 8 handles**: 4,008 bytes of payload, less the RS header.
+- **An error reply carries a `KError`, a `server_code` and a message.**
+- **`service-mgr` routes 14 endpoints**: a release image uses 12, its 10 servers and 2 derived
+  endpoints, and a test image 13.
+- **A session binds a fixed set of endpoints** (`libsession::Members`), and a view adds by named
+  grants: `disks`, `storage`, `views`, `accounts`, `services`, `power`, `clock`, `logs` and
+  `kernel-log`.
+- **QEMU's user network** maps `10.0.2.2` to the host's loopback, for TCP and UDP from the guest.
+  - It forwards a host port into the guest only with `hostfwd`.
+  - Its DNS server, `10.0.2.3`, forwards to the host's own resolver, so a name resolved there
+    depends on the host's network.
+- **`librsproto`'s ops use the ranges `0x00` to `0x11`**: `0x12` is free.
+
+### C.1 The protocol, and the server's sockets
+
+**`rsproto-net-ops.md`, ops `0x12xx`.** No smoltcp type is in it. <!-- check-docs: allow-missing -->
+
+- **Every socket and every name is a path** under netstack's endpoint: `/svc/net` in the root, and
+  `/dev/net` in a session (C.3). Addresses are IPv4 dotted quads; IPv6 waits. A lookup is the
+  operation, answered with a channel or a table:
+
+  | Path | Answers | Endpoint |
+  |---|---|---|
+  | `tcp/<address>:<port>` | a connection, once its handshake completes | both |
+  | `tcp-listen/<port>` | a listener | full |
+  | `udp` | a UDP socket on a port the server picks | both |
+  | `udp/<address>:<port>` | one with a default peer | both |
+  | `udp-bind/<port>` | one on a port the caller picks | full |
+  | `ping/<address>` | an ICMP echo channel | both |
+  | `dns/<name>.tsm` | a TSM1 table of addresses, by the lease's servers (C.2) | both |
+  | `dns-via/<address>:<port>/<name>.tsm` | the same, by one server | both |
+  | `interfaces.tsm` | the interfaces, as now | both |
+
+- **A connection's lookup** is answered once the handshake completes. It is refused `NotFound` at
+  once when no interface reaches the address, and `TimedOut` after 30 s. A reset is refused with
+  the server code `REFUSED`.
+- **A connection's channel**:
+  - `Read`, with a count of at most 4,000, held until bytes arrive or the peer ends; an empty
+    answer is the end.
+  - `Write`, answered with how many bytes smoltcp took, and **held while none fit: the window the
+    server keeps**, so a slow reader holds its sender back.
+  - `Shutdown`, of the write half, sends a FIN.
+  - `Info`: the local and peer addresses, and the state.
+  - `SetOption`: no-delay and keep-alive.
+  - **Closing the handle closes the connection**: a FIN after what is queued, then an abort if
+    it is not acknowledged within 10 s.
+  - One `Read` and one `Write` are outstanding at a time.
+- **A listener's channel**: `Accept`, held until a connection is established, answered with that
+  connection's channel. It listens on every leased interface, with four listening smoltcp sockets
+  on each as its backlog.
+- **A UDP socket's channel**: `SendTo` and `RecvFrom` (held), each with a datagram and its peer,
+  and `Send` and `Recv` for one with a default peer. A datagram is at most 1,472 bytes.
+- **A ping channel**: `Echo`, with a sequence number and a payload, answered with the round trip,
+  or `TimedOut` after 5 s.
+- **Rights**: a socket's channel carries `SEND`, `RECV`, `WAIT`, `TRANSFER` and `DUPLICATE`, so a
+  process can hand one to another, as it can any capability.
+- **Errors**: a `KError` and a `server_code`: `REFUSED`, `RESET`, `UNREACHABLE`, `ADDR_IN_USE`,
+  `NAME_NOT_FOUND` (with `NotFound`) and `TOO_MANY` (with `WouldBlock`).
+- **Ports**: an ephemeral one is chosen at random from 49,152 to 65,535, from the server's own
+  generator, skipping those in use.
+- **Interfaces**: a connection or a datagram leaves by the first leased interface whose subnet
+  holds its destination, else by the first with a default route.
+- **The cap**: at most **21 sockets**, the wait set's 32 less 11. One past it is refused
+  `WouldBlock`, `TOO_MANY`. `TODO(server-fanout)`'s trigger moves to Phase 9's browser: the
+  protocol does not change when it lands, only how the server waits.
+- **Buffers**: 32 KiB each way for a TCP connection, under #1227's bound, and 16 KiB for a UDP
+  socket.
+
+### C.2 Names
+
+- **A resolver in netstack's library**, over a smoltcp UDP socket, host-tested:
+  - A records; CNAME chains, at most eight;
+  - the lease's DNS servers in turn, 2 s each, three rounds;
+  - a retry over TCP when an answer is truncated;
+  - a cache of 64 names, each kept for its TTL.
+- **An answer is a TSM1 table**: `name`, `address` and `ttl`, a row for each address. A name that
+  does not exist is refused `NotFound`, `NAME_NOT_FOUND`.
+- **`dns-via`** asks one server, for a person checking one and for the gate.
+
+### C.3 Native clients
+
+- **`libnet`**, a client library over `libos`: `connect`, `listen`, `udp`, `lookup` and `ping`,
+  the codecs in `librsproto::net`. Part D builds `std::net` on it, so it is written to join the six
+  crates `std` depends on: `libos` and below, no external crate.
+- **A session's `/dev/net`**: netstack derives a `session-endpoint` (`service-mgr`'s `DERIVED`),
+  which answers everything but `tcp-listen` and `udp-bind`, `NotFound`. `libsession` binds it in
+  every session and application. That makes 13 routes in a release image and 14, all of them, in a
+  test image.
+- **A view grant, `net-listen`**: the full endpoint, bound at `/dev/net` in the view, so
+  `with admin connect --listen 8080` serves.
+- **Commands**, in coreutils, each with its manual page:
+  - `net`: the interfaces, as a table;
+  - `lookup NAME`: its addresses, as a table;
+  - `ping ADDRESS`: echoes and their round trips;
+  - `connect HOST:PORT`: the pipe's bytes to a connection and its bytes back; `--listen PORT`
+    serves one.
+- **Docs**: `rsproto-net-ops.md`; `networking.md`'s sockets and names; the session's `/dev/net` and <!-- check-docs: allow-missing -->
+  the grant in their architecture docs; `TODO(server-fanout)`'s trigger.
+
+### The gate
+
+- **xtask serves the host's side** of `test-qemu`'s first NIC:
+  - a TCP echo server on `127.0.0.1`;
+  - a DNS server on `127.0.0.1`, answering one name;
+  - `hostfwd` of a host port to a guest port.
+  The ports are fixed, and a port already taken fails the gate saying so.
+- **boot-probe**, on the root endpoint:
+  - **connects** to the echo server at `10.0.2.2`, writes 256 KiB and reads it back: past one
+    message and past a window;
+  - **listens**, asks xtask on the serial line to connect, and exchanges bytes both ways;
+  - **resolves** the gate's name through `dns-via`, and a name the server does not have,
+    `NotFound`;
+  - is **refused** a connection to a port nothing listens on, `REFUSED`;
+  - meets the **cap**: a 22nd socket refused `WouldBlock`;
+  - and through a **session's endpoint**, is refused `tcp-listen`.
+- **`test-interactive`**: `net` and `lookup` at the prompt, the lookup through the lease's server
+  answered or refused as the host's network allows.
+- **A ping of the gateway**, if both CI's QEMU and the local one answer one; else a host test only.
+- **Host tests**: the protocol's codecs; paths parsed; ports chosen; the interface chosen; the
+  resolver against crafted answers, truncation, CNAME loops and the cache; the cap.
+
+Each check is controlled against its mutation: the window not held, the listener's backlog not
+re-armed, the session endpoint answering `tcp-listen`, the resolver's cache never expiring.
 
 ## Part D — `std::net`
 
