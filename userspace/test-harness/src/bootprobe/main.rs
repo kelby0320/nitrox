@@ -53,6 +53,7 @@ mod replies;
 mod services;
 mod setup;
 mod shell_waits;
+mod sockets;
 mod std_io;
 mod std_programs;
 mod storage;

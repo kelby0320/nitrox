@@ -27,6 +27,7 @@
 extern crate alloc;
 
 mod admin;
+mod grants;
 mod wire;
 
 use alloc::string::String;
@@ -189,11 +190,13 @@ enum Endpoint {
 struct Broker {
     storage: Storage,
     /// Endpoints for the `services`, `power` and `logs` grants, **resolved when first needed** and
-    /// held for the boot; and the clock node for `clock`, which `service-mgr` moves here at start.
+    /// held for the boot; the clock node for `clock`, which `service-mgr` moves here at start, and
+    /// its route to `netstack` for `net-listen`, after it.
     services_admin: Option<Ch>,
     power: Option<Ch>,
     logs: Option<Ch>,
     clock: Option<clock::Clock>,
+    net: Option<Ch>,
     root_ns: Root,
     notif: Handle<Notify, Only>,
     /// The control channel, for a shutdown's `CTRL_OP_SHUTDOWN`. `service --stop` never sends it:
@@ -865,33 +868,8 @@ impl Broker {
                     };
                     libsession::share_block_devices(&self.root_ns, &view_ns, &in_use);
                 }
-                // The service answers every request on a session opened at the binding, so
-                // holding it is the authority.
-                Grant::Storage => {
-                    let slot = &mut self.storage.endpoint;
-                    if !bind_endpoint_at(&self.root_ns, slot, STORAGE_ADMIN, &view_ns, STORAGE_GRANT) {
-                        return Err("the storage service is not there to grant");
-                    }
-                }
-                // As for storage, bar an essential service's stop, which `service-mgr` refuses.
-                Grant::Services => {
-                    let slot = &mut self.services_admin;
-                    if !bind_endpoint_at(&self.root_ns, slot, SERVICES_ADMIN, &view_ns, SERVICES_GRANT) {
-                        return Err("service-mgr's admin endpoint is not there to grant");
-                    }
-                }
-                // A session opened here takes `Shutdown` and nothing else.
-                Grant::Power => {
-                    if !bind_endpoint_at(&self.root_ns, &mut self.power, POWER_ENDPOINT, &view_ns, POWER_GRANT) {
-                        return Err("service-mgr's power endpoint is not there to grant");
-                    }
-                }
-                // Any resolve here opens a read session.
-                Grant::Logs => {
-                    if !bind_endpoint_at(&self.root_ns, &mut self.logs, LOG_READ_ENDPOINT, &view_ns, LOGS_GRANT) {
-                        return Err("the logging service's read endpoint is not there to grant");
-                    }
-                }
+                Grant::Storage | Grant::Services | Grant::Power | Grant::Logs => self.endpoint_grant(*g, &view_ns)?,
+                Grant::NetListen => self.net_listen(&view_ns)?,
                 // The kernel answers a resolve of `/dev/log` with a fresh snapshot, so the one
                 // taken here is the log as this view is made, bound at the same path as a direct
                 // handle — readable and sizeable, and nothing more.
@@ -932,6 +910,7 @@ impl Broker {
             Grant::Accounts => Some(ACCOUNTS_GRANT),
             Grant::KernelLog => kernel_log_ours.then_some(KERNEL_LOG),
             Grant::Clock => clock_ours.then_some(libos::system::CLOCK_PATH),
+            Grant::NetListen => Some(grants::NET_GRANT),
             Grant::Disks => None,
         });
         let granted = Granted { paths: paths.collect(), disks: p.grants.contains(&Grant::Disks) };
@@ -1236,6 +1215,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         power: None,
         logs: None,
         clock: clock::receive(control.as_ref()),
+        net: grants::receive_route(control.as_ref()),
         log: liblog::Logger::open(&root_ns, "/log/system/view-broker"),
         root_ns,
         notif,

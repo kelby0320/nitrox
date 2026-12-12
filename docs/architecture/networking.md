@@ -1,10 +1,13 @@
 # Nitrox: Networking
 
 **Status: built — the e1000 and its `Net` nodes (Phase 8 Part A, 2026-12-09), smoltcp vendored with
-our fixes (Part B.1, 2026-12-10), and `netstack`, a server for every NIC with a DHCP lease on each
-(Parts B.2 and B.3, 2026-12-10); sockets (Part C), `std::net` (D) and HTTPS (E) are not built.**
-What exists is a machine that takes an address on every network it is plugged into; nothing yet
-sends a byte of its own over one. The plan is [`phase-8-networking.md`](../planning/phase-8-networking.md).
+our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP lease on each
+(Parts B.2 and B.3, 2026-12-10), sockets, a channel each, with `libnet` (Part C.1, 2026-12-11),
+names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `net-listen` grant and
+four commands (C.3, 2026-12-11); `std::net` (D) and HTTPS (E) are not built.** What exists is a
+machine that takes an address on every network it is plugged into, and whose sessions resolve
+names, connect, send datagrams and ping over one, and listen through a grant. The plan is
+[`phase-8-networking.md`](../planning/phase-8-networking.md).
 
 ## 1. The path
 
@@ -15,6 +18,8 @@ flowchart LR
     DM --> NS[netstack]
     NS -->|one Interface each| SM[smoltcp]
     NS -->|/svc/net/interfaces.tsm| Reader[a person, a test]
+    Prog[a program, libnet] -->|lookup /svc/net/tcp/...| NS
+    NS -->|a channel per socket| Prog
 ```
 
 - **The driver**, `kernel/src/drivers/e1000/`, takes the 82574L and the 82540EM over MSI or INTx
@@ -31,7 +36,8 @@ flowchart LR
 ## 2. The server
 
 **One server drives every NIC**, at `/svc/net`, declared after `device-mgr`. It holds no syscaps,
-and is reached only from the root namespace: a session sees nothing of it until Part C binds it.
+and is reached at `/svc/net` in the root namespace; a session reaches it at `/dev/net`, through its
+session endpoint (§7).
 
 **It is restarted when it exits**, `always` with backoff from 200 ms to 5 s, at most five times,
 and is not `essential`: a crash, from a frame no fix foresaw, ends what it held, and a new server
@@ -72,14 +78,17 @@ buffers, is asked again each second.
 
 ## 4. One loop
 
-A `WaitSet` of the control channel, the subscription, the endpoint, and each NIC's read and write,
-with a deadline at the earliest an interface must be polled or a refusal asked again. Each pass:
+A `WaitSet` of the control channel, the subscription, the endpoint, each NIC's read and write, and
+each socket's channel, with a deadline at the earliest an interface must be polled, a refusal asked
+again, or a socket's handshake, echo or linger ends. Each pass:
 1. harvests what completed;
 2. takes the manager's news, after the harvest, as a departure abandons operations;
-3. polls each interface at the monotonic clock, in microseconds, and says what changed;
-4. arms the reads, and **only then writes what was staged**, so an answer comes to a read already
-   parked, delivered by the NIC's interrupt;
-5. answers a resolve of `interfaces.tsm`.
+3. takes every request waiting on a socket's channel, and every lookup on the endpoint, its ring 32
+   deep and served whole;
+4. polls each interface at the monotonic clock, in microseconds, and says what changed;
+5. sends what the sockets answer (§7);
+6. arms the reads, and **only then writes what was staged**, so an answer comes to a read already
+   parked, delivered by the NIC's interrupt.
 
 `Shutdown` on the control channel ends it, and its exit abandons every operation.
 
@@ -124,7 +133,64 @@ A TSM1 table, a row for each interface:
 | `address`, `router`, `dns` | `10.0.2.15/24`, `10.0.2.2`, `10.0.2.3`; `Null` without a lease |
 | `lease` | the lease's seconds left |
 
-## 7. What holds it
+## 7. Sockets
+
+**A socket is a channel**, the answer to a lookup of its path under the endpoint: `tcp/<address>:<port>`,
+`tcp-listen/<port>`, `udp`, `udp/<address>:<port>`, `udp-bind/<port>` and `ping/<address>`
+([`rsproto-net-ops.md`](../spec/rsproto-net-ops.md)). **The lookup is answered at once**, never
+held, and the channel's first message is its outcome: its addresses once it is ready, or a `KError`
+and a server code, which a lookup's own refusal could not carry. `netstack::sockets` decides every
+answer, host-tested against a peer's smoltcp interface; the binary moves the bytes.
+- **At most 20 channels**, so that every one is in the one wait set beside the endpoint, the
+  control channel, the subscription, four NICs' two operations and a session endpoint's end, which
+  a compile-time assertion holds. One past it is told `TOO_MANY`. `TODO(server-fanout)`, the
+  kernel's readiness mechanism, is what would lift it.
+- **A request that cannot be answered yet is held**: a `Read` until bytes come, a `Write` while
+  none fit, so the server keeps the window, an `Accept` until a connection is established. **Its
+  answer is offered each pass, the same until the binary has sent it**: only then are bytes taken
+  from smoltcp or queued to it, a datagram taken or sent, or a channel made, so a reply that fails
+  to send loses nothing; it is offered again 10 ms later, not on every pass, so a client that
+  leaves its channel full cannot spin the server on a deadline already past. A channel's close
+  drops the answers queued for it, as a socket opened later in the pass may take its slot.
+- **A connection lives on the interface** that reaches its address, the first leased whose subnet
+  holds it, else the first with a default route, from an ephemeral port drawn at random. A listener
+  keeps four listening sockets on every interface as its backlog, since smoltcp has none, and a UDP
+  socket one bound on each.
+- **A closed connection** sends its FIN after what it queued, and is aborted after 10 s; a NIC that
+  departs resets what was on it.
+
+**A name is a path too**: `dns/<name>.tsm` is a TSM1 table of its addresses, held while
+`netstack::dns` resolves it, by the lease's servers in turn, three tries a try every 2 s and at
+most 6 s, a server that fails at once asked no sooner than one that is silent, over TCP when an
+answer is cut short, its aliases followed, and kept in a cache of 64 by TTL; `dns-via/…` asks one
+server, past the cache. Its queries are built here and parsed by smoltcp's DNS wire types
+(`proto-dns`, no socket of smoltcp's). At most six are held at once
+([`rsproto-net-ops.md`](../spec/rsproto-net-ops.md) § *Names*).
+
+**A session reaches it through its session endpoint**, which `service-mgr` asks for each time
+`netstack` comes up and the login supervisors bind at `/dev/net` in every session and application.
+It answers every path but `tcp-listen`, `udp-bind` and `session-endpoint`, `NotFound`, so a
+session connects out and never listens; its end takes the wait set's slot kept for it, and one is
+minted at a time. `netstack` mints it before it takes a NIC, within `service-mgr`'s 5 s wait for
+it. **Listening is the view broker's `net-listen` grant**: `service-mgr` hands the broker its route
+to `netstack` at the broker's start (a declaration's `routes`), and the grant binds that route at
+`/dev/net` in a view, so `with admin connect --listen 8080` serves, through a restart too
+([`rsproto-net-ops.md`](../spec/rsproto-net-ops.md) § *The session endpoint*).
+
+**Four commands** use it: `net`, the interfaces' table; `lookup NAME`, a name's addresses;
+`ping HOST`, echoes and their round trips; and `connect HOST:PORT`, what is piped in sent and what
+comes back written as lines, or `connect --listen PORT` with the grant.
+
+**`libnet`** (`userspace/libnet/`) is the client: `Socket::open` looks a path up and waits for the
+outcome, and each request waits for its reply by id. **A request a deadline cut short stays held at
+the server**, so the next of its kind waits for that reply rather than asking again, and a reply
+that comes while another is awaited is kept for it; one of another kind in its slot, an echo of
+another number, waits it out and drops it. A `Write` takes a deadline, so `connect` notices Ctrl-C
+while a peer does not read. `lookup` reads a name's table, refusing a name
+past what the kernel passes a server, `TooLarge`, rather than leave the kernel to refuse it without
+saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::net`.
+
+## 8. What holds it
 
 - **`netstack`'s host tests**: a read walked into state and frames, a stage filled to its write;
   the `Device` refusing both ways when full; a lease from a fake DHCP server, its router refused
@@ -132,17 +198,44 @@ A TSM1 table, a row for each interface:
   its route, a link down's frames dropped, a renewal moving its end and only its own
   acknowledgement doing so; the table; the manager's messages; and each fix carried in smoltcp.
   `libos::refused`'s hold a read refused for memory asked again.
+- **The sockets' host tests**, each controlled against its mutation: a connection ready, carrying
+  bytes, refused `REFUSED` on a reset and `TimedOut` at 30 s and not before; the cap's `TOO_MANY`;
+  a read's bytes and a datagram taken only once sent; a write held while none fit; a listener
+  re-armed past its backlog, and an `Accept` waiting at the cap; a FIN, then an abort past the
+  linger; the peer's end read empty and a reset `RESET`; a default peer heard alone; an echo's
+  round trip, and `TimedOut` at 5 s; the interface and the port chosen; the bounds of a write, a
+  datagram and an echo, each at its bound and one past; a second listener, a port a lookup or a
+  closing connection holds, and closes past the channels aborted; two channels to one connection
+  answered once a pass; a closed channel's answers dropped; an answer that failed to send offered
+  again in 10 ms. `libnet`'s hold a read or a write cut short waited for again, a reply kept for
+  it, an echo of another number its own, and each request's body and reply.
+- **The resolver's**, each controlled too: answers crafted byte by byte, pointers forward and to
+  themselves among them; a name asked of the lease's server, each server in turn and once, and
+  `TimedOut` at 6 s and not before; a server that fails at once asked again only at the next try,
+  and `IoError`; a TCP retry after an answer cut short, and over UDP again after TCP is refused; an
+  alias asked for, eight at most, and one to a name that cannot be asked refused at once; no such
+  name at once, and no server `NotFound`; the cache to its TTL, a TTL of 0 not kept, the soonest
+  given up past 64, and passed by for `dns-via`; a name kept in lower case; a NIC gone asked again
+  of the same server; an answer from another address passed over, and a seventh held refused.
 - **`test-qemu`**, on its two NICs, an 82574L over MSI and an 82540EM over INTx, through `boot-probe`:
   each NIC answers a `Query`; each is leased `10.0.2.15/24` through `10.0.2.2` with DNS `10.0.2.3`;
   its link taken down and brought back by QEMU when the probe asks on the serial line, the table
   shows it down without an address, then leased again, its changes moved by two; and a restart of
-  `netstack`, asked of `service-mgr`, is counted once and has both leased again within 5 s.
+  `netstack`, asked of `service-mgr`, is counted once and has both leased again within 5 s. Then,
+  against what `test-qemu` serves on the host: 256 KiB to an echo server and back; a listener the
+  host connects to, through a port QEMU forwards, when the probe asks; a connection to a port
+  nothing listens on, `REFUSED`; the 21st socket, `TOO_MANY`; and names through `dns-via` from the
+  host's DNS server: an address, an alias, three over TCP after an answer cut short, and none;
+  and a second session endpoint refused, as `service-mgr` asked for the first again after the
+  restart.
+- **`test-interactive`**, in a session on the release image, against the same host servers: `net`
+  shows its NIC leased; `lookup --server` resolves the host's name; a line crosses `connect` to the
+  echo server and back; `connect --listen` is refused for the grant, and served under
+  `with admin`; and after `service --restart netstack`, `net` answers again.
 - **Every other gate's machine has QEMU's default NIC**, which the release image's server leases;
   none checks it.
 
-## 8. Not built
+## 9. Not built
 
-- **Sockets** (Part C): nothing but the server holds a connection, and no protocol reaches it.
-- **DNS** (C.2): the servers are kept, and nothing asks them.
 - **`std::net`** (D) answers `Unsupported`, and **TLS** (E) is not there.
 - **More than four NICs**: a fifth is said and not driven.

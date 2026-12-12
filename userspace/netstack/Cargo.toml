@@ -11,12 +11,13 @@ librsproto = { path = "../librsproto", features = ["io"] }
 libstream = { path = "../libstream" }
 # Vendored in `third_party/smoltcp/` with our fixes, through the workspace's `[patch.crates-io]`.
 # No `std` and no `log`; pings answered by the interface, and Reno, as nothing else controls
-# congestion without `std`.
+# congestion without `std`. `proto-dns` for its wire types alone: the resolver is ours.
 smoltcp = { version = "0.14.0", default-features = false, features = [
     "alloc",
     "medium-ethernet",
     "proto-ipv4",
     "proto-dhcpv4",
+    "proto-dns",
     "socket-dhcpv4",
     "auto-icmp-echo-reply",
     "socket-tcp",

@@ -5,7 +5,10 @@
 //! - [`records`], a `Net` node's records, read and staged;
 //! - [`port`], a NIC's node as smoltcp's `Device`;
 //! - [`nic`], an interface, its DHCP client and its lease;
-//! - [`table`], the table `/svc/net/interfaces.tsm` serves.
+//! - [`table`], the table `/svc/net/interfaces.tsm` serves;
+//! - [`path`], what a lookup asks for; [`route`], the interface and port a socket takes;
+//! - [`dns`], names resolved, and cached;
+//! - [`sockets`], every socket's channel, and what each request is answered.
 //!
 //! `carried`'s tests hold each fix carried in smoltcp at its public API.
 
@@ -15,10 +18,17 @@
 extern crate alloc;
 
 pub mod devices;
+pub mod dns;
 pub mod nic;
+pub mod path;
 pub mod port;
 pub mod records;
+pub mod route;
+pub mod sockets;
 pub mod table;
+
+/// The NICs driven at once.
+pub const MAX_NICS: usize = 4;
 
 #[cfg(test)]
 mod carried;

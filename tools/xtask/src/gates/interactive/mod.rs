@@ -3,6 +3,7 @@
 use crate::*;
 
 mod admin;
+mod network;
 mod ripgrep;
 
 pub(crate) use admin::*;
@@ -70,6 +71,7 @@ pub(crate) fn cmd_test_interactive(accel: Accel) -> R<()> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
 
+    let _peers = Peers::start()?;
     println!("xtask: interactive session tests (release image, expect-driven)…\n");
     let mut session = Session::spawn(cmd, "test-interactive")?;
     let result = run_interactive_scenarios(&mut session);
@@ -291,6 +293,7 @@ fn run_interactive_scenarios(s: &mut Session) -> R<usize> {
     steps += interactive_editing(s)?;
     steps += interactive_clipboard_and_completion(s)?;
     steps += interactive_administration(s)?;
+    steps += network::interactive_network(s)?;
     steps += interactive_services_and_relogin(s)?;
     Ok(steps)
 }

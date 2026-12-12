@@ -15,7 +15,7 @@ syntax. A view is a profile's grants added to the caller's own namespace; see
 
 ```toml
 [profile.admin]
-grants = ["disks", "storage", "views", "accounts", "services", "power", "clock", "logs", "kernel-log"]
+grants = ["disks", "storage", "views", "accounts", "services", "power", "clock", "logs", "kernel-log", "net-listen"]
 
 [profile.install]
 grants = ["disks"]
@@ -74,6 +74,7 @@ names its line.
 | `power` | `service-mgr`'s power endpoint at `/dev/power`: a session there takes `Shutdown`, to halt or reboot the machine, and nothing else ([`rsproto-services-ops.md`](rsproto-services-ops.md) § `Shutdown`). **The seeded policy gives it to everyone**, for `shutdown` alone and with no password, as a desktop's power button would; `admin` has it too | Part E.4d |
 | `clock` | the clock node at `/dev/clock`, a direct handle, unbound again when the program exits as every grant's path is, so `date --set` can set the wall clock and the machine's hardware clock with a write ([`io-operation.md`](io-operation.md) § *The clock node*). **The clock is sendable**: a direct bind needs `TRANSFER` and `DUPLICATE`, so a program in the view can resolve `/dev/clock` and hand it on, as it can a disk. That is the cost of one authority model, and the grant stays `with admin`'s. **A program's children reach it if they share its namespace.** `nxsh`'s stages do, so `with admin nxsh` is a shell whose `date --set` works | Part E.5, E.10 |
 | `logs` | the logging service's read endpoint at `/dev/logs`: a resolve there opens a read session, whose `Read` answers from the service's ring — every service's records, and the view broker's audit among them ([`rsproto-log-ops.md`](rsproto-log-ops.md)). **Not** `/dev/log`, the kernel's own log, which is `kernel-log`'s. The broker holds the endpoint for the boot once it has been granted, as `power`'s | Part E.6 |
+| `net-listen` | **`service-mgr`'s route to `netstack`** at `/dev/net`, in place of the session's endpoint: listening (`tcp-listen/<port>`) and a UDP port of the program's choosing (`udp-bind/<port>`), which a session's endpoint refuses `NotFound` ([`rsproto-net-ops.md`](rsproto-net-ops.md)). `service-mgr` hands the broker the route at its start (`service-toml-schema.md` § `routes`), so a view granted it reaches a restarted `netstack` too | Phase 8 Part C.3 |
 | `kernel-log` | **a snapshot of the kernel's log** at `/dev/log`, where the root namespace binds the kernel's own: the broker resolves its `/dev/log`, which the kernel answers with a fresh read-only snapshot, and binds that, readable and sizeable, in the view. **Taken as the view is made** — one is made for each request, so a program run in it reads the log as it stood then. What `log --kernel` reads ([`shell-language.md`](shell-language.md) §10d) | Phase 6 Part B.7 |
 
 Each later part of the administration phase adds its grant to this table.

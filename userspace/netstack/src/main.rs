@@ -3,14 +3,16 @@
 //! Decisions live in the library half ([`netstack`]); this file reads and writes the NICs' nodes,
 //! keeps time and serves resolves.
 //!
-//! 1. Subscribe to `/svc/devices/net`: the manager replays every NIC as an `Arrived` carrying its
+//! 1. `Meta::Ready` first, handing the supervisor the endpoint it binds at `/svc/net`; then the
+//!    session endpoint it asks for, before any NIC is taken.
+//! 2. Subscribe to `/svc/devices/net`: the manager replays every NIC as an `Arrived` carrying its
 //!    node, then `Settled` (`docs/spec/rsproto-devices-ops.md`). Each NIC, queried for its MAC,
 //!    becomes an interface of its own.
-//! 2. Serve from `Settled`: `Meta::Ready` hands the supervisor the endpoint it binds at `/svc/net`.
-//! 3. One loop: a `WaitSet` of the control channel, the subscription, the endpoint, and each NIC's
-//!    read and write, with a deadline at the earliest an interface must be polled. Each pass
-//!    harvests, polls every interface, arms the reads, and only then writes what was staged, so an
-//!    answer comes to a read already parked.
+//! 3. One loop: a `WaitSet` of the control channel, the subscription, the endpoint, each NIC's
+//!    read and write, and each socket's channel, with a deadline at the earliest an interface or a
+//!    socket must be looked at. Each pass harvests, takes the sockets' requests and the endpoint's
+//!    lookups, polls every interface, sends what the sockets answer and the names resolved, arms the
+//!    reads, and only then writes what was staged, so an answer comes to a read already parked.
 
 #![no_std]
 #![no_main]
@@ -31,15 +33,21 @@ use libos::entropy::Source;
 use libos::log::{self, Line};
 use libos::refused::{self, Next, Refusals, Submit};
 use libos::{
-    Channel, Deadline, Handle, MapReadWrite, Mapping, Memory, Msg, Namespace, NsReadOnly, Only, Op, ReadWrite,
+    Carried, Channel, Deadline, Handle, MapReadWrite, Mapping, Memory, Msg, Namespace, NsReadOnly, Only, Op, ReadWrite,
     Resource, Signalled, WaitSet, block_on, time,
 };
+use librsproto::error::{ERROR_BODY_LEN, error_body};
+use librsproto::meta::DERIVE_TIMEOUT_NS;
 use librsproto::namespace::parse_resolve_request;
+use librsproto::net::OP_NET_OUTCOME;
 use librsproto::server;
-use librsproto::{OP_NS_RESOLVE, decode};
+use librsproto::{OP_NS_RESOLVE, RS_FLAG_ERROR, RS_FLAG_REPLY, decode};
+use netstack::MAX_NICS;
 use netstack::devices::{Notice, notice};
 use netstack::nic::{News, Nic};
+use netstack::path::{self, Asked, Unasked};
 use netstack::records::State;
+use netstack::sockets::{Answer, Out, Refusal, Sockets};
 use netstack::table;
 use smoltcp::time::Instant;
 
@@ -64,13 +72,19 @@ const WRITE_RETRY_NS: u64 = 10_000_000;
 /// A NIC that could not be taken, for want of its state, a seed or buffers, is asked again after
 /// this.
 const ARRIVE_RETRY_NS: u64 = 1_000_000_000;
-const CONTROL_QUEUE_DEPTH: u32 = 4;
-/// The NICs driven at once: two operations each, beside the endpoint, the control channel and the
-/// subscription.
-const MAX_NICS: usize = 4;
-const _: () = assert!(3 + 2 * MAX_NICS <= MAX_WAIT_HANDLES);
-/// The one file `/svc/net` serves.
-const TABLE: &[u8] = b"interfaces.tsm";
+/// The endpoint's ring: served whole each pass, so the kernel's eight held lookups never fill it.
+const ENDPOINT_DEPTH: u32 = 32;
+/// A socket's channel's ring, each way: an outcome, a read's and a write's answer, and room.
+const SOCKET_DEPTH: u32 = 8;
+/// The session endpoint's end: one is minted at a time.
+const SESSION_ENDPOINTS: usize = 1;
+/// A held name's key: its request's id, this bit set for one asked on the session endpoint.
+const ON_SESSION: u64 = 1 << 63;
+/// **Every socket channel is in the one wait set**, beside the endpoint, the control channel, the
+/// subscription, two operations for each NIC and the session endpoint: a channel the set had no
+/// room for would never be woken.
+const MAX_SOCKETS: usize = MAX_WAIT_HANDLES - 3 - 2 * MAX_NICS - SESSION_ENDPOINTS;
+const _: () = assert!(MAX_SOCKETS == 20 && 3 + 2 * MAX_NICS + SESSION_ENDPOINTS + MAX_SOCKETS == MAX_WAIT_HANDLES);
 
 fn now_ns() -> u64 {
     time::now().unwrap_or(0)
@@ -229,6 +243,8 @@ enum Waited {
     Subscription,
     Read(usize),
     Write(usize),
+    Socket(usize),
+    Session,
 }
 
 struct Server {
@@ -239,6 +255,38 @@ struct Server {
     /// NICs handed over and not yet taken, and when they are asked again.
     waiting: Vec<(DeviceRecord, Node)>,
     retry_at: Option<u64>,
+    sockets: Sockets,
+    /// The server's end of each socket's channel, where [`Sockets`] says it is.
+    chans: [Option<Endpoint>; MAX_SOCKETS],
+    /// Our end of the session endpoint, which answers what a session may ask.
+    session: Option<Endpoint>,
+}
+
+/// Each NIC's interface, by slot.
+fn nics(slots: &mut [Option<Slot>; MAX_NICS]) -> [Option<&mut Nic>; MAX_NICS] {
+    slots.each_mut().map(|s| s.as_mut().map(|s| &mut s.nic))
+}
+
+/// A socket's channel: the client's end, which cannot be duplicated, and the server's.
+fn socket_pair() -> Option<(Endpoint, Endpoint)> {
+    let (client, ours) = Handle::pair(SOCKET_DEPTH).ok()?;
+    Some((client.without_duplicate().ok()?, ours))
+}
+
+fn send_body(ch: &Endpoint, op: u16, id: u64, body: &[u8], handle: Option<Endpoint>) -> bool {
+    let mut carried = Carried::new();
+    if let Some(h) = handle
+        && carried.push(h).is_err()
+    {
+        return false;
+    }
+    server::send(ch, op, id, RS_FLAG_REPLY, body, &mut carried).is_ok()
+}
+
+fn send_refused(ch: &Endpoint, op: u16, id: u64, r: Refusal) -> bool {
+    let mut body = [0u8; ERROR_BODY_LEN];
+    let Some(n) = error_body(&mut body, r.kerror.as_i32(), r.code, b"") else { return false };
+    server::send(ch, op, id, RS_FLAG_REPLY | RS_FLAG_ERROR, &body[..n], &mut Carried::new()).is_ok()
 }
 
 impl Server {
@@ -276,6 +324,7 @@ impl Server {
                 return;
             }
         };
+        self.sockets.mix(u64::from_le_bytes(seed));
         let nic = Nic::new(state, u64::from_le_bytes(seed), instant(now_ns()));
         let slot = Slot {
             id: r.id,
@@ -307,9 +356,9 @@ impl Server {
 
     fn depart(&mut self, id: u32) {
         self.waiting.retain(|w| w.0.id != id);
-        if let Some(slot) =
-            self.slots.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.id == id)).and_then(Option::take)
-        {
+        let Some(i) = self.slots.iter().position(|s| s.as_ref().is_some_and(|s| s.id == id)) else { return };
+        if let Some(slot) = self.slots[i].take() {
+            self.sockets.nic_gone(i);
             slot.say("departed");
             slot.retire();
         }
@@ -371,20 +420,148 @@ impl Server {
         table::table(self.slots.iter().flatten().map(|s| table::row(&s.name, &s.nic, now)).collect())
     }
 
-    /// Answer a resolve on the endpoint. `false` if the endpoint is gone.
-    fn serve(&self, endpoint: &Endpoint) -> bool {
-        let mut msg = Msg::new();
-        if let Err(e) = endpoint.recv(&mut msg) {
-            return e.code() != KError::PeerClosed;
+    /// **Answer every lookup waiting on `endpoint`**, as a session's if `session`. `false` if the
+    /// endpoint is gone.
+    fn serve(&mut self, endpoint: &Endpoint, session: bool) -> bool {
+        loop {
+            let mut msg = Msg::new();
+            if let Err(e) = endpoint.recv(&mut msg) {
+                return e.code() != KError::PeerClosed;
+            }
+            let Ok(m) = decode(msg.payload()) else { continue };
+            let id = m.request_id;
+            let refuse = |err| server::reply_error(endpoint, OP_NS_RESOLVE, id, err, b"");
+            let asked = parse_resolve_request(m.body).filter(|_| m.op == OP_NS_RESOLVE).map(|r| path::parse(r.suffix));
+            match asked {
+                Some(Ok(asked)) if session && !asked.sessions() => refuse(KError::NotFound),
+                Some(Ok(Asked::SessionEndpoint)) => self.mint(endpoint, id),
+                Some(Ok(Asked::Interfaces)) => server::reply_object(endpoint, id, &self.table()),
+                Some(Ok(asked @ (Asked::Dns(_) | Asked::DnsVia(..)))) => {
+                    self.resolve(endpoint, id, if session { id | ON_SESSION } else { id }, asked)
+                }
+                Some(Ok(asked)) => self.open(endpoint, id, asked),
+                Some(Err(Unasked::Malformed)) => refuse(KError::InvalidArgument),
+                Some(Err(Unasked::NotFound)) | None => refuse(KError::NotFound),
+            };
         }
-        let Ok(m) = decode(msg.payload()) else { return true };
-        let asked = parse_resolve_request(m.body).map(|r| r.suffix);
-        if m.op == OP_NS_RESOLVE && asked == Some(TABLE) {
-            server::reply_object(endpoint, m.request_id, &self.table());
-        } else {
-            server::reply_error(endpoint, OP_NS_RESOLVE, m.request_id, KError::NotFound, b"");
+    }
+
+    /// **The session endpoint**, minted for `service-mgr`, which binds it in every session; one at a
+    /// time, as its end takes a slot of the wait set.
+    fn mint(&mut self, endpoint: &Endpoint, id: u64) -> bool {
+        let refuse = |err| server::reply_error(endpoint, OP_NS_RESOLVE, id, err, b"");
+        if self.session.is_some() {
+            return refuse(KError::WouldBlock);
         }
-        true
+        let Ok((kernel_end, ours)) = Handle::pair(ENDPOINT_DEPTH) else { return refuse(KError::OutOfMemory) };
+        let minted = server::reply_channel(endpoint, id, kernel_end);
+        if minted {
+            self.session = Some(ours);
+            log::write(b"netstack: a session endpoint minted\n");
+        }
+        minted
+    }
+
+    /// **Serve the endpoint until the session endpoint is minted**, for at most `service-mgr`'s wait
+    /// for it: the NICs are taken after, so its wait never meets theirs.
+    fn mint_first(&mut self, endpoint: &Endpoint) {
+        let by = Deadline::at(now_ns().saturating_add(DERIVE_TIMEOUT_NS));
+        while self.session.is_none() {
+            let mut set = WaitSet::<1>::new();
+            if set.add(endpoint).is_err() || !set.wait(by).is_ok_and(|s| !s.is_empty()) {
+                return log::write(b"netstack: no session endpoint was asked for; sessions reach no network\n");
+            }
+            if !self.serve(endpoint, false) {
+                log::write(b"netstack: its endpoint closed\n");
+                libos::exit(1);
+            }
+        }
+    }
+
+    /// **A name's lookup**: answered from the cache or refused at once, or held under `key` until
+    /// [`Sockets::resolved`] ends it.
+    fn resolve(&mut self, endpoint: &Endpoint, id: u64, key: u64, asked: Asked<'_>) -> bool {
+        match self.sockets.resolve(key, asked, &mut nics(&mut self.slots), instant(now_ns())) {
+            Ok(Some(table)) => server::reply_object(endpoint, id, &table),
+            Ok(None) => true,
+            Err(err) => server::reply_error(endpoint, OP_NS_RESOLVE, id, err, b""),
+        }
+    }
+
+    /// **A socket for a lookup**, answered with its channel at once. A refusal is the channel's
+    /// outcome, its server end closed.
+    fn open(&mut self, endpoint: &Endpoint, id: u64, asked: Asked<'_>) -> bool {
+        let now = instant(now_ns());
+        let opened = self.sockets.open(asked, &mut nics(&mut self.slots), now);
+        let Some((client, ours)) = socket_pair() else {
+            if let Ok(chan) = opened {
+                self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots), now);
+            }
+            return server::reply_error(endpoint, OP_NS_RESOLVE, id, KError::OutOfMemory, b"");
+        };
+        match opened {
+            Ok(chan) => {
+                let answered = server::reply_channel(endpoint, id, client);
+                if answered {
+                    self.chans[chan] = Some(ours);
+                } else {
+                    self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots), now);
+                }
+                answered
+            }
+            Err(r) => {
+                send_refused(&ours, OP_NET_OUTCOME, 0, r);
+                drop(ours);
+                server::reply_channel(endpoint, id, client)
+            }
+        }
+    }
+
+    /// Take every request waiting on socket channel `i`, answering into `out`.
+    fn take_requests(&mut self, i: usize, out: &mut Vec<Out>) {
+        while let Some(ch) = &self.chans[i] {
+            let mut msg = Msg::new();
+            match ch.recv(&mut msg) {
+                Ok(_) => {
+                    let Ok(m) = decode(msg.payload()) else { continue };
+                    self.sockets.request(i, m.op, m.request_id, m.body, &mut nics(&mut self.slots), out);
+                }
+                Err(e) if e.code() == KError::PeerClosed => {
+                    self.chans[i] = None;
+                    self.sockets.closed(i, out, &mut nics(&mut self.slots), instant(now_ns()));
+                }
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// **Send the sockets' answers**, each told to [`Sockets`] once it is sent, or that it was not;
+    /// a channel whose socket has let it go is closed.
+    fn send(&mut self, outs: &[Out]) {
+        let now = instant(now_ns());
+        for o in outs {
+            let Some(ch) = &self.chans[o.chan] else { continue };
+            let made = match &o.answer {
+                Answer::Body(body) => send_body(ch, o.op, o.request_id, body, None).then_some(None),
+                Answer::Refused(r) => send_refused(ch, o.op, o.request_id, *r).then_some(None),
+                Answer::Channel { body, .. } => socket_pair().and_then(|(client, ours)| {
+                    send_body(ch, o.op, o.request_id, body, Some(client)).then_some(Some(ours))
+                }),
+            };
+            let Some(made) = made else {
+                self.sockets.unsent(now);
+                continue;
+            };
+            if let (Answer::Channel { at, .. }, Some(ours)) = (&o.answer, made) {
+                self.chans[*at] = Some(ours);
+            }
+            self.sockets.sent(o, &mut nics(&mut self.slots), now);
+        }
+        for (i, ch) in self.chans.iter_mut().enumerate() {
+            if ch.is_some() && !self.sockets.has(i) {
+                *ch = None;
+            }
+        }
     }
 }
 
@@ -457,12 +634,16 @@ fn subscribe(root: &Handle<Namespace, NsReadOnly>) -> Option<Endpoint> {
 fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
     log::write(b"netstack: serving /svc/net\n");
     let mut news = Vec::new();
+    let mut outs = Vec::new();
+    let mut resolved = Vec::new();
     loop {
         let now = now_ns();
         for slot in srv.slots.iter_mut().flatten() {
             slot.arm();
         }
-        let due = srv.slots.iter_mut().flatten().filter_map(|s| s.due(now)).chain(srv.retry_at).min();
+        let sockets_due = srv.sockets.due().map(|t| (t.total_micros().max(0) as u64).saturating_mul(1000));
+        let due =
+            srv.slots.iter_mut().flatten().filter_map(|s| s.due(now)).chain(srv.retry_at).chain(sockets_due).min();
         let mut names = [Waited::Endpoint; MAX_WAIT_HANDLES];
         let signalled = {
             let mut set = WaitSet::<MAX_WAIT_HANDLES>::new();
@@ -487,6 +668,14 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
                     watch(set.add_op(op), Waited::Write(i));
                 }
             }
+            for (i, ch) in srv.chans.iter().enumerate() {
+                if let Some(ch) = ch {
+                    watch(set.add(ch), Waited::Socket(i));
+                }
+            }
+            if let Some(s) = &srv.session {
+                watch(set.add(s), Waited::Session);
+            }
             set.wait(due.map_or(Deadline::NEVER, Deadline::at))
         };
         let signalled = match signalled {
@@ -498,7 +687,8 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
                 continue;
             }
         };
-        let (mut serve, mut notices) = (false, false);
+        let (mut serve, mut notices, mut sessions) = (false, false, false);
+        let mut asked = [false; MAX_SOCKETS];
         for (i, _) in signalled.iter() {
             match names[i] {
                 Waited::Endpoint => serve = true,
@@ -520,6 +710,8 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
                         s.harvest_write(&signalled);
                     }
                 }
+                Waited::Socket(i) => asked[i] = true,
+                Waited::Session => sessions = true,
             }
         }
         // After the harvest: a departure abandons a NIC's operations, which this wait may name.
@@ -527,19 +719,44 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
             srv.take_notices();
         }
         srv.retry_arrivals(now_ns());
+        outs.clear();
+        for i in (0..MAX_SOCKETS).filter(|&i| asked[i]) {
+            srv.take_requests(i, &mut outs);
+        }
+        if serve && !srv.serve(endpoint, false) {
+            log::write(b"netstack: its endpoint closed\n");
+            libos::exit(1);
+        }
+        if sessions && let Some(s) = srv.session.take() {
+            if srv.serve(&s, true) {
+                srv.session = Some(s);
+            } else {
+                log::write(b"netstack: the session endpoint closed; another may be minted\n");
+            }
+        }
         let now = now_ns();
         for slot in srv.slots.iter_mut().flatten() {
             news.clear();
             slot.nic.poll(instant(now), &mut news);
             tell(slot, &news);
         }
+        srv.sockets.progress(&mut nics(&mut srv.slots), instant(now), &mut outs);
+        srv.send(&outs);
+        srv.sockets.resolved(&mut nics(&mut srv.slots), instant(now), &mut resolved);
+        for (key, answer) in resolved.drain(..) {
+            let (to, id) = match key & ON_SESSION {
+                0 => (Some(endpoint), key),
+                _ => (srv.session.as_ref(), key & !ON_SESSION),
+            };
+            match (to, answer) {
+                (Some(to), Ok(table)) => server::reply_object(to, id, &table),
+                (Some(to), Err(err)) => server::reply_error(to, OP_NS_RESOLVE, id, err, b""),
+                (None, _) => false,
+            };
+        }
         for slot in srv.slots.iter_mut().flatten() {
             slot.arm();
             slot.flush(now);
-        }
-        if serve && !srv.serve(endpoint) {
-            log::write(b"netstack: its endpoint closed\n");
-            libos::exit(1);
         }
     }
 }
@@ -553,7 +770,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
     let control: Option<Endpoint> = start.take_handle0();
     // **Ready before the NICs**, so bring-up waits on nothing the device manager or a NIC decides,
     // and what fails after is a restart of its own, never bring-up's.
-    let Ok((kernel_end, endpoint)) = Handle::pair(CONTROL_QUEUE_DEPTH) else {
+    let Ok((kernel_end, endpoint)) = Handle::pair(ENDPOINT_DEPTH) else {
         log::write(b"netstack: channel create FAIL\n");
         libos::exit(1);
     };
@@ -562,14 +779,24 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
         libos::exit(1);
     }
     let root = start.root.as_ref();
+    let entropy = root.and_then(|r| Source::open(r).ok());
+    let mut seed = now_ns().to_le_bytes();
+    if let Some(e) = &entropy {
+        let _ = e.fill(&mut seed);
+    }
     let mut srv = Server {
         slots: [const { None }; MAX_NICS],
-        subscription: root.and_then(subscribe),
+        subscription: None,
         control,
-        entropy: root.and_then(|r| Source::open(r).ok()),
+        entropy,
         waiting: Vec::new(),
         retry_at: None,
+        sockets: Sockets::new(MAX_SOCKETS, u64::from_le_bytes(seed)),
+        chans: [const { None }; MAX_SOCKETS],
+        session: None,
     };
+    srv.mint_first(&endpoint);
+    srv.subscription = root.and_then(subscribe);
     // Exited, for the policy to start it again: a server that drives no NIC serves nothing.
     if srv.subscription.is_none() {
         Line::new().s(b"netstack: could not subscribe at ").s(SUBSCRIPTION.as_bytes()).s(b"; exiting").end();

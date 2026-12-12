@@ -612,7 +612,8 @@ Measured on `main` at `7d9c4d4f`:
 
 - **A resolver in netstack's library**, over a smoltcp UDP socket, host-tested:
   - A records; CNAME chains, at most eight;
-  - the lease's DNS servers in turn, 2 s each, three rounds;
+  - the lease's DNS servers in turn, 2 s each, three rounds (built as three tries in all, a
+    lookup held at most 6 s: decision log, 2026-12-11);
   - a retry over TCP when an answer is truncated;
   - a cache of 64 names, each kept for its TTL.
 - **An answer is a TSM1 table**: `name`, `address` and `ttl`, a row for each address. A name that
@@ -628,7 +629,8 @@ Measured on `main` at `7d9c4d4f`:
 
 - **`libnet`**, a client library over `libos`: `connect`, `listen`, `udp`, `lookup` and `ping`,
   the codecs in `librsproto::net`. Part D builds `std::net` on it, so it is written to join the six
-  crates `std` depends on: `libos` and below, no external crate.
+  crates `std` depends on: `libos` and below, no external crate. **Built with C.1**, so the gate's
+  sockets are a program's (decision log, 2026-12-11).
 - **A session's `/dev/net`**: netstack derives a `session-endpoint` (`service-mgr`'s `DERIVED`),
   which answers everything but `tcp-listen`, `udp-bind` and `session-endpoint` itself, `NotFound`.
   `libsession` binds it in every session and application. That makes 13 routes in a release image
@@ -637,7 +639,8 @@ Measured on `main` at `7d9c4d4f`:
     its loop, so `service-mgr`'s 5 s wait for the session endpoint never meets the NICs'.
   - One is minted at a time; a second is refused `WouldBlock`.
 - **A view grant, `net-listen`**: the root's route to the full endpoint, bound at `/dev/net` in the
-  view, so `with admin connect --listen 8080` serves. Nothing is minted for it.
+  view, so `with admin connect --listen 8080` serves. Nothing is minted for it. (Built as a route
+  `service-mgr` hands the broker, a declaration's `routes`: decision log, 2026-12-11.)
 - **Commands**, in coreutils, each with its manual page:
   - `net`: the interfaces, as a table;
   - `lookup NAME`: its addresses, as a table;

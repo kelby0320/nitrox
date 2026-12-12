@@ -11,11 +11,13 @@ const GATE_MAC: &str = "52:54:00:4e:58:0";
 
 /// **The machine's two NICs**, each on a `user` network of its own, `nic1` and `nic2`: an `e1000e`
 /// where QEMU's default NIC sits, over MSI, and an `e1000`, over INTx, at the addresses boot-probe
-/// exchanges frames on (`bootprobe/net.rs`). Their slots are given, so the xHCI keeps `00:03.0`.
+/// exchanges frames on (`bootprobe/net.rs`). Their slots are given, so the xHCI keeps `00:03.0`. The
+/// first forwards a host port to the guest's listener ([`forward`]): `bootprobe/sockets.rs`.
 pub(crate) fn gate_nics(cmd: &mut Command) -> R<()> {
     crate::qemu::require_user_network()?;
     for (i, model, slot) in [(1, "e1000e", "02.0"), (2, "e1000", "04.0")] {
-        cmd.arg("-netdev").arg(format!("user,id=nic{i}"));
+        let forward = if i == 1 { format!(",{}", forward()) } else { String::new() };
+        cmd.arg("-netdev").arg(format!("user,id=nic{i}{forward}"));
         cmd.arg("-device").arg(format!("{model},netdev=nic{i},mac={GATE_MAC}{i},addr={slot}"));
     }
     Ok(())

@@ -21,6 +21,7 @@ pub mod adapter;
 pub mod args;
 pub mod format;
 pub mod manual;
+pub mod net;
 pub mod pager;
 pub mod stage;
 pub mod text;

@@ -40318,3 +40318,88 @@ having beyond the demo: every one of these was a place the build read the host a
 - **The resolver is ours**, over a smoltcp UDP socket: CNAME chains, a TCP retry for a truncated
   answer, a cache by TTL, and a server named for a lookup, which the gate needs as QEMU's own DNS
   forwards to the host's.
+
+## 2026-12-11 — Phase 8 Part C.1 built: the protocol, and the server's sockets
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md); [`networking.md`](architecture/networking.md) §7.
+What the detail left to the build:
+- **`libnet` is built with C.1**, not C.3: the gate's sockets are then a program's, and boot-probe
+  has no client of its own to retire. A request a deadline cut short stays held at the server, so
+  `libnet` waits for that reply again rather than asking anew, which the server would refuse
+  `OUTSTANDING`, and keeps a reply that comes while it awaits another.
+- **An answer is offered until it is sent.** `netstack::sockets` offers each held request's answer
+  every pass and changes nothing until the binary says it was sent: bytes taken or queued, a
+  datagram taken or sent, a channel made. A failed send is offered again.
+- **A `Clone` at the cap is refused `TOO_MANY`; an `Accept` waits.** A clone is asked for now, and
+  a connection waiting in the backlog is the peer's to give up on.
+- **A closed connection lingers** with its FIN for 10 s, then is aborted; at most as many linger as
+  there are channels, and one past that is aborted at once, so closes cannot hold memory without
+  bound.
+- **TCP and UDP share the ephemeral ports**, one generator, `/dev/entropy`'s seed stirred by each
+  NIC's.
+- **Keep-alive sets a timeout of three intervals**, as smoltcp's keep-alive alone ends nothing.
+- **The gate's host side is `xtask`'s**: an echo server on `127.0.0.1:47007`, `47009` checked
+  closed, and `47080` forwarded to the guest's `8080`, connected to when boot-probe asks on the
+  serial line. A ping is a host test, as whether QEMU's network answers one is the host's to allow.
+
+## 2026-12-11 — Phase 8 Part C.2 built: names
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md) § *Names*. What the detail left to the build:
+- **Three tries in all, not three rounds of every server**: a try every 2 s, each failure or
+  silence moving to the next server, so a lookup is held at most 6 s however many servers a lease
+  names, the bound the endpoint's six held lookups were counted against.
+- **smoltcp's DNS wire types parse the answers** (`proto-dns`, no socket of its): its names follow
+  compression pointers only backward, so no loop of pointers spins it, and a parser of what any
+  server sends is better shared than new. The query and the walk through an answer are ours.
+- **A socket and a port of its own for each try**, from the server's generator, and only the
+  server's answer to the query's number and name read, so a forged answer must guess both.
+- **`dns-via` passes the cache by**, as a person asking one server wants its answer.
+- **The gate's DNS server is `xtask`'s**, on `127.0.0.1:47053` over UDP and TCP, its answer to
+  `many.nitrox.test` cut short over UDP so the TCP retry is booted.
+
+## 2026-12-11 — Phase 8 Part C.3 built: a session's `/dev/net`, the grant and the commands
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md) § *The session endpoint*; [`networking.md`](architecture/networking.md) §7.
+What the detail left to the build:
+- **`net-listen` binds a route `service-mgr` hands the view broker**, not one it could look up: a
+  route is `service-mgr`'s alone, and a forwarding endpoint minted for the broker would take a
+  wait slot of `netstack`'s and die with each restart. A declaration's new `routes` key names the
+  servers a service is handed a route to after the clock; the broker's names `netstack`, and the
+  grant binds it at `/dev/net`, through a restart too.
+- **A session's endpoints are handed down the chain** as every other's: a ninth to `session-mgr`,
+  a tenth to `desktop-session-mgr`, whose control channel is 11 deep, and on to `desktop-shell`,
+  which receives the four it only hands on as one group.
+- **The session endpoint is minted before any NIC is taken**, as the storage service's is before a
+  disk is read; a boot that settles slower than `service-mgr`'s wait shows the difference
+  (`test-qemu`, a control of the change).
+- **Where the files were at their size entries**, the change came by refactors that shrank them: the
+  routes a session binds became one table in `service-mgr`'s `chain.rs`, after a move, and the
+  broker's four endpoint grants one table in its `grants.rs`.
+- **The commands are coreutils**, written by the implementer to a brief: `net`, `lookup`, `ping`
+  and `connect`, which reads what is piped in as text and writes what arrives as lines.
+
+## 2026-12-12 — Phase 8 Part C: what its review changed
+
+The review of the PR building Part C ([`rsproto-net-ops.md`](spec/rsproto-net-ops.md),
+[`networking.md`](architecture/networking.md) §7):
+- **A try that fails at once is followed only at its end**: a server answering a failure, or
+  refusing the TCP connection a cut-short answer asks for, gave way to the next try in the same
+  pass, a query every round trip for the lookup's 6 s. Three tries, one every 2 s, each over UDP
+  first; **a lookup whose last try was answered with a failure ends `IoError`**, not `TimedOut`,
+  which says no server answered. An alias to a name that cannot be asked ends it at once.
+- **An answer that fails to send is offered again 10 ms later**, not on every pass: a client that
+  leaves its channel full held an echo's past deadline in the wait, which spun the server; and a
+  held read's answer waited for an unrelated wake. **A channel's close drops the answers queued for
+  it**, as a socket opened later in the pass takes its slot.
+- **`libnet` holds a request cut short a slot each**, the server's two, with its reply when it
+  comes: a reply kept for one request was returned as another op's, and an echo of another number
+  as its own. **A `Write` takes a deadline**, held like a read, so `connect` hears Ctrl-C while a
+  peer does not read.
+- **The kernel's lookup-suffix bound is ABI**, `LOOKUP_SUFFIX_MAX` in `libkern::abi`, held to the
+  kernel's by `abi-sync-check`: `libnet` refused names past a hand copy of it.
+- **The login chain's order is data**, `service_mgr::handoff::{SERIAL, DESKTOP}`, and a host test
+  reads it against each supervisor's receives; **`xtask` counts each image's servers** against
+  `service-mgr`'s routes, which a test image fills.
+- **A view with `net-listen` reaches `session-endpoint`**, as it holds the whole endpoint; what it
+  could mint reaches nothing that endpoint does not, so the spec says so rather than the server
+  telling its callers apart.

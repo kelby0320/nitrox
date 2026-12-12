@@ -30,12 +30,14 @@ use libos::{
 use librsproto::meta::DERIVE_TIMEOUT_NS;
 use librsproto::server;
 use service_mgr::bringup::{self, Entry, Failed, Step};
-use service_mgr::handoff::{Clock, hand_on, recv_handoff, send_handle};
+use service_mgr::handoff::{self, Clock, hand_on, recv_handoff, send_handle};
 use service_mgr::registry;
 use service_mgr::routes::{CONTROL_DEPTH, Routes, SERVE_DEPTH, channel_peer_closed, serve_each, take};
 use service_mgr::service_toml::{self, RestartPolicy, ServiceDecl};
 use service_mgr::{services, wake};
 
+mod chain;
+use chain::*;
 mod reaping;
 use reaping::{Ready, Reaping, drain_codes, take_ready};
 
@@ -94,10 +96,10 @@ fn now_ns() -> u64 {
 }
 
 fn create_control_channel() -> Option<(Endpoint, Endpoint)> {
-    // **Depth 10, and the number bounds the send count rather than being a round one.** The
+    // **Depth 11, and the number bounds the send count rather than being a round one.** The
     // handoffs below are `SENDMODE_NOBLOCK` against a child that has not run yet, so a ring shorter
     // than the number of them does not block — it **drops the last handle silently**, and the
-    // send reports success. Nine handoffs go to `desktop-session-mgr`, so it is ten deep for one
+    // send reports success. Ten handoffs go to `desktop-session-mgr`, so it is eleven deep for one
     // spare. `libsession::run_leader` carries the same warning.
     Handle::pair(CONTROL_DEPTH).ok()
 }
@@ -185,6 +187,7 @@ fn spawn_service(
     registry: Option<&BindNs>,
     decl: &ServiceDecl,
     clock: &mut Option<Clock>,
+    routes: Vec<Option<Endpoint>>,
 ) -> (Option<Handle<Process, Only>>, Option<Endpoint>) {
     let Some(image) = lookup::<File, MapRead, _>(root, &decl.executable, Rights::MAP_READ | Rights::INSPECT) else {
         Line::new().s(b"service-mgr: image not found: ").s(decl.executable.as_bytes()).end();
@@ -249,7 +252,7 @@ fn spawn_service(
     // The spawn ABI delivers one handle to a register, so the log endpoint follows on the
     // control channel, as a non-server's first message: empty without one, as heartbeat takes it.
     if let Some(ours) = &smgr_end {
-        hand_on(ours, decl.endpoint.is_some(), log_ep, decl.clock, clock);
+        hand_on(ours, decl.endpoint.is_some(), log_ep, decl.clock, clock, routes);
     }
     (Some(process), smgr_end)
 }
@@ -267,101 +270,6 @@ fn spawn_supervisor(root: &Handle<Namespace, NsReadOnly>, path: &str) -> Option<
     let _ = spawn.grant(child_end, SUPERVISOR_CONTROL);
     spawn.syscaps(SysCaps::BIND_NAMESPACE);
     Some((spawn.spawn().ok()?, smgr_end))
-}
-
-/// **What the login supervisors are handed**, in order. `fs` and `profile` are `init`'s servers'
-/// own endpoints, couriered: this manager uses neither. Every other is a **route**, so a
-/// restarted server is reached again from every session. `None` for one this boot lacks; a set
-/// no supervisor took closes as it drops, as this manager never exits and would hold it for good.
-#[derive(Default)]
-struct ChainEndpoints {
-    fs: Option<Endpoint>,
-    profile: Option<Endpoint>,
-    tty: Option<Endpoint>,
-    /// The compositor's, which only the graphical column takes.
-    draw: Option<Endpoint>,
-    clip: Option<Endpoint>,
-    views: Option<Endpoint>,
-    devices: Option<Endpoint>,
-    storage: Option<Endpoint>,
-    /// The session endpoint for `/svc/services`: the table, and no admin.
-    services: Option<Endpoint>,
-}
-
-/// A copy of `h` to hand on, or `None`.
-fn dup_endpoint(h: Option<&Endpoint>) -> Option<Endpoint> {
-    h?.duplicate(Rights::TRANSFER | Rights::DUPLICATE).ok()
-}
-
-impl ChainEndpoints {
-    /// Every handle, in the order `desktop-session-mgr` receives them.
-    fn all(self) -> [Option<Endpoint>; 9] {
-        [self.fs, self.profile, self.tty, self.draw, self.clip, self.views, self.devices, self.storage, self.services]
-    }
-
-    fn duplicate(&self) -> ChainEndpoints {
-        ChainEndpoints {
-            fs: dup_endpoint(self.fs.as_ref()),
-            profile: dup_endpoint(self.profile.as_ref()),
-            tty: dup_endpoint(self.tty.as_ref()),
-            draw: None,
-            clip: dup_endpoint(self.clip.as_ref()),
-            views: dup_endpoint(self.views.as_ref()),
-            devices: dup_endpoint(self.devices.as_ref()),
-            storage: dup_endpoint(self.storage.as_ref()),
-            services: dup_endpoint(self.services.as_ref()),
-        }
-    }
-}
-
-/// Bring up the login chain: `session-mgr`, then `desktop-session-mgr`, each handed its
-/// endpoints over its control channel. **The serial set is duplicated before it is sent**, since
-/// `send_handle` moves: a failure here then costs the graphical login, not both.
-fn bring_up_login_chain(root: &Handle<Namespace, NsReadOnly>, chain: ChainEndpoints) -> [Supervisor; 2] {
-    let mut supervisors = [None, None];
-    if chain.fs.is_none() {
-        log::write(b"service-mgr: no fs endpoint; skipping login chain\n");
-        return supervisors;
-    }
-    if chain.profile.is_none() {
-        log::write(b"service-mgr: no profile endpoint; sessions will have no /bin\n");
-    }
-    let mut serial = chain;
-    let draw = serial.draw.take();
-    let mut desktop = serial.duplicate();
-    desktop.draw = draw;
-    let Some((sess_h, sess_ctrl)) = spawn_supervisor(root, "/bin/session-mgr") else {
-        log::write(b"service-mgr: session-mgr spawn FAIL\n");
-        return supervisors;
-    };
-    // **Positional**: a reorder silently makes a session bind its home to the profile server.
-    let s = serial;
-    for h in [s.fs, s.profile, s.tty, s.clip, s.views, s.devices, s.storage, s.services] {
-        send_handle(&sess_ctrl, h);
-    }
-    // Kept, not closed: shutdown asks the supervisors to end their sessions.
-    supervisors[0] = Some((sess_h, sess_ctrl));
-    supervisors[1] = bring_up_desktop_session(root, desktop);
-    if supervisors[1].is_none() {
-        log::write(b"service-mgr: no graphical login (serial login is unaffected)\n");
-    }
-    log::write(b"service-mgr: login chain up (auth-service + session-mgr)\n");
-    supervisors
-}
-
-/// A login supervisor's process and control channel, kept for a shutdown.
-type Supervisor = Option<(Handle<Process, Only>, Endpoint)>;
-
-fn bring_up_desktop_session(root: &Handle<Namespace, NsReadOnly>, set: ChainEndpoints) -> Supervisor {
-    set.fs.as_ref()?;
-    let Some((h, ctrl)) = spawn_supervisor(root, "/bin/desktop-session-mgr") else {
-        log::write(b"service-mgr: desktop-session-mgr spawn FAIL\n");
-        return None;
-    };
-    for handle in set.all() {
-        send_handle(&ctrl, handle);
-    }
-    Some((h, ctrl))
 }
 
 /// Bootstrap registers: `rdi` = notification channel, `rsi` = the lookup-only root namespace,
@@ -850,7 +758,9 @@ impl Mgr {
 
     fn start(&mut self, i: usize, bringup: bool) -> bool {
         let server = self.svcs[i].decl.endpoint.is_some();
-        let (h, ctrl) = spawn_service(&self.root, self.registry.as_ref(), &self.svcs[i].decl, &mut self.clock);
+        let named = self.svcs[i].decl.routes.clone();
+        let routes = named.iter().map(|n| self.route_copy(n, None)).collect();
+        let (h, ctrl) = spawn_service(&self.root, self.registry.as_ref(), &self.svcs[i].decl, &mut self.clock, routes);
         let s = &mut self.svcs[i];
         if h.is_some() {
             s.proc_h = h;
@@ -1660,13 +1570,8 @@ impl Mgr {
         let chain = ChainEndpoints {
             fs: self.fs_endpoint.take(),
             profile: self.profile_endpoint.take(),
-            tty: self.route_copy("tty-server", None),
-            draw: self.route_copy("compositor", None),
-            clip: self.route_copy("clipboard-server", None),
-            views: self.route_copy("view-broker", None),
-            devices: self.route_copy("device-mgr", Some("info-endpoint")),
-            storage: self.route_copy("storage-service", Some("session-endpoint")),
             services: dup_endpoint(self.services.session_client.as_ref()),
+            ..ChainEndpoints::routes(|name, through| self.route_copy(name, through))
         };
         self.supervisors = bring_up_login_chain(&self.root, chain);
     }

@@ -24,7 +24,7 @@ pub const SERVE_DEPTH: u32 = 64;
 pub const PER_PASS: usize = 16;
 
 /// How deep a control channel is: shallower than [`PER_PASS`], so one look finds a peer gone.
-pub const CONTROL_DEPTH: u32 = 10;
+pub const CONTROL_DEPTH: u32 = 11;
 
 /// **A route**, reaching **one** server: one that reached any server by the suffix could not be
 /// handed to a session, since `desktop-shell` could bind it at a base of its choosing.

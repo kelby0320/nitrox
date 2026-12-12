@@ -45,6 +45,7 @@ struct Endpoints {
     devices: Option<Endpoint>,
     storage: Option<Endpoint>,
     services: Option<Endpoint>,
+    net: Option<Endpoint>,
 }
 
 /// An endpoint borrowed for a call, `None` for one that is absent.
@@ -114,6 +115,7 @@ fn run_session(
             devices_endpoint: borrowed(&eps.devices),
             storage_endpoint: borrowed(&eps.storage),
             services_endpoint: borrowed(&eps.services),
+            net_endpoint: borrowed(&eps.net),
             // `/dev/draw` is bound whole below, for `desktop-shell`; `new` alone is an application's.
             bind_applications: true,
             draw_endpoint: None,
@@ -178,7 +180,7 @@ fn run_session(
         // The graphical leader alone: it builds each application's namespace, and `nxsh` none.
         SysCaps::BIND_NAMESPACE,
         // In the order the shell reads them: compositor, fs, tty, profile, clipboard, view broker,
-        // device manager, storage, services.
+        // device manager, storage, services, network.
         &[
             borrowed(&eps.draw),
             borrowed(&eps.fs),
@@ -189,6 +191,7 @@ fn run_session(
             borrowed(&eps.devices),
             borrowed(&eps.storage),
             borrowed(&eps.services),
+            borrowed(&eps.net),
         ],
     );
     if let (Some((id, _)), Some(sup)) = (opened, views_sup.as_ref()) {
@@ -227,7 +230,8 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
     // resolved endpoint dies with the service.
     let storage = next();
     let services = next();
-    let eps = Endpoints { fs, profile, tty, draw, clipboard, views, devices, storage, services };
+    let net = next();
+    let eps = Endpoints { fs, profile, tty, draw, clipboard, views, devices, storage, services, net };
     let mut views_sup = None;
     // Resolved once at startup: re-resolving per attempt would mint a session per keystroke.
     let auth = resolve::<Channel, Only, _>(&root, "/svc/auth", Rights::SEND | Rights::RECV | Rights::WAIT);

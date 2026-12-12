@@ -77,6 +77,7 @@ views grant is the point of it. The programs that need one:
 | `log` | `logs`, and `kernel-log` for `--kernel` | `with admin log ...` |
 | `shutdown` | `power` | `with power shutdown` |
 | `date --set` | `clock` | `with admin date --set ...` |
+| `connect --listen` | `net-listen` | `with admin connect --listen ...` |
 | `with --show`, `with --install` | `views` | `with admin with --show` |
 
 ## Exit status

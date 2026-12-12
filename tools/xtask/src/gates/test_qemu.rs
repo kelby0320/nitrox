@@ -115,6 +115,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
         .arg("-no-reboot");
     gate_nics(&mut cmd)?;
     test_qemu_usb_args(&mut cmd)?;
+    let mut peers = Peers::start()?;
 
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
@@ -170,6 +171,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
                 if let Ok(g) = captured.lock() {
                     hot.step(&g, &qmp_sock);
                     flaps.step(&g, &qmp_sock, &mut hot.qmp);
+                    peers.step(&g);
                 }
                 if std::time::Instant::now() >= deadline {
                     timed_out = true;
@@ -224,6 +226,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
             check_hardware_facts(&transcript)?;
             check_hot_plug(&transcript, &hot)?;
             check_link_flaps(&flaps)?;
+            check_peers(&mut peers)?;
             check_usb_listed(&transcript)?;
             check_past_two_tib()?;
             println!("\nxtask: integration tests PASSED (qemu exit {code})");
@@ -233,6 +236,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
             if let Some(why) = flaps.failed() {
                 println!("xtask: a NIC's link could not be set: {why}");
             }
+            peers.report();
             Err(format!("integration tests FAILED (qemu exit {code}; expected {PASS_EXIT})").into())
         }
         None => Err("qemu terminated by a signal with no exit code".into()),

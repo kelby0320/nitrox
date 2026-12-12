@@ -196,15 +196,20 @@ server's name as the base, and routed on the suffix. That could not be handed to
 base — `/auth-service/admin`, `/device-mgr/input`. A route per server is attenuation by
 construction, like the device manager's info-only endpoint.
 
-**Two servers mint an endpoint for sessions**, narrower than their root one, and each gets a
+**Three servers mint an endpoint for sessions**, narrower than their root one, and each gets a
 route of its own (`service_mgr::registry::DERIVED`): the device manager's `info-endpoint`, which
-answers its tables and never a class, and the storage service's `session-endpoint`, which answers
-the filesystems and never an admin endpoint. Each time one comes up, `service-mgr` resolves it in
-the registry — answering resolves while it waits — and binds what it gets at `/<name>.<suffix>`,
-a place no server's name can take. The supervisors are handed the route to it, and resolved the
-storage one themselves until Part E.1b. **No restart reaches either today**: both are `essential`
-and `never`, as every server is but `netstack`, which derives nothing; the re-derivation is written
-for when one that derives has a policy.
+answers its tables and never a class; the storage service's `session-endpoint`, which answers the
+filesystems and never an admin endpoint; and `netstack`'s `session-endpoint`, which answers sockets
+out and names and never a listener (Phase 8 Part C.3). Each time one comes up, `service-mgr`
+resolves it in the registry — answering resolves while it waits — and binds what it gets at
+`/<name>.<suffix>`, a place no server's name can take. The supervisors are handed the route to it,
+and resolved the storage one themselves until Part E.1b. **A restart is derived anew**: `netstack`,
+restarted `always`, mints its session endpoint before it takes a NIC, within the 5 s `service-mgr`
+waits, and `test-qemu` finds the one after its restart held; the other two are `never`.
+
+**A declaration's `routes` are handed on too**: the view broker names `netstack`, and is handed the
+route to it after the clock node, for its `net-listen` grant
+([`service-toml-schema.md`](../spec/service-toml-schema.md) § `routes`).
 
 **Declarations start in file order, each server's `Ready` awaited before the next**, which keeps
 the orders `init` relied on: the broker after the log it audits to, the device manager before the

@@ -1,5 +1,6 @@
 //! Handles moved over a channel one to a message, read positionally.
 
+use alloc::vec::Vec;
 use libos::{Carried, Channel, Deadline, Handle, Msg, Only, Resource, WaitSet, WriteOnly, log};
 
 /// A channel end.
@@ -36,13 +37,15 @@ pub fn send_handle<T, M>(ctrl: &Endpoint, handle: Option<Handle<T, M>>) {
 }
 
 /// **What a service is handed after its spawn, in order**: its log endpoint, if it is not a
-/// server; then the clock node if it declares `clock`, moved, so a later declarer gets none.
+/// server; then the clock node if it declares `clock`, moved, so a later declarer gets none; then
+/// a route to each server its `routes` names, `None` for one this boot lacks.
 pub fn hand_on(
     ours: &Endpoint,
     server: bool,
     log_ep: Option<Endpoint>,
     declares_clock: bool,
     clock: &mut Option<Clock>,
+    routes: Vec<Option<Endpoint>>,
 ) {
     if !server {
         send_handle(ours, log_ep);
@@ -50,7 +53,16 @@ pub fn hand_on(
     if declares_clock {
         send_handle(ours, clock.take());
     }
+    for route in routes {
+        send_handle(ours, route);
+    }
 }
+
+/// **What `session-mgr` is handed, in order**, by the names it receives each under.
+pub const SERIAL: [&str; 9] = ["fs", "profile", "tty", "clipboard", "views", "devices", "storage", "services", "net"];
+/// **What `desktop-session-mgr` is handed, in order**: the serial set, the compositor's fourth.
+pub const DESKTOP: [&str; 10] =
+    ["fs", "profile", "tty", "draw", "clipboard", "views", "devices", "storage", "services", "net"];
 
 fn send(ch: &Endpoint, carried: &mut Carried) -> bool {
     ch.send(&Msg::new(), carried).is_ok()

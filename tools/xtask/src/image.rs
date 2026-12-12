@@ -120,6 +120,8 @@ essential = true\n\
 syscaps = [\"BIND_NAMESPACE\"]\n\
 # The clock node, moved here once: the `clock` grant binds it into a view at `/dev/clock`.\n\
 clock = true\n\
+# A route to netstack, which the `net-listen` grant binds at `/dev/net` in a view.\n\
+routes = [\"netstack\"]\n\
 \n\
 [service.view-broker.restart]\n\
 policy = \"never\"\n\
@@ -818,6 +820,22 @@ mod tests {
             assert_eq!(named(mode, RootDevice::Disk), if test { uuid.clone() } else { label(ROOT_PARTLABEL) });
             assert_eq!(named(mode, RootDevice::Installed), label(ROOT_PARTLABEL), "what the stick installs");
             assert_eq!(named(mode, RootDevice::Live), label(LIVE_ROOT_PARTLABEL));
+        }
+    }
+
+    /// **`service-mgr` has a route for every server an image declares**, and for each endpoint one
+    /// derives (`registry::MAX_ROUTES`, `registry::DERIVED`): one past them is a server unreached.
+    #[test]
+    fn every_server_an_image_declares_has_a_route() {
+        let lib = std::fs::read_to_string(repo_root().join("userspace/service-mgr/src/lib.rs")).unwrap();
+        let max = lib.lines().find_map(|l| l.trim().strip_prefix("pub const MAX_ROUTES: usize = "));
+        let max: usize = max.and_then(|v| v.trim_end_matches(';').parse().ok()).expect("MAX_ROUTES");
+        let derived = &lib[lib.find("pub const DERIVED").expect("DERIVED")..];
+        let derived = derived[..derived.find(";\n").unwrap()].matches("(\"").count();
+        assert_eq!(derived, 3, "DERIVED read");
+        for mode in [BuildMode::Normal, BuildMode::TestHarness, BuildMode::Bench] {
+            let servers = services_toml(mode).lines().filter(|l| l.starts_with("endpoint = ")).count();
+            assert!(servers + derived <= max, "{servers} servers and {derived} derived, {max} routes");
         }
     }
 }

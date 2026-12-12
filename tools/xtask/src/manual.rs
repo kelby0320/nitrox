@@ -35,6 +35,7 @@ pub(crate) const STAGED_SPECS: &[(&str, u8, &str)] = &[
     ("rsproto-input-ops.md", 7, "rsproto-input"),
     ("rsproto-log-ops.md", 7, "rsproto-log"),
     ("rsproto-namespace-ops.md", 7, "rsproto-namespace"),
+    ("rsproto-net-ops.md", 7, "rsproto-net"),
     ("rsproto-services-ops.md", 7, "rsproto-services"),
     ("rsproto-storage-ops.md", 7, "rsproto-storage"),
     ("rsproto-surface-ops.md", 7, "rsproto-surface"),
@@ -258,7 +259,11 @@ mod tests {
         for (heading, crate_dir, call, least) in
             [("Started by init", "init", "spawn_program", 4), ("The sessions", "service-mgr", "spawn_supervisor", 2)]
         {
-            let src = fs::read_to_string(repo_root().join(format!("userspace/{crate_dir}/src/main.rs"))).unwrap();
+            let dir = repo_root().join(format!("userspace/{crate_dir}/src"));
+            let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+            files.sort();
+            let rs = files.iter().filter(|f| f.extension().is_some_and(|x| x == "rs"));
+            let src: String = rs.map(|f| fs::read_to_string(f).unwrap()).collect();
             let mut started = started_by(&src, call);
             let mut sections: Vec<String> = sections_under(&page, heading).iter().map(|s| s.0.to_string()).collect();
             assert!(started.len() >= least, "{started:?}: the scan has missed {crate_dir}'s {call} calls");
