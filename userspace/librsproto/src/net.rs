@@ -36,6 +36,8 @@ pub const NET_BYTES_MAX: usize = 3968;
 pub const NET_DATAGRAM_MAX: usize = 1472;
 /// The most bytes of an echo's payload.
 pub const NET_ECHO_MAX: usize = 1024;
+/// Bytes of an `Echo` request before its payload: the sequence number and two of zero.
+pub const ECHO_HEADER_LEN: usize = 4;
 const _: () = assert!(NET_BYTES_MAX <= crate::RS_MAX_BODY && ENDPOINT_LEN + NET_DATAGRAM_MAX <= crate::RS_MAX_BODY);
 
 /// `server_code`: nothing listens at the address (with `PeerClosed`).
@@ -186,10 +188,10 @@ pub fn build_echo(out: &mut [u8], seq: u16, payload: &[u8]) -> Option<usize> {
     if payload.len() > NET_ECHO_MAX {
         return None;
     }
-    let out = out.get_mut(..4 + payload.len())?;
+    let out = out.get_mut(..ECHO_HEADER_LEN + payload.len())?;
     put_u16(out, 0, seq);
     put_u16(out, 2, 0);
-    out[4..].copy_from_slice(payload);
+    out[ECHO_HEADER_LEN..].copy_from_slice(payload);
     Some(out.len())
 }
 

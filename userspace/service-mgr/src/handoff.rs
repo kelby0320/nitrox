@@ -58,6 +58,12 @@ pub fn hand_on(
     }
 }
 
+/// **What `session-mgr` is handed, in order**, by the names it receives each under.
+pub const SERIAL: [&str; 9] = ["fs", "profile", "tty", "clipboard", "views", "devices", "storage", "services", "net"];
+/// **What `desktop-session-mgr` is handed, in order**: the serial set, the compositor's fourth.
+pub const DESKTOP: [&str; 10] =
+    ["fs", "profile", "tty", "draw", "clipboard", "views", "devices", "storage", "services", "net"];
+
 fn send(ch: &Endpoint, carried: &mut Carried) -> bool {
     ch.send(&Msg::new(), carried).is_ok()
 }

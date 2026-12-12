@@ -23,7 +23,7 @@ under it, and **a lookup is the operation**: resolving `tcp/10.0.2.2:7` connects
 | `ping/<address>` | an ICMP echo channel |
 | `dns/<name>.tsm` | a read-only memory object: a TSM1 table of the name's addresses (§ *Names*) |
 | `dns-via/<address>:<port>/<name>.tsm` | the same, asked of that server alone |
-| `session-endpoint` | a forwarding endpoint of the server's own for sessions: the root's alone |
+| `session-endpoint` | a forwarding endpoint of the server's own for sessions, one at a time; refused a session (§ *The session endpoint*) |
 
 An address is a dotted quad, a host's: not `0.0.0.0`, `255.255.255.255` or multicast. A port is 1
 to 65,535 in decimal digits. **A lookup is refused by its `KError` alone**, as the kernel passes
@@ -53,7 +53,8 @@ of its choosing; and `session-endpoint`, so it mints nothing. Listening is the v
 ([`views-toml-schema.md`](views-toml-schema.md)).
 
 - **One is minted at a time**, as its end takes a slot of the server's wait set: a second is
-  refused `WouldBlock` while the first is open.
+  refused `WouldBlock` while the first is open. A view with `net-listen` reaches the path too, as
+  it holds the whole endpoint; what it could mint reaches nothing that endpoint does not.
 - **Minted before any NIC is taken**: `netstack` serves its endpoint from its `Ready` until it is
   asked for the session endpoint, for at most the 5 s `service-mgr` waits for it, and only then
   subscribes to its NICs.
@@ -66,9 +67,9 @@ for. A name is labels of letters, digits, `-` and `_`, each 1 to 63 bytes, at mo
 **its path past the endpoint is at most 256 bytes**, the kernel's bound, so a name under `dns/` is
 at most 248.
 
-- **Asked of the lease's DNS servers in turn**, each NIC's in order, an A query with recursion
-  desired: a try every 2 s, a server that fails or does not answer giving way to the next, and
-  **the lookup's whole time 6 s**. Each try is asked from a socket and a port of its own, and only
+- **Asked of the lease's DNS servers in turn**, each NIC's in order, each once, an A query with
+  recursion desired: **three tries, one every 2 s**, a server that fails or does not answer giving
+  way to the next at the next try's time, not sooner, and **the lookup's whole time 6 s**. Each try is asked from a socket and a port of its own, and only
   the server's answer to its query's number and name is read.
 - **An answer cut short is asked again over TCP** of the same server.
 - **Aliases are followed**, within an answer and by asking for the name an answer ends at, at most
@@ -82,14 +83,15 @@ at most 248.
 | Refused | When |
 |---|---|
 | `InvalidArgument` | the name is not one to ask |
-| `NotFound` | no such name, or none with an address; or no lease names a server, or no interface reaches it |
-| `TimedOut` | no server answered within 6 s |
+| `NotFound` | no such name, or none with an address; or no lease names a server, or no interface reaches it; or an alias to a name that cannot be asked |
+| `TimedOut` | the tries ran out, the last unanswered |
+| `IoError` | the tries ran out, the last answered with a failure: a server's failure or refusal, an answer that does not parse, or a TCP connection refused |
 | `WouldBlock` | six lookups are held |
 
 ## The outcome
 
 **A socket's channel's first message is `Outcome` (`0x1200`)**, sent unasked with `request_id` 0
-and `RS_FLAG_REPLY`:
+and `RS_FLAG_REPLY`, but for the replies to requests asked before it:
 
 - **Ready**: its body two endpoints, local then peer, each the address's four bytes, the port as a
   `u16`, and two bytes of zero. A listener or a UDP socket says `0.0.0.0` and its port; a ping
@@ -102,7 +104,7 @@ and `RS_FLAG_REPLY`:
 | no interface reaches the address | `NotFound` | `UNREACHABLE` (3) |
 | a connection reset during its handshake: nothing listens | `PeerClosed` | `REFUSED` (1) |
 | no handshake within 30 s | `TimedOut` | 0 |
-| the port of a `tcp-listen` or `udp-bind` taken | `AlreadyExists` | `ADDR_IN_USE` (4) |
+| the port of a `tcp-listen` or `udp-bind` taken, a `udp-bind`'s by a name's lookup too | `AlreadyExists` | `ADDR_IN_USE` (4) |
 | the server holds as many channels as it waits on | `WouldBlock` | `TOO_MANY` (5) |
 
 A listener, a UDP socket and a ping channel are ready at once; a connection once its handshake
@@ -156,15 +158,17 @@ answered at once.
   `Send` or `Recv` on a socket with no default peer, `InvalidArgument`.
 - **`Echo`** is answered when its reply arrives, and `TimedOut` 5 s after it was asked.
 
-A body that does not decode is `InvalidArgument`, `MALFORMED`; one too long, `TooLarge`; an op the
-socket does not take, `Unsupported`.
+A body that does not decode is `InvalidArgument`, `MALFORMED`; bytes, a datagram or a payload past
+its bound, `TooLarge`; an op the socket does not take, `Unsupported`. **A reply that fails to send**,
+as a client that does not read leaves its channel full, **is offered again 10 ms later**, and
+nothing it carries is taken until it is sent.
 
 ## How the server chooses
 
 - **An interface**: a connection, a datagram or an echo leaves by the first leased interface whose
   subnet holds its destination, else by the first with a default route.
 - **A port**: `tcp`, `udp` and `udp/…` take an ephemeral port, 49,152 to 65,535, from a random
-  start, passing over those any socket holds. The generator is seeded from `/dev/entropy` and
+  start, passing over those any socket, closing connection or name's lookup holds. The generator is seeded from `/dev/entropy` and
   stirred by each NIC's seed.
 - **Buffers**: 32 KiB each way for a connection, 16 KiB for a UDP socket.
 - **A closed connection** sends its FIN after what is queued, and is aborted if not done in 10 s.

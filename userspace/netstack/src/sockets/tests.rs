@@ -285,3 +285,130 @@ fn a_nic_gone_resets_its_connections() {
     w.ask(chan, OP_NET_READ, 1, &count(10));
     assert_eq!(w.pass()[0].answer, Answer::Refused(Refusal::RESET));
 }
+
+#[test]
+fn a_write_past_its_bound_is_too_large_and_one_at_it_held() {
+    let mut w = Wire::new(4);
+    let (chan, _) = connected(&mut w);
+    let at = std::vec![b'x'; NET_BYTES_MAX];
+    assert!(w.ask(chan, OP_NET_WRITE, 1, &at).is_empty(), "held");
+    let past = std::vec![b'x'; NET_BYTES_MAX + 1];
+    assert_eq!(w.ask(chan, OP_NET_WRITE, 2, &past)[0].answer, Answer::Refused(Refusal::TOO_LARGE));
+}
+
+#[test]
+fn a_second_listener_on_a_port_is_refused_in_use() {
+    let mut w = Wire::new(4);
+    w.open(Asked::TcpListen(8080)).unwrap();
+    assert_eq!(w.open(Asked::TcpListen(8080)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
+    assert!(w.open(Asked::TcpListen(8081)).is_ok());
+}
+
+#[test]
+fn requests_a_socket_does_not_take_are_refused_at_once() {
+    let mut w = Wire::new(4);
+    let (chan, _) = connected(&mut w);
+    assert_eq!(w.ask(chan, OP_NET_SET_OPTION, 1, &[0, 0, 0, 1])[0].answer, Answer::Refused(Refusal::MALFORMED));
+    assert_eq!(w.ask(chan, OP_NET_ACCEPT, 2, b"")[0].answer, Answer::Refused(Refusal::UNSUPPORTED));
+}
+
+/// The port the next ephemeral port is, its generator set back to the wire's seed.
+fn first_port(w: &mut Wire) -> u16 {
+    w.sockets.ports = crate::route::Ports::new(7);
+    crate::route::Ports::new(7).pick(|_| false).unwrap()
+}
+
+#[test]
+fn a_lingering_connections_port_is_passed_over() {
+    let mut w = Wire::new(4);
+    let port = first_port(&mut w);
+    let (chan, _) = connected(&mut w);
+    w.close(chan);
+    assert_eq!(w.sockets.closing.iter().map(|c| c.port).collect::<Vec<_>>(), [port]);
+    w.sockets.ports = crate::route::Ports::new(7);
+    let udp = w.open(Asked::Udp(None)).unwrap();
+    let ready = w.until(udp, OP_NET_OUTCOME, 1, 10).unwrap();
+    assert_ne!(parse_addresses(body(&ready)).unwrap().0.port, port);
+}
+
+#[test]
+fn a_nic_gone_takes_its_closing_connections() {
+    let mut w = Wire::new(4);
+    let (chan, _) = connected(&mut w);
+    w.close(chan);
+    assert_eq!(w.sockets.closing.len(), 1);
+    w.sockets.nic_gone(0);
+    assert!(w.sockets.closing.is_empty());
+}
+
+#[test]
+fn closes_past_the_channels_are_aborted_not_lingered() {
+    let mut w = Wire::new(2);
+    for _ in 0..3 {
+        let (chan, _) = connected(&mut w);
+        w.close(chan);
+    }
+    let lingering: Vec<bool> = w.sockets.closing.iter().map(|c| c.aborted).collect();
+    assert_eq!(lingering, [false, false, true], "two linger, as many as there are channels");
+}
+
+#[test]
+fn two_channels_to_one_connection_are_never_both_answered_the_same_bytes() {
+    let mut w = Wire::new(4);
+    let (chan, theirs) = connected(&mut w);
+    w.ask(chan, OP_NET_CLONE, 1, b"");
+    let Answer::Channel { at, .. } = w.pass().into_iter().find(|o| o.op == OP_NET_CLONE).unwrap().answer else {
+        panic!()
+    };
+    w.ask(chan, OP_NET_READ, 2, &count(10));
+    w.ask(at, OP_NET_READ, 3, &count(10));
+    peer(&mut w, theirs).send_slice(b"abc").unwrap();
+    for _ in 0..5 {
+        w.step(10);
+    }
+    let reads = w.offered().into_iter().filter(|o| o.op == OP_NET_READ).count();
+    assert_eq!(reads, 1, "one slot, one answer a pass");
+}
+
+#[test]
+fn a_clone_answer_sent_again_answers_no_later_clone() {
+    let mut w = Wire::new(4);
+    let (chan, _) = connected(&mut w);
+    w.ask(chan, OP_NET_CLONE, 1, b"");
+    let first = w.pass().into_iter().find(|o| o.op == OP_NET_CLONE).unwrap();
+    w.ask(chan, OP_NET_CLONE, 2, b"");
+    w.sent(&first);
+    let second = w.offered().into_iter().find(|o| o.op == OP_NET_CLONE);
+    assert_eq!(second.map(|o| o.request_id), Some(2), "the second clone still asked");
+}
+
+#[test]
+fn a_closed_channels_answers_go_with_it_and_not_to_the_socket_in_its_slot() {
+    let mut w = Wire::new(4);
+    let first = w.open(Asked::Udp(None)).unwrap();
+    w.pass();
+    let mut out = Vec::new();
+    w.ask_into(first, OP_NET_OUTCOME, 0, b"", &mut out);
+    assert_eq!(out.len(), 1, "answered at once, not yet sent");
+    w.close_beside(first, &mut out);
+    let next = w.open(Asked::Udp(None)).unwrap();
+    assert_eq!(next, first, "the slot taken again");
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn an_answer_that_could_not_be_sent_is_offered_again_in_10_ms_not_at_once() {
+    let mut w = Wire::new(4);
+    let (chan, theirs) = connected(&mut w);
+    w.ask(chan, OP_NET_READ, 1, &count(10));
+    peer(&mut w, theirs).send_slice(b"held").unwrap();
+    for _ in 0..3 {
+        w.step(10);
+    }
+    assert!(w.offered().iter().any(|o| o.op == OP_NET_READ));
+    assert_eq!(w.sockets.due(), None);
+    w.sockets.unsent(w.now);
+    assert_eq!(w.sockets.due(), Some(w.now + Duration::from_millis(10)), "a read is offered again");
+    w.offered();
+    assert_eq!(w.sockets.due(), None, "until it fails again");
+}

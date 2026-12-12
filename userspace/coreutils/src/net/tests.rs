@@ -111,6 +111,7 @@ fn a_lookups_refusal_is_said_by_its_error() {
     let e = |kerror| libnet::Error { kerror, code: 0 };
     assert_eq!(lookup_refusal("a.b", e(KError::NotFound)), "lookup: a.b: no such name");
     assert_eq!(lookup_refusal("a.b", e(KError::TimedOut)), "lookup: a.b: no server answered");
+    assert_eq!(lookup_refusal("a.b", e(KError::IoError)), "lookup: a.b: the server failed to answer it");
     assert_eq!(lookup_refusal("a.b", e(KError::TooLarge)), "lookup: a.b: the name is too long");
     assert_eq!(lookup_refusal("a.b", e(KError::InvalidArgument)), "lookup: a.b: not a name");
     assert_eq!(lookup_refusal("a.b", e(KError::WouldBlock)), "lookup: too many lookups at once; try again");

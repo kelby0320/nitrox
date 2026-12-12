@@ -38,7 +38,7 @@ use crate::syscall::error::KError;
 /// Largest lookup suffix a [`PendingLookup`] stores inline (no allocation under `SCHED`). A
 /// longer one keeps its true `suffix_len` but a truncated buffer: harmless for an eager
 /// `MEMOBJ` reply, but a `FILE` reply for it fails `TooLarge`.
-pub const LOOKUP_SUFFIX_MAX: usize = 256;
+pub const LOOKUP_SUFFIX_MAX: usize = crate::libkern::resolve_op::LOOKUP_SUFFIX_MAX as usize;
 
 /// **What a forwarded resolve asks its server to do**, kept with the pending lookup so a
 /// `SUBNAMESPACE` reply can send the same request on into another namespace. The syscall that

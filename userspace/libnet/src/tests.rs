@@ -3,6 +3,7 @@
 use super::*;
 use libos::mock;
 use librsproto::error::error_body;
+use librsproto::net::parse_echo;
 use librsproto::{RS_FLAG_ERROR, RS_FLAG_REPLY};
 use std::vec;
 
@@ -18,10 +19,25 @@ fn requests(ours: &Handle<Channel, Only>) -> Vec<(u16, u64, Vec<u8>)> {
 }
 
 fn reply(ours: &Handle<Channel, Only>, op: u16, id: u64, flags: u32, body: &[u8]) {
+    reply_carrying(ours, op, id, flags, body, None);
+}
+
+fn reply_carrying(
+    ours: &Handle<Channel, Only>,
+    op: u16,
+    id: u64,
+    flags: u32,
+    body: &[u8],
+    ch: Option<Handle<Channel, Only>>,
+) {
     let mut msg = Msg::new();
     let n = encode(msg.payload_mut(), op, id, RS_FLAG_REPLY | flags, body, 0).unwrap();
     msg.set_len(n).unwrap();
-    ours.send(&msg, &mut Carried::new()).unwrap();
+    let mut carried = Carried::new();
+    if let Some(ch) = ch {
+        assert!(carried.push(ch).is_ok());
+    }
+    ours.send(&msg, &mut carried).unwrap();
 }
 
 fn socket() -> (Socket, Handle<Channel, Only>) {
@@ -63,7 +79,7 @@ fn a_held_reads_reply_that_comes_during_a_write_is_kept_for_the_next_read() {
     let mut count = [0u8; 4];
     build_count(&mut count, 2).unwrap();
     reply(&ours, OP_NET_WRITE, read_id + 1, 0, &count);
-    assert_eq!(s.write(b"hi"), Ok(2));
+    assert_eq!(s.write(b"hi", soon()), Ok(2));
     assert_eq!(s.read(&mut buf, soon()), Ok(3));
     assert_eq!(&buf[..3], b"abc");
     let asked: Vec<u16> = requests(&ours).iter().map(|r| r.0).collect();
@@ -76,7 +92,7 @@ fn a_refusal_carries_its_server_code() {
     let mut body = [0u8; 16];
     let n = error_body(&mut body, KError::PeerClosed.as_i32(), NET_ERR_RESET, b"").unwrap();
     reply(&ours, OP_NET_WRITE, 1, RS_FLAG_ERROR, &body[..n]);
-    let e = s.write(b"x").unwrap_err();
+    let e = s.write(b"x", soon()).unwrap_err();
     assert_eq!(e, Error { kerror: KError::PeerClosed, code: NET_ERR_RESET });
     assert_eq!(e.words(), "connection reset");
 }
@@ -84,8 +100,10 @@ fn a_refusal_carries_its_server_code() {
 #[test]
 fn a_closed_server_end_is_peer_closed() {
     let (mut s, ours) = socket();
+    assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::kernel(KError::TimedOut)));
     drop(ours);
-    assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::kernel(KError::PeerClosed)));
+    assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::kernel(KError::PeerClosed)), "the held read's wait");
+    assert_eq!(s.info().map(|_| ()), Err(Error::kernel(KError::PeerClosed)), "a request's send");
 }
 
 #[test]
@@ -97,4 +115,122 @@ fn a_name_past_what_the_kernel_passes_is_refused_too_large_here() {
     assert!(name_suffix(&a(222), Some(far)).is_ok());
     assert_eq!(name_suffix(&a(223), Some(far)).map(|_| ()), Err(Error::kernel(KError::TooLarge)));
     assert_eq!(Error::kernel(KError::TooLarge).words(), "too long");
+}
+
+fn count_of(n: u32) -> [u8; 4] {
+    let mut b = [0u8; 4];
+    build_count(&mut b, n).unwrap();
+    b
+}
+
+#[test]
+fn write_all_asks_again_for_what_each_write_left() {
+    let (mut s, ours) = socket();
+    reply(&ours, OP_NET_WRITE, 1, 0, &count_of(3));
+    reply(&ours, OP_NET_WRITE, 2, 0, &count_of(2));
+    assert_eq!(s.write_all(b"hello"), Ok(()));
+    let asked: Vec<(u64, Vec<u8>)> = requests(&ours).into_iter().map(|r| (r.1, r.2)).collect();
+    assert_eq!(asked, [(1, b"hello".to_vec()), (2, b"lo".to_vec())]);
+}
+
+#[test]
+fn a_write_is_cut_to_what_a_request_carries_and_one_cut_short_is_waited_for_again() {
+    let (mut s, ours) = socket();
+    let bytes = vec![b'w'; NET_BYTES_MAX + 1];
+    assert_eq!(s.write(&bytes, soon()), Err(Error::kernel(KError::TimedOut)));
+    let asked = requests(&ours);
+    assert_eq!(asked.iter().map(|r| r.2.len()).collect::<Vec<_>>(), [NET_BYTES_MAX]);
+    reply(&ours, OP_NET_WRITE, asked[0].1, 0, &count_of(10));
+    assert_eq!(s.write(&bytes[..5], soon()), Ok(10), "the held write's count, whatever is asked after");
+    assert!(requests(&ours).is_empty(), "not asked anew");
+}
+
+#[test]
+fn a_read_asks_for_its_buffer_and_no_more_than_a_reply_carries() {
+    let asked = |len: usize| {
+        let (mut s, ours) = socket();
+        let _ = s.read(&mut vec![0u8; len], soon());
+        requests(&ours).iter().map(|r| parse_count(&r.2)).collect::<Vec<_>>()
+    };
+    assert_eq!(asked(10), [Some(10)]);
+    assert_eq!(asked(NET_BYTES_MAX + 100), [Some(NET_BYTES_MAX as u32)]);
+}
+
+#[test]
+fn recv_from_gives_the_datagram_and_its_sender_and_send_to_carries_both() {
+    let (mut s, ours) = socket();
+    let from = NetEndpoint { addr: [10, 0, 2, 2], port: 53 };
+    let mut body = [0u8; 64];
+    let n = build_datagram(&mut body, from, b"dgram").unwrap();
+    reply(&ours, OP_NET_RECV_FROM, 1, 0, &body[..n]);
+    let mut buf = [0u8; 3];
+    assert_eq!(s.recv_from(&mut buf, soon()), Ok((3, from)), "cut to the buffer");
+    assert_eq!(&buf, b"dgr");
+    reply(&ours, OP_NET_SEND_TO, 2, 0, b"");
+    assert_eq!(s.send_to(from, b"q"), Ok(()));
+    let asked = requests(&ours);
+    assert_eq!(parse_datagram(&asked[1].2), Some((from, &b"q"[..])));
+}
+
+#[test]
+fn an_accept_gives_the_connection_and_a_reply_without_one_is_invalid() {
+    let (mut s, ours) = socket();
+    let mut addrs = [0u8; 16];
+    librsproto::net::build_addresses(&mut addrs, NetEndpoint::default(), NetEndpoint::default()).unwrap();
+    let (conn, _theirs) = Handle::<Channel, Only>::pair(4).unwrap();
+    reply_carrying(&ours, OP_NET_ACCEPT, 1, 0, &addrs, Some(conn));
+    assert!(s.accept(soon()).is_ok());
+    reply(&ours, OP_NET_ACCEPT, 2, 0, &addrs);
+    assert_eq!(s.accept(soon()).err(), Some(Error::kernel(KError::InvalidArgument)));
+    reply(&ours, OP_NET_CLONE, 3, 0, b"");
+    assert_eq!(s.try_clone().err(), Some(Error::kernel(KError::InvalidArgument)));
+}
+
+#[test]
+fn an_echo_carries_its_number_and_one_after_an_echo_cut_short_is_its_own() {
+    let (mut s, ours) = socket();
+    assert_eq!(s.echo(0, b"pay", soon()), Err(Error::kernel(KError::TimedOut)));
+    let mut rt = [0u8; 8];
+    librsproto::net::build_round_trip(&mut rt, 123).unwrap();
+    reply(&ours, OP_NET_ECHO, 1, 0, &rt);
+    librsproto::net::build_round_trip(&mut rt, 456).unwrap();
+    reply(&ours, OP_NET_ECHO, 2, 0, &rt);
+    assert_eq!(s.echo(1, b"pay", soon()), Ok(456), "not the first echo's round trip");
+    let seqs: Vec<Option<u16>> = requests(&ours).iter().map(|r| parse_echo(&r.2).map(|e| e.0)).collect();
+    assert_eq!(seqs, [Some(0), Some(1)]);
+}
+
+#[test]
+fn a_reply_held_for_one_request_is_never_another_ops() {
+    let (mut s, ours) = socket();
+    let mut buf = [0u8; 16];
+    assert!(s.recv_from(&mut buf, soon()).is_err());
+    let mut body = [0u8; 64];
+    let n = build_datagram(&mut body, NetEndpoint::default(), b"old").unwrap();
+    reply(&ours, OP_NET_RECV_FROM, 1, 0, &body[..n]);
+    reply(&ours, OP_NET_RECV, 2, 0, b"new");
+    assert_eq!(s.recv_datagram(&mut buf, soon()), Ok(3));
+    assert_eq!(&buf[..3], b"new");
+    assert!(s.recv_datagram(&mut buf, soon()).is_err(), "and nothing kept to answer the next");
+}
+
+#[test]
+fn an_address_parses_only_as_a_dotted_quad() {
+    assert_eq!(parse_address("10.0.2.15"), Some([10, 0, 2, 15]));
+    assert_eq!(parse_address("10.0.2"), None);
+    assert_eq!(parse_address("gate.nitrox.test"), None);
+}
+
+#[test]
+fn each_server_code_says_its_own_words() {
+    let said = |code, kerror| Error { kerror, code }.words();
+    assert_eq!(said(NET_ERR_REFUSED, KError::PeerClosed), "connection refused");
+    assert_eq!(said(NET_ERR_UNREACHABLE, KError::NotFound), "no interface reaches the address");
+    assert_eq!(said(NET_ERR_ADDR_IN_USE, KError::AlreadyExists), "the port is in use");
+    assert_eq!(said(NET_ERR_TOO_MANY, KError::WouldBlock), "the network stack holds as many sockets as it can");
+    assert_eq!(said(NET_ERR_OUTSTANDING, KError::WouldBlock), "another request is outstanding");
+    assert_eq!(said(NET_ERR_SHUT_DOWN, KError::InvalidArgument), "the socket's writing half is shut down");
+    assert_eq!(said(NET_ERR_MALFORMED, KError::InvalidArgument), "a malformed request");
+    assert_eq!(said(0, KError::TimedOut), "timed out");
+    assert_eq!(said(0, KError::PeerClosed), "the socket has closed");
 }

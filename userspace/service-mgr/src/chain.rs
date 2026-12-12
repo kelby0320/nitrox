@@ -41,10 +41,21 @@ impl ChainEndpoints {
         }
     }
 
-    /// Every handle, in the order `desktop-session-mgr` receives them.
-    fn all(self) -> [Option<Endpoint>; 10] {
-        let s = self;
-        [s.fs, s.profile, s.tty, s.draw, s.clip, s.views, s.devices, s.storage, s.services, s.net]
+    /// The handle a supervisor receives as `name`, taken.
+    fn take(&mut self, name: &str) -> Option<Endpoint> {
+        match name {
+            "fs" => self.fs.take(),
+            "profile" => self.profile.take(),
+            "tty" => self.tty.take(),
+            "draw" => self.draw.take(),
+            "clipboard" => self.clip.take(),
+            "views" => self.views.take(),
+            "devices" => self.devices.take(),
+            "storage" => self.storage.take(),
+            "services" => self.services.take(),
+            "net" => self.net.take(),
+            _ => None,
+        }
     }
 
     fn duplicate(&self) -> ChainEndpoints {
@@ -84,9 +95,8 @@ pub(crate) fn bring_up_login_chain(root: &Handle<Namespace, NsReadOnly>, chain: 
         return supervisors;
     };
     // **Positional**: a reorder silently makes a session bind its home to the profile server.
-    let s = serial;
-    for h in [s.fs, s.profile, s.tty, s.clip, s.views, s.devices, s.storage, s.services, s.net] {
-        send_handle(&sess_ctrl, h);
+    for name in handoff::SERIAL {
+        send_handle(&sess_ctrl, serial.take(name));
     }
     // Kept, not closed: shutdown asks the supervisors to end their sessions.
     supervisors[0] = Some((sess_h, sess_ctrl));
@@ -101,14 +111,14 @@ pub(crate) fn bring_up_login_chain(root: &Handle<Namespace, NsReadOnly>, chain: 
 /// A login supervisor's process and control channel, kept for a shutdown.
 pub(crate) type Supervisor = Option<(Handle<Process, Only>, Endpoint)>;
 
-fn bring_up_desktop_session(root: &Handle<Namespace, NsReadOnly>, set: ChainEndpoints) -> Supervisor {
+fn bring_up_desktop_session(root: &Handle<Namespace, NsReadOnly>, mut set: ChainEndpoints) -> Supervisor {
     set.fs.as_ref()?;
     let Some((h, ctrl)) = spawn_supervisor(root, "/bin/desktop-session-mgr") else {
         log::write(b"service-mgr: desktop-session-mgr spawn FAIL\n");
         return None;
     };
-    for handle in set.all() {
-        send_handle(&ctrl, handle);
+    for name in handoff::DESKTOP {
+        send_handle(&ctrl, set.take(name));
     }
     Some((h, ctrl))
 }

@@ -237,7 +237,6 @@ fn status_of(ns: &Handle<Namespace, NsMutable>, path: &str, rights: Rights) -> i
     }
 }
 
-/// Everything a launch needs: the authority this shell holds to start an application.
 /// **The session's endpoints this shell only hands on**, received after the view broker's, in
 /// order: none can do more than its session could.
 pub(super) struct Handed {
@@ -247,6 +246,7 @@ pub(super) struct Handed {
     /// The storage service's session endpoint, at `/storage` and `/dev/storage`: the filesystems
     /// and the table, so this shell cannot mount with it.
     pub(super) storage: Option<Endpoint>,
+    /// `service-mgr`'s services endpoint, at `/dev/services`: the table, and no admin.
     pub(super) services: Option<Endpoint>,
     /// `netstack`'s session endpoint, at `/dev/net`: no listener.
     pub(super) net: Option<Endpoint>,
@@ -260,6 +260,7 @@ impl Handed {
     }
 }
 
+/// Everything a launch needs: the authority this shell holds to start an application.
 pub(super) struct Launcher<'a> {
     /// The session's namespace, which is where `/bin/<program>` is resolved from.
     pub(super) session_ns: Root<'a>,

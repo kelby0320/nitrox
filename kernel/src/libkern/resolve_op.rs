@@ -32,6 +32,10 @@ pub const RESOLVE_OP_HELD: u32 = 6;
 /// Make the file, which must not exist, at least `size` bytes, and resolve it.
 pub const RESOLVE_OP_CREATE_NEW: u32 = 7;
 
+/// The most bytes of a path past a server's binding that the server is shown, a lookup's suffix
+/// or a rename's destination.
+pub const LOOKUP_SUFFIX_MAX: u32 = 256;
+
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
     assert!(offset_of!(ResolveOp, code) == 0);

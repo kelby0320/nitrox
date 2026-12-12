@@ -121,7 +121,17 @@ impl Wire {
     }
 
     pub(super) fn close(&mut self, chan: usize) {
-        self.sockets.closed(chan, &mut [Some(&mut self.nic), None, None, None], self.now);
+        self.close_beside(chan, &mut Vec::new());
+    }
+
+    /// `chan` closed, with `out` the pass's answers taken so far.
+    pub(super) fn close_beside(&mut self, chan: usize, out: &mut Vec<Out>) {
+        self.sockets.closed(chan, out, &mut [Some(&mut self.nic), None, None, None], self.now);
+    }
+
+    /// A request, its answer at once into `out`, none sent.
+    pub(super) fn ask_into(&mut self, chan: usize, op: u16, id: u64, body: &[u8], out: &mut Vec<Out>) {
+        self.sockets.request(chan, op, id, body, &mut [Some(&mut self.nic), None, None, None], out);
     }
 
     /// **Step and pass until an answer to `chan` for `op` comes**, within `steps` steps of `ms`.

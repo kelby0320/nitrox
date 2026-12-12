@@ -30,7 +30,7 @@ use libos::{
 use librsproto::meta::DERIVE_TIMEOUT_NS;
 use librsproto::server;
 use service_mgr::bringup::{self, Entry, Failed, Step};
-use service_mgr::handoff::{Clock, hand_on, recv_handoff, send_handle};
+use service_mgr::handoff::{self, Clock, hand_on, recv_handoff, send_handle};
 use service_mgr::registry;
 use service_mgr::routes::{CONTROL_DEPTH, Routes, SERVE_DEPTH, channel_peer_closed, serve_each, take};
 use service_mgr::service_toml::{self, RestartPolicy, ServiceDecl};
@@ -96,7 +96,7 @@ fn now_ns() -> u64 {
 }
 
 fn create_control_channel() -> Option<(Endpoint, Endpoint)> {
-    // **Depth 10, and the number bounds the send count rather than being a round one.** The
+    // **Depth 11, and the number bounds the send count rather than being a round one.** The
     // handoffs below are `SENDMODE_NOBLOCK` against a child that has not run yet, so a ring shorter
     // than the number of them does not block — it **drops the last handle silently**, and the
     // send reports success. Ten handoffs go to `desktop-session-mgr`, so it is eleven deep for one

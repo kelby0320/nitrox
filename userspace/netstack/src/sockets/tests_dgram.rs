@@ -115,3 +115,55 @@ fn an_echo_unanswered_times_out_at_5_s_and_not_before() {
     let o = w.until(chan, OP_NET_ECHO, 3, 100).unwrap();
     assert_eq!(o.answer, Answer::Refused(Refusal::TIMED_OUT));
 }
+
+#[test]
+fn datagrams_and_echoes_past_their_bounds_are_too_large_and_at_them_held() {
+    let mut w = Wire::new(4);
+    let chan = ready(&mut w, Asked::Udp(Some((PEER, 53))));
+    let bytes = |n: usize| std::vec![b'x'; n];
+    let too_large = Answer::Refused(Refusal::TOO_LARGE);
+    assert_eq!(w.ask(chan, OP_NET_SEND, 1, &bytes(NET_DATAGRAM_MAX + 1))[0].answer, too_large);
+    assert!(w.ask(chan, OP_NET_SEND, 2, &bytes(NET_DATAGRAM_MAX)).is_empty(), "held");
+    w.pass();
+    let mut to = std::vec![0u8; ENDPOINT_LEN + NET_DATAGRAM_MAX];
+    build_datagram(&mut to, NetEndpoint { addr: PEER.octets(), port: 53 }, &bytes(NET_DATAGRAM_MAX)).unwrap();
+    assert!(w.ask(chan, OP_NET_SEND_TO, 3, &to).is_empty(), "held");
+    w.pass();
+    to.push(b'x');
+    assert_eq!(w.ask(chan, OP_NET_SEND_TO, 4, &to)[0].answer, too_large);
+    let ping = ready(&mut w, Asked::Ping(PEER));
+    let mut echo = std::vec![0u8; ECHO_HEADER_LEN + NET_ECHO_MAX];
+    build_echo(&mut echo, 1, &bytes(NET_ECHO_MAX)).unwrap();
+    let mut past = echo.clone();
+    past.push(b'x');
+    assert_eq!(w.ask(ping, OP_NET_ECHO, 5, &past)[0].answer, too_large);
+    assert!(w.ask(ping, OP_NET_ECHO, 6, &echo).is_empty(), "held");
+}
+
+#[test]
+fn a_recv_with_no_default_peer_is_refused_at_once() {
+    let mut w = Wire::new(4);
+    let chan = ready(&mut w, Asked::Udp(None));
+    assert_eq!(w.ask(chan, OP_NET_RECV, 1, b"")[0].answer, Answer::Refused(Refusal::NOT_YET));
+}
+
+#[test]
+fn an_echo_whose_timeout_cannot_be_sent_is_offered_again_in_10_ms() {
+    let mut w = Wire::new(4);
+    let chan = ready(&mut w, Asked::Ping(PEER));
+    w.cut = true;
+    let mut req = [0u8; 64];
+    let n = build_echo(&mut req, 1, b"ping").unwrap();
+    w.ask(chan, OP_NET_ECHO, 1, &req[..n]);
+    for _ in 0..52 {
+        w.step(100);
+        w.offered();
+    }
+    assert!(w.sockets.due().is_some_and(|d| d < w.now), "past its 5 s, its answer offered and not sent");
+    w.sockets.unsent(w.now);
+    assert_eq!(w.sockets.due(), Some(w.now + Duration::from_millis(10)), "not at once");
+    let o = w.offered().into_iter().find(|o| o.chan == chan).unwrap();
+    assert_eq!(o.answer, Answer::Refused(Refusal::TIMED_OUT), "offered again");
+    w.sent(&o);
+    assert_eq!(w.sockets.due(), None);
+}

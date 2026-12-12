@@ -25,8 +25,11 @@ use codec::Said;
 pub const HELD_MAX: usize = 6;
 /// Names cached.
 pub const CACHE_MAX: usize = 64;
-/// One try: a server asked, and its answer waited for.
+/// One try: a server asked, and its answer waited for. **A try that fails sooner is followed only
+/// at its end**, so a server that fails at once is not asked at the pace of its round trip.
 const TRY: Duration = Duration::from_secs(2);
+/// Tries for a lookup, each server in turn.
+const TRIES: usize = 3;
 /// A lookup's whole time: three tries.
 pub const WHOLE: Duration = Duration::from_secs(6);
 /// A TCP answer's most bytes.
@@ -72,6 +75,8 @@ struct Ask {
     /// `dns-via`: neither read from nor written to the cache.
     direct: bool,
     failures: usize,
+    /// The last try ended in a server's failure rather than its silence.
+    failed: bool,
     over_tcp: bool,
     id: u16,
     via: Option<Via>,
@@ -150,6 +155,7 @@ impl Resolver {
             servers,
             direct: server.is_some(),
             failures: 0,
+            failed: false,
             over_tcp: false,
             id: 0,
             via: None,
@@ -203,12 +209,14 @@ impl Resolver {
         let ask = &mut self.asks[i];
         for _ in 0..=codec::ALIASES_MAX + 2 {
             if now >= ask.until {
-                return Some(Err(KError::TimedOut));
+                return Some(Err(ask.ended()));
             }
-            if ask.via.is_none() || now >= ask.try_until {
+            if now >= ask.try_until {
                 if ask.via.is_some() {
-                    ask.failures += 1;
-                    ask.over_tcp = false;
+                    ask.give_up(false);
+                }
+                if ask.failures >= TRIES {
+                    return Some(Err(ask.ended()));
                 }
                 if !ask.begin(nics, now, rand, taken, held) {
                     return Some(Err(KError::NotFound));
@@ -223,14 +231,19 @@ impl Resolver {
                 Said::NoSuchName => return Some(Err(KError::NotFound)),
                 Said::Alias(to, ttl) => {
                     ask.aliases += 1;
-                    if ask.aliases > codec::ALIASES_MAX {
+                    if ask.aliases > codec::ALIASES_MAX || !codec::valid(&to) {
                         return Some(Err(KError::NotFound));
                     }
                     ask.ttl = ask.ttl.min(ttl);
                     ask.name = to;
+                    ask.try_until = now;
                 }
-                Said::Truncated => ask.over_tcp = true,
-                Said::Failed => ask.failures += 1,
+                Said::Truncated => {
+                    ask.over_tcp = true;
+                    ask.try_until = now;
+                }
+                Said::Failed if ask.failures + 1 >= TRIES => return Some(Err(KError::IoError)),
+                Said::Failed => ask.give_up(true),
             }
             if let Some(via) = ask.via.take() {
                 via.remove(nics);
@@ -258,17 +271,31 @@ impl Resolver {
         self.asks.iter().map(|a| a.try_until.min(a.until)).min()
     }
 
-    /// The NIC `nic` has gone: a try on it is asked again.
+    /// The NIC `nic` has gone: a try on it is asked again at once.
     pub fn nic_gone(&mut self, nic: usize) {
         for ask in &mut self.asks {
             if matches!(ask.via, Some(Via::Udp(n, ..) | Via::Tcp(n, ..)) if n == nic) {
                 ask.via = None;
+                ask.try_until = Instant::ZERO;
             }
         }
     }
 }
 
 impl Ask {
+    /// The try has failed, by the server's word or its silence: the next is over UDP, to the next
+    /// server, at the try's end.
+    fn give_up(&mut self, failed: bool) {
+        self.failures += 1;
+        self.failed = failed;
+        self.over_tcp = false;
+    }
+
+    /// Why a lookup out of tries or time has no answer: a try still asked has had none.
+    fn ended(&self) -> KError {
+        if self.failed && self.via.is_none() { KError::IoError } else { KError::TimedOut }
+    }
+
     /// The server this try asks: each in turn, a failure moving to the next.
     fn server(&self) -> IpEndpoint {
         self.servers[self.failures % self.servers.len()]

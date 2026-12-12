@@ -8,11 +8,11 @@
 use alloc::vec::Vec;
 use libkern::error::KError;
 use librsproto::net::{
-    NET_BYTES_MAX, NET_ERR_ADDR_IN_USE, NET_ERR_MALFORMED, NET_ERR_OUTSTANDING, NET_ERR_REFUSED, NET_ERR_RESET,
-    NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY, NET_ERR_UNREACHABLE, NET_STATE_OPEN, NetEndpoint, OP_NET_ACCEPT, OP_NET_CLONE,
-    OP_NET_ECHO, OP_NET_INFO, OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO,
-    OP_NET_SET_OPTION, OP_NET_SHUTDOWN, OP_NET_WRITE, build_addresses, build_info, parse_count, parse_datagram,
-    parse_echo, parse_option,
+    ECHO_HEADER_LEN, ENDPOINT_LEN, NET_BYTES_MAX, NET_DATAGRAM_MAX, NET_ECHO_MAX, NET_ERR_ADDR_IN_USE,
+    NET_ERR_MALFORMED, NET_ERR_OUTSTANDING, NET_ERR_REFUSED, NET_ERR_RESET, NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY,
+    NET_ERR_UNREACHABLE, NET_STATE_OPEN, NetEndpoint, OP_NET_ACCEPT, OP_NET_CLONE, OP_NET_ECHO, OP_NET_INFO,
+    OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO, OP_NET_SET_OPTION,
+    OP_NET_SHUTDOWN, OP_NET_WRITE, build_addresses, build_info, parse_count, parse_datagram, parse_echo, parse_option,
 };
 use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp;
@@ -42,6 +42,9 @@ pub type Nics<'a, 'n> = &'a mut [Option<&'n mut Nic>];
 
 /// A closed connection is given this long to send what it queued and its FIN, then aborted.
 const LINGER: Duration = Duration::from_secs(10);
+/// An answer that failed to send is offered again this much later, and not before: a deadline
+/// already past would otherwise wake every pass while a client leaves its channel full.
+const RETRY: Duration = Duration::from_millis(10);
 
 /// A `KError` and the server code beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +188,7 @@ pub struct Sockets {
     closing: Vec<Closing>,
     ports: Ports,
     names: Resolver,
+    retry: Option<Instant>,
 }
 
 fn set<'a>(nics: &'a mut [Option<&mut Nic>], i: usize) -> Option<&'a mut SocketSet<'static>> {
@@ -212,7 +216,8 @@ impl Sockets {
     /// Room for `cap` channels, ports drawn from `seed`.
     pub fn new(cap: usize, seed: u64) -> Sockets {
         let chans = (0..cap).map(|_| None).collect();
-        Sockets { chans, socks: Vec::new(), closing: Vec::new(), ports: Ports::new(seed), names: Resolver::default() }
+        let (socks, closing, names) = (Vec::new(), Vec::new(), Resolver::default());
+        Sockets { chans, socks, closing, ports: Ports::new(seed), names, retry: None }
     }
 
     /// Stir `seed` into the ports' generator.
@@ -230,11 +235,13 @@ impl Sockets {
     pub fn open(&mut self, asked: Asked<'_>, nics: Nics<'_, '_>, now: Instant) -> Result<usize, Refusal> {
         let chan = self.chans.iter().position(Option::is_none).ok_or(Refusal::TOO_MANY)?;
         let in_use = |s: &Sockets, port: u16, listen: bool| {
-            s.socks.iter().flatten().any(|s| match &s.kind {
-                Kind::Listen(l) => listen && l.port == port,
-                Kind::Udp(u) => !listen && u.port == port,
-                _ => false,
-            })
+            let lookups = !listen && s.names.ports().any(|p| p == port);
+            lookups
+                || s.socks.iter().flatten().any(|s| match &s.kind {
+                    Kind::Listen(l) => listen && l.port == port,
+                    Kind::Udp(u) => !listen && u.port == port,
+                    _ => false,
+                })
         };
         let kind = match asked {
             Asked::Interfaces | Asked::Dns(_) | Asked::DnsVia(..) | Asked::SessionEndpoint => {
@@ -342,6 +349,7 @@ impl Sockets {
                 None => Err(Refusal::MALFORMED),
             },
             (OP_NET_ACCEPT, Kind::Listen(_)) => hold(&mut c.read, Arg::None),
+            (OP_NET_SEND_TO, Kind::Udp(_)) if body.len() > ENDPOINT_LEN + NET_DATAGRAM_MAX => Err(Refusal::TOO_LARGE),
             (OP_NET_SEND_TO, Kind::Udp(_)) => match parse_datagram(body) {
                 Some((to, bytes)) => {
                     let to = IpEndpoint::new(IpAddress::Ipv4(to.addr.into()), to.port);
@@ -350,13 +358,14 @@ impl Sockets {
                 None => Err(Refusal::MALFORMED),
             },
             (OP_NET_RECV_FROM, Kind::Udp(_)) => hold(&mut c.read, Arg::None),
-            (OP_NET_SEND, Kind::Udp(_)) if body.len() > librsproto::net::NET_DATAGRAM_MAX => Err(Refusal::TOO_LARGE),
+            (OP_NET_SEND, Kind::Udp(_)) if body.len() > NET_DATAGRAM_MAX => Err(Refusal::TOO_LARGE),
             (OP_NET_SEND, Kind::Udp(u)) => match u.peer {
                 Some(to) => hold(&mut c.write, Arg::To(to, body.to_vec())),
                 None => Err(Refusal::NOT_YET),
             },
             (OP_NET_RECV, Kind::Udp(u)) if u.peer.is_none() => Err(Refusal::NOT_YET),
             (OP_NET_RECV, Kind::Udp(_)) => hold(&mut c.read, Arg::None),
+            (OP_NET_ECHO, Kind::Ping(_)) if body.len() > ECHO_HEADER_LEN + NET_ECHO_MAX => Err(Refusal::TOO_LARGE),
             (OP_NET_ECHO, Kind::Ping(_)) => match parse_echo(body) {
                 Some((seq, payload)) => hold(&mut c.write, Arg::Echo(ping::Echo::new(seq, payload))),
                 None => Err(Refusal::MALFORMED),
@@ -374,6 +383,7 @@ impl Sockets {
     /// **One pass, after the interfaces are polled**: each socket kept, and into `out` every
     /// outcome due and every held request that can now be answered.
     pub fn progress(&mut self, nics: Nics<'_, '_>, now: Instant, out: &mut Vec<Out>) {
+        self.retry = None;
         self.reap(nics, now);
         for sock in self.socks.iter_mut().flatten() {
             match &mut sock.kind {
@@ -479,9 +489,16 @@ impl Sockets {
         }
     }
 
+    /// **An answer the binary could not send**: offered again by the pass [`RETRY`] from `now`.
+    pub fn unsent(&mut self, now: Instant) {
+        self.retry = Some(now + RETRY);
+    }
+
     /// **`chan`'s client has closed it**: its slot is free at once, and its socket closed once no
-    /// channel holds it.
-    pub fn closed(&mut self, chan: usize, nics: Nics<'_, '_>, now: Instant) {
+    /// channel holds it. **Its answers in `out` are dropped**, as a socket opened later in the pass
+    /// may take the slot.
+    pub fn closed(&mut self, chan: usize, out: &mut Vec<Out>, nics: Nics<'_, '_>, now: Instant) {
+        out.retain(|o| o.chan != chan);
         self.release(chan, nics, now);
     }
 
@@ -548,8 +565,12 @@ impl Sockets {
         }
     }
 
-    /// The earliest a connection, an echo, a closing connection or a name must be looked at again.
+    /// The earliest a connection, an echo, a closing connection or a name must be looked at again;
+    /// after an answer failed to send, when it is offered again.
     pub fn due(&self) -> Option<Instant> {
+        if self.retry.is_some() {
+            return self.retry;
+        }
         let connects = self.socks.iter().flatten().filter_map(|s| match &s.kind {
             Kind::Tcp(t) => t.until(),
             _ => None,

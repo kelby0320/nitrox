@@ -40377,3 +40377,29 @@ What the detail left to the build:
   broker's four endpoint grants one table in its `grants.rs`.
 - **The commands are coreutils**, written by the implementer to a brief: `net`, `lookup`, `ping`
   and `connect`, which reads what is piped in as text and writes what arrives as lines.
+
+## 2026-12-12 — Phase 8 Part C: what its review changed
+
+The review of the PR building Part C ([`rsproto-net-ops.md`](spec/rsproto-net-ops.md),
+[`networking.md`](architecture/networking.md) §7):
+- **A try that fails at once is followed only at its end**: a server answering a failure, or
+  refusing the TCP connection a cut-short answer asks for, gave way to the next try in the same
+  pass, a query every round trip for the lookup's 6 s. Three tries, one every 2 s, each over UDP
+  first; **a lookup whose last try was answered with a failure ends `IoError`**, not `TimedOut`,
+  which says no server answered. An alias to a name that cannot be asked ends it at once.
+- **An answer that fails to send is offered again 10 ms later**, not on every pass: a client that
+  leaves its channel full held an echo's past deadline in the wait, which spun the server; and a
+  held read's answer waited for an unrelated wake. **A channel's close drops the answers queued for
+  it**, as a socket opened later in the pass takes its slot.
+- **`libnet` holds a request cut short a slot each**, the server's two, with its reply when it
+  comes: a reply kept for one request was returned as another op's, and an echo of another number
+  as its own. **A `Write` takes a deadline**, held like a read, so `connect` hears Ctrl-C while a
+  peer does not read.
+- **The kernel's lookup-suffix bound is ABI**, `LOOKUP_SUFFIX_MAX` in `libkern::abi`, held to the
+  kernel's by `abi-sync-check`: `libnet` refused names past a hand copy of it.
+- **The login chain's order is data**, `service_mgr::handoff::{SERIAL, DESKTOP}`, and a host test
+  reads it against each supervisor's receives; **`xtask` counts each image's servers** against
+  `service-mgr`'s routes, which a test image fills.
+- **A view with `net-listen` reaches `session-endpoint`**, as it holds the whole endpoint; what it
+  could mint reaches nothing that endpoint does not, so the spec says so rather than the server
+  telling its callers apart.

@@ -739,8 +739,8 @@ mod tests {
         let used = 1 + MAX_ROUTES + crate::services::SLOTS + STARTING_ROOM;
         assert!(used <= libkern::abi::MAX_WAIT_HANDLES);
         const { assert!(STARTING_ROOM >= 1) };
-        // The release image's servers, and their derived endpoints, with room for one more: a test
-        // image declares more, and `test-qemu` fails on a server `service-mgr` has no route for.
-        assert!(10 + DERIVED.len() < MAX_ROUTES);
+        // xtask's image tests count the servers each image declares, and these derived, against
+        // `MAX_ROUTES`: a test image's take every one.
+        assert!(DERIVED.len() < MAX_ROUTES);
     }
 }

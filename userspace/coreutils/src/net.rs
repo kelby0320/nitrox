@@ -152,6 +152,7 @@ pub fn lookup_refusal(name: &str, e: libnet::Error) -> String {
     match e.kerror {
         KError::NotFound => format!("lookup: {name}: no such name"),
         KError::TimedOut => format!("lookup: {name}: no server answered"),
+        KError::IoError => format!("lookup: {name}: the server failed to answer it"),
         KError::TooLarge => format!("lookup: {name}: the name is too long"),
         KError::InvalidArgument => format!("lookup: {name}: not a name"),
         KError::WouldBlock => String::from("lookup: too many lookups at once; try again"),

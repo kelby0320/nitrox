@@ -336,7 +336,10 @@ The choice between mechanisms is per-operation and typically declared in the req
 
 ## Schema evolution
 
-The protocol versions per channel via `Meta::Hello`. The initial version is `1`. Rules for protocol evolution:
+The protocol versions per channel via `Meta::Hello`. The initial version is `1`, a single `u16`
+(`RS_VERSION`). **Until the wire formats are stabilised, at v0.1, it stays `1`**: operations and
+whole categories are added without a bump, as every category since the first has been, `Net` among
+them. The rules below are for after, and need the minor version the `u16` does not yet carry:
 
 - **Adding a new operation** to an existing category: minor version bump. Older clients ignore the new operation (don't issue it); newer clients can use it.
 - **Adding fields to the end of an existing operation's body**: minor version bump. Older clients parsing on the old version see only the original fields; newer clients see all fields.

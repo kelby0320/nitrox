@@ -3,7 +3,9 @@
 //!
 //! **A request a deadline cut short stays held at the server**, so the next of its kind waits for
 //! that one's reply rather than asking again, and a reply that comes while another is awaited is
-//! kept for it: a `Read`'s bytes are taken from the connection once its reply is sent.
+//! kept for it: a `Read`'s bytes are taken from the connection once its reply is sent. **One of
+//! another kind in the same slot** (an `Echo` of another number, or `Recv` after `RecvFrom`) waits
+//! the held one's reply out and drops it, as the server holds one request a slot.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(missing_docs)]
@@ -36,9 +38,8 @@ mod tests;
 /// netstack's endpoint in the root namespace.
 pub const ROOT: &str = "/svc/net";
 
-/// The most bytes of a path the server sees, past its endpoint: the kernel's `LOOKUP_SUFFIX_MAX`
-/// (`kernel/src/object/userspace_server.rs`).
-const SUFFIX_MAX: usize = 256;
+/// The most bytes of a path the server sees, past its endpoint.
+const SUFFIX_MAX: usize = libkern::abi::LOOKUP_SUFFIX_MAX as usize;
 
 /// A refusal: its `KError`, and the server's code beside it, a `NET_ERR_*` or 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,12 +105,32 @@ impl Waited {
     }
 }
 
-/// One socket: its channel, and the request a deadline left held.
+/// A request a deadline left held at the server, and its reply once it has come.
+struct Pending {
+    op: u16,
+    id: u64,
+    body: Vec<u8>,
+    reply: Option<Waited>,
+}
+
+impl Pending {
+    /// Whether asking `op` with `body` is asking this again: a `Read` and a `Write` whatever their
+    /// counts and bytes, which a caller asks again with the same, any other only with its own body.
+    fn asks(&self, op: u16, body: &[u8]) -> bool {
+        self.op == op && (matches!(op, OP_NET_READ | OP_NET_WRITE) || self.body == body)
+    }
+}
+
+/// The slot an op is held in at the server: the reading ops' or the writing ops'.
+fn slot(op: u16) -> usize {
+    usize::from(matches!(op, OP_NET_WRITE | OP_NET_SEND | OP_NET_SEND_TO | OP_NET_ECHO))
+}
+
+/// One socket: its channel, and the requests a deadline left held, a slot each.
 pub struct Socket {
     ch: Handle<Channel, Only>,
     next: u64,
-    pending: Option<(u16, u64)>,
-    parked: Option<Waited>,
+    pending: [Option<Pending>; 2],
     spill: Vec<u8>,
 }
 
@@ -184,7 +205,7 @@ impl Socket {
 
     /// A socket on a channel that is ready: one an `Accept` or a `Clone` answered with.
     pub fn from_channel(ch: Handle<Channel, Only>) -> Socket {
-        Socket { ch, next: 1, pending: None, parked: None, spill: Vec::new() }
+        Socket { ch, next: 1, pending: [None, None], spill: Vec::new() }
     }
 
     /// Its channel, to wait on beside others.
@@ -222,8 +243,8 @@ impl Socket {
                     if (m.op, m.request_id) == (op, id) {
                         return waited;
                     }
-                    if self.pending == Some((m.op, m.request_id)) {
-                        self.parked = Some(waited);
+                    if let Some(p) = self.pending.iter_mut().flatten().find(|p| (p.op, p.id) == (m.op, m.request_id)) {
+                        p.reply = Some(waited);
                     }
                     continue;
                 }
@@ -249,20 +270,30 @@ impl Socket {
     }
 
     /// **A request the server may hold**: the one a deadline left held is waited for again, not
-    /// asked anew.
+    /// asked anew; another in its slot is waited out first, its reply dropped.
     fn held(&mut self, op: u16, body: &[u8], deadline: Deadline) -> Result<Reply, Error> {
-        let id = match self.pending {
-            Some((p, id)) if p == op => {
-                if let Some(w) = self.parked.take() {
-                    self.pending = None;
+        let at = slot(op);
+        if let Some(p) = &self.pending[at]
+            && !p.asks(op, body)
+        {
+            let (other, id, replied) = (p.op, p.id, p.reply.is_some());
+            if !replied && matches!(self.answer(other, id, deadline), Waited::Late) {
+                return Err(Error::kernel(KError::TimedOut));
+            }
+            self.pending[at] = None;
+        }
+        let id = match &mut self.pending[at] {
+            Some(p) => match p.reply.take() {
+                Some(w) => {
+                    self.pending[at] = None;
                     return w.into_result();
                 }
-                id
-            }
-            _ => self.send(op, body)?,
+                None => p.id,
+            },
+            None => self.send(op, body)?,
         };
         let waited = self.answer(op, id, deadline);
-        self.pending = matches!(waited, Waited::Late).then_some((op, id));
+        self.pending[at] = matches!(waited, Waited::Late).then(|| Pending { op, id, body: body.to_vec(), reply: None });
         waited.into_result()
     }
 
@@ -282,16 +313,18 @@ impl Socket {
         Ok(n)
     }
 
-    /// Write what fits of `bytes`, waiting while none does; how many were taken.
-    pub fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
-        let (body, _) = self.call(OP_NET_WRITE, &bytes[..bytes.len().min(NET_BYTES_MAX)])?;
+    /// **Write what fits of `bytes`**, waiting while none does, until `deadline`; how many were
+    /// taken. A write the deadline cut short stays held: **ask again with the same bytes**, as its
+    /// count, when it comes, is of the bytes first asked.
+    pub fn write(&mut self, bytes: &[u8], deadline: Deadline) -> Result<usize, Error> {
+        let (body, _) = self.held(OP_NET_WRITE, &bytes[..bytes.len().min(NET_BYTES_MAX)], deadline)?;
         parse_count(&body).map(|n| n as usize).ok_or(Error::kernel(KError::InvalidArgument))
     }
 
-    /// Write all of `bytes`.
+    /// Write all of `bytes`, however long it waits.
     pub fn write_all(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
         while !bytes.is_empty() {
-            let n = self.write(bytes)?;
+            let n = self.write(bytes, Deadline::NEVER)?;
             bytes = &bytes[n.min(bytes.len())..];
         }
         Ok(())

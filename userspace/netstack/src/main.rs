@@ -495,7 +495,7 @@ impl Server {
         let opened = self.sockets.open(asked, &mut nics(&mut self.slots), now);
         let Some((client, ours)) = socket_pair() else {
             if let Ok(chan) = opened {
-                self.sockets.closed(chan, &mut nics(&mut self.slots), now);
+                self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots), now);
             }
             return server::reply_error(endpoint, OP_NS_RESOLVE, id, KError::OutOfMemory, b"");
         };
@@ -505,7 +505,7 @@ impl Server {
                 if answered {
                     self.chans[chan] = Some(ours);
                 } else {
-                    self.sockets.closed(chan, &mut nics(&mut self.slots), now);
+                    self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots), now);
                 }
                 answered
             }
@@ -528,15 +528,15 @@ impl Server {
                 }
                 Err(e) if e.code() == KError::PeerClosed => {
                     self.chans[i] = None;
-                    self.sockets.closed(i, &mut nics(&mut self.slots), instant(now_ns()));
+                    self.sockets.closed(i, out, &mut nics(&mut self.slots), instant(now_ns()));
                 }
                 Err(_) => return,
             }
         }
     }
 
-    /// **Send the sockets' answers**, each told to [`Sockets`] once it is sent; a channel whose
-    /// socket has let it go is closed.
+    /// **Send the sockets' answers**, each told to [`Sockets`] once it is sent, or that it was not;
+    /// a channel whose socket has let it go is closed.
     fn send(&mut self, outs: &[Out]) {
         let now = instant(now_ns());
         for o in outs {
@@ -548,7 +548,10 @@ impl Server {
                     send_body(ch, o.op, o.request_id, body, Some(client)).then_some(Some(ours))
                 }),
             };
-            let Some(made) = made else { continue };
+            let Some(made) = made else {
+                self.sockets.unsent(now);
+                continue;
+            };
             if let (Answer::Channel { at, .. }, Some(ours)) = (&o.answer, made) {
                 self.chans[*at] = Some(ours);
             }

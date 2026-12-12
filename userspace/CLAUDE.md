@@ -70,7 +70,7 @@ The userspace runtime is layered. Don't reach below your layer:
 ```
 Application                              ← user code
   ↓
-libviews                                 ← the view broker's client (asking to run in a view)
+libviews   libnet                        ← the view broker's client; netstack's (sockets, names)
   ↓
 libprompt  libfs                         ← asking at a terminal; whole-file + path helpers
   ↓
@@ -94,6 +94,11 @@ reaching into another application's crate to borrow one is the shape that rule e
 broker to run a program in a view was `with`'s until the desktop's Restart and Shut down had to make
 it too. `with`, `account` and `desktop-shell` use it. It owns no wire format — the codec is
 `librsproto::views` — and it asks no person anything.
+
+`libnet` is netstack's client: a socket a channel, looked up by path, and a name's table. It is
+built on `libos`, `librsproto` and `libstream` alone, and takes no external crate, to join the
+crates `std` depends on for `std::net`. It owns no wire format — the codec is `librsproto::net`.
+`connect`, `lookup`, `ping` and `boot-probe` use it.
 
 `libprompt` is the rule a third time (administration Part G.2): asking a person on the terminal
 their program was handed — a line, a password, a new password twice — was `coreutils::prompt`
@@ -248,5 +253,5 @@ Don't introduce YAML, JSON5, or custom parsers. The TOML crate (project-internal
 - Calling syscalls "expecting to block"
 - Hardcoding paths that should come from the namespace
 - Embedded passwords, secrets, or tokens (even in tests — use fixtures or env vars)
-- Network code outside `netstack`: the stack is its, and a program will reach it through its
-  socket protocol (Phase 8 Part C), never by driving a NIC
+- Network code outside `netstack`: the stack is its, and a program reaches it through its socket
+  protocol, by `libnet`, never by driving a NIC

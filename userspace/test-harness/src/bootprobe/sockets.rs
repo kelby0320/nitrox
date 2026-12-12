@@ -89,7 +89,7 @@ fn echoes(root: Root<'_>) -> bool {
     let by = clock_ns() + 30_000 * MS;
     while got.len() < BYTES && clock_ns() < by {
         if written < BYTES {
-            match s.write(&sent[written..]) {
+            match s.write(&sent[written..], within(10_000)) {
                 Ok(n) => written += n,
                 Err(_) => return false,
             }

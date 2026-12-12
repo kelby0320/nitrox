@@ -149,7 +149,9 @@ answer, host-tested against a peer's smoltcp interface; the binary moves the byt
   none fit, so the server keeps the window, an `Accept` until a connection is established. **Its
   answer is offered each pass, the same until the binary has sent it**: only then are bytes taken
   from smoltcp or queued to it, a datagram taken or sent, or a channel made, so a reply that fails
-  to send loses nothing.
+  to send loses nothing; it is offered again 10 ms later, not on every pass, so a client that
+  leaves its channel full cannot spin the server on a deadline already past. A channel's close
+  drops the answers queued for it, as a socket opened later in the pass may take its slot.
 - **A connection lives on the interface** that reaches its address, the first leased whose subnet
   holds it, else the first with a default route, from an ephemeral port drawn at random. A listener
   keeps four listening sockets on every interface as its backlog, since smoltcp has none, and a UDP
@@ -158,7 +160,8 @@ answer, host-tested against a peer's smoltcp interface; the binary moves the byt
   departs resets what was on it.
 
 **A name is a path too**: `dns/<name>.tsm` is a TSM1 table of its addresses, held while
-`netstack::dns` resolves it, by the lease's servers in turn, for at most 6 s, over TCP when an
+`netstack::dns` resolves it, by the lease's servers in turn, three tries a try every 2 s and at
+most 6 s, a server that fails at once asked no sooner than one that is silent, over TCP when an
 answer is cut short, its aliases followed, and kept in a cache of 64 by TTL; `dns-via/…` asks one
 server, past the cache. Its queries are built here and parsed by smoltcp's DNS wire types
 (`proto-dns`, no socket of smoltcp's). At most six are held at once
@@ -181,7 +184,9 @@ comes back written as lines, or `connect --listen PORT` with the grant.
 **`libnet`** (`userspace/libnet/`) is the client: `Socket::open` looks a path up and waits for the
 outcome, and each request waits for its reply by id. **A request a deadline cut short stays held at
 the server**, so the next of its kind waits for that reply rather than asking again, and a reply
-that comes while another is awaited is kept for it. `lookup` reads a name's table, refusing a name
+that comes while another is awaited is kept for it; one of another kind in its slot, an echo of
+another number, waits it out and drops it. A `Write` takes a deadline, so `connect` notices Ctrl-C
+while a peer does not read. `lookup` reads a name's table, refusing a name
 past what the kernel passes a server, `TooLarge`, rather than leave the kernel to refuse it without
 saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::net`.
 
@@ -198,13 +203,20 @@ saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::
   a read's bytes and a datagram taken only once sent; a write held while none fit; a listener
   re-armed past its backlog, and an `Accept` waiting at the cap; a FIN, then an abort past the
   linger; the peer's end read empty and a reset `RESET`; a default peer heard alone; an echo's
-  round trip, and `TimedOut` at 5 s; the interface and the port chosen. `libnet`'s hold a read cut
-  short waited for again, and a reply kept for it.
+  round trip, and `TimedOut` at 5 s; the interface and the port chosen; the bounds of a write, a
+  datagram and an echo, each at its bound and one past; a second listener, a port a lookup or a
+  closing connection holds, and closes past the channels aborted; two channels to one connection
+  answered once a pass; a closed channel's answers dropped; an answer that failed to send offered
+  again in 10 ms. `libnet`'s hold a read or a write cut short waited for again, a reply kept for
+  it, an echo of another number its own, and each request's body and reply.
 - **The resolver's**, each controlled too: answers crafted byte by byte, pointers forward and to
-  themselves among them; a name asked of the lease's server, each server in turn and `TimedOut` at
-  6 s and not before, a TCP retry after an answer cut short, an alias asked for, no such name at
-  once, the cache to its TTL and passed by for `dns-via`, an answer from another address passed
-  over, and a seventh held refused.
+  themselves among them; a name asked of the lease's server, each server in turn and once, and
+  `TimedOut` at 6 s and not before; a server that fails at once asked again only at the next try,
+  and `IoError`; a TCP retry after an answer cut short, and over UDP again after TCP is refused; an
+  alias asked for, eight at most, and one to a name that cannot be asked refused at once; no such
+  name at once, and no server `NotFound`; the cache to its TTL, a TTL of 0 not kept, the soonest
+  given up past 64, and passed by for `dns-via`; a name kept in lower case; a NIC gone asked again
+  of the same server; an answer from another address passed over, and a seventh held refused.
 - **`test-qemu`**, on its two NICs, an 82574L over MSI and an 82540EM over INTx, through `boot-probe`:
   each NIC answers a `Query`; each is leased `10.0.2.15/24` through `10.0.2.2` with DNS `10.0.2.3`;
   its link taken down and brought back by QEMU when the probe asks on the serial line, the table

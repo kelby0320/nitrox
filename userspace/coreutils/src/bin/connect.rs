@@ -72,7 +72,18 @@ pub extern "C" fn _start(rdi: u64, rsi: u64, rdx: u64, rcx: u64) -> ! {
             text.extend_from_slice(line.as_bytes());
             text.push(b'\n');
         }
-        if let Err(e) = socket.write_all(&text).and_then(|()| socket.shutdown()) {
+        let mut rest = &text[..];
+        while !rest.is_empty() {
+            if stage.terminate_requested() {
+                exit(EXIT_OK);
+            }
+            match socket.write(rest, within(200)) {
+                Ok(n) => rest = &rest[n.min(rest.len())..],
+                Err(e) if e.kerror == KError::TimedOut => {}
+                Err(e) => stage.die(format!("connect: {}\n", e.words()).as_bytes(), EXIT_FAILURE),
+            }
+        }
+        if let Err(e) = socket.shutdown() {
             stage.die(format!("connect: {}\n", e.words()).as_bytes(), EXIT_FAILURE);
         }
     }

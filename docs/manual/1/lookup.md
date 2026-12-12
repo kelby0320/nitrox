@@ -32,7 +32,7 @@ A row for each address, `address` a dotted quad and `ttl` the seconds it is good
 ## Exit status
 
 0 when the name has an address. 1 when it does not: no such name, no server answered within the
-time, the name is too long or is not a name, too many lookups are being made at once, or there is
+time or the last one asked failed to answer it, the name is too long or is not a name, too many lookups are being made at once, or there is
 no network stack. 2 for an option it does not know, a missing or extra operand, or a `--server`
 that is not an address.
 

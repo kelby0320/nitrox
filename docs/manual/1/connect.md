@@ -19,8 +19,8 @@ nothing is sent and nothing is shut, and `connect` reads until the peer ends or 
 A partial line is kept until its newline arrives, or until the peer ends.
 
 **Listening needs the `net-listen` grant**: run it with `with admin`. It says it is listening, takes
-the first connection and says who it came from; a second is not taken. Ctrl-C ends a wait or a
-read.
+the first connection and says who it came from; a second is not taken. Ctrl-C ends a wait, a read
+or a send the peer is not reading.
 
 ## Options
 
