@@ -37,6 +37,11 @@ pub(super) struct Wire {
 
 impl Wire {
     pub(super) fn new(cap: usize) -> Wire {
+        Wire::sending(cap, 1514)
+    }
+
+    /// A wire whose peer sends frames of up to `mtu` bytes, its interface made for them.
+    pub(super) fn sending(cap: usize, mtu: usize) -> Wire {
         let now = Instant::from_secs(1);
         let state = State { mac: HOST_MAC.0, link: true, full_duplex: true, mbits: 1000, changes: 0 };
         let mut nic = Nic::new(state, 1, now);
@@ -44,6 +49,7 @@ impl Wire {
         nic.poll(now, &mut Vec::new());
         nic.lease_for_test(Ipv4Cidr::new(OURS, 24), Some(PEER), &[PEER]);
         let mut link = Link::new();
+        link.mtu = mtu;
         let mut config = Config::new(HardwareAddress::Ethernet(PEER_MAC));
         config.random_seed = 2;
         let mut peer = Interface::new(config, &mut link, now);

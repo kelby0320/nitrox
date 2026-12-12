@@ -170,7 +170,7 @@ fn recv_from_gives_the_datagram_and_its_sender_and_send_to_carries_both() {
     assert_eq!(s.recv_from(&mut buf, soon()), Ok((3, from)), "cut to the buffer");
     assert_eq!(&buf, b"dgr");
     reply(&ours, OP_NET_SEND_TO, 2, 0, b"");
-    assert_eq!(s.send_to(from, b"q"), Ok(()));
+    assert_eq!(s.send_to(from, b"q", soon()), Ok(()));
     let asked = requests(&ours);
     assert_eq!(parse_datagram(&asked[1].2), Some((from, &b"q"[..])));
 }
@@ -353,4 +353,84 @@ fn a_timeout_the_server_says_is_not_a_deadline_that_ended_the_wait() {
     assert_eq!(s.echo(1, b"p", soon()), Err(Error::LATE), "a deadline's");
     assert_eq!(requests(&ours).len(), 2, "the answered echo not waited for again");
     assert_eq!(Error::LATE.words(), "timed out");
+}
+
+/// A refusal of `op`'s request `id`, `kerror` and no server code.
+fn refuse(ours: &Handle<Channel, Only>, op: u16, id: u64, kerror: KError) {
+    let mut body = [0u8; 16];
+    let n = error_body(&mut body, kerror.as_i32(), 0, b"").unwrap();
+    reply(ours, op, id, RS_FLAG_ERROR, &body[..n]);
+}
+
+#[test]
+fn a_write_withdrawn_before_its_answer_sent_nothing_and_the_next_is_asked_anew() {
+    let (mut s, ours) = socket();
+    assert_eq!(s.write(b"first", soon()), Err(Error::LATE));
+    reply(&ours, OP_NET_CANCEL, 2, 0, b"");
+    assert_eq!(s.withdraw(), Ok(None), "dropped by the server");
+    let asked = requests(&ours);
+    assert_eq!(asked.iter().map(|r| r.0).collect::<Vec<_>>(), [OP_NET_WRITE, OP_NET_CANCEL]);
+    assert_eq!(librsproto::net::parse_cancel(&asked[1].2), Some(asked[0].1), "the held write named");
+    reply(&ours, OP_NET_WRITE, 3, 0, &count_of(6));
+    assert_eq!(s.write(b"second", soon()), Ok(6), "other bytes, asked anew");
+    assert_eq!(s.withdraw(), Ok(None), "nothing held");
+}
+
+#[test]
+fn a_write_answered_before_its_withdrawal_gives_its_count() {
+    let (mut s, ours) = socket();
+    assert_eq!(s.write(b"first", soon()), Err(Error::LATE));
+    reply(&ours, OP_NET_WRITE, 1, 0, &count_of(5));
+    refuse(&ours, OP_NET_CANCEL, 2, KError::NotFound);
+    assert_eq!(s.withdraw(), Ok(Some(count_of(5).to_vec())), "its reply came ahead of the refusal");
+    let (mut kept, ours) = socket();
+    assert_eq!(kept.write(b"first", soon()), Err(Error::LATE));
+    reply(&ours, OP_NET_WRITE, 1, 0, &count_of(5));
+    let _ = kept.read(&mut [0u8; 4], soon());
+    assert_eq!(kept.withdraw(), Ok(Some(count_of(5).to_vec())), "kept while a read waited");
+    assert_eq!(requests(&ours).iter().map(|r| r.0).collect::<Vec<_>>(), [OP_NET_WRITE, OP_NET_READ], "no cancel");
+}
+
+#[test]
+fn a_datagram_cut_short_is_withdrawn_as_a_write_is() {
+    let (mut s, ours) = socket();
+    let to = NetEndpoint { addr: [10, 0, 2, 2], port: 53 };
+    assert_eq!(s.send_to(to, b"q", soon()), Err(Error::LATE));
+    reply(&ours, OP_NET_CANCEL, 2, 0, b"");
+    assert_eq!(s.withdraw(), Ok(None));
+    assert_eq!(requests(&ours).iter().map(|r| r.0).collect::<Vec<_>>(), [OP_NET_SEND_TO, OP_NET_CANCEL]);
+}
+
+#[test]
+fn an_empty_write_asks_nothing_and_takes_nothing() {
+    let (mut s, ours) = socket();
+    assert_eq!(s.write(b"", soon()), Ok(0));
+    assert!(requests(&ours).is_empty());
+    reply(&ours, OP_NET_WRITE, 1, 0, &count_of(4));
+    assert_eq!(s.write(b"data", soon()), Ok(4), "the next write its own");
+}
+
+#[test]
+fn a_datagram_reply_that_does_not_read_is_not_kept() {
+    let (mut s, ours) = socket();
+    reply(&ours, OP_NET_RECV_FROM, 1, 0, b"x");
+    let mut buf = [0u8; 16];
+    assert_eq!(s.recv_from(&mut buf, soon()).map(|r| r.0), Err(Error::kernel(KError::InvalidArgument)));
+    let from = NetEndpoint { addr: [10, 0, 2, 2], port: 53 };
+    let mut d = [0u8; 64];
+    let n = build_datagram(&mut d, from, b"good").unwrap();
+    reply(&ours, OP_NET_RECV_FROM, 2, 0, &d[..n]);
+    assert_eq!(s.recv_from(&mut buf, soon()), Ok((4, from)), "asked anew");
+    assert_eq!(requests(&ours).len(), 2);
+}
+
+#[test]
+fn a_request_answered_at_once_is_never_cut_short_by_a_ring() {
+    let (mut s, _ours) = socket();
+    let ringer = bell(&mut s);
+    ring(&ringer);
+    // No reply comes: a call waits for one with no deadline, and the mock refuses a wait that can
+    // never end. One cut short by the ring would instead come back `RUNG`.
+    let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.info().err()));
+    assert_ne!(asked.ok().flatten(), Some(Error::RUNG));
 }

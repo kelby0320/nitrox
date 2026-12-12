@@ -279,9 +279,9 @@ fn nics<'a>(slots: &'a mut [Option<Slot>; MAX_NICS], lo: &'a mut Nic) -> [Option
 /// **The name servers `/system/network.toml` names**: none without the file, and none, said, for
 /// one this server cannot read.
 fn name_servers(root: Option<&Handle<Namespace, NsReadOnly>>) -> Vec<IpEndpoint> {
-    let Some(text) = root.and_then(|r| libfs::read(r, settings::PATH).ok()) else { return Vec::new() };
-    match core::str::from_utf8(&text).map(settings::name_servers) {
-        Ok(Ok(servers)) => {
+    let read = root.map_or(Err(libfs::FileError::NotFound), |r| libfs::read(r, settings::PATH));
+    match settings::from_read(read) {
+        Ok(servers) => {
             if !servers.is_empty() {
                 Line::new()
                     .s(b"netstack: ")
@@ -649,6 +649,7 @@ fn tell(slot: &Slot, news: &[News]) {
             }
             News::Lost => slot.say("lost its lease"),
             News::RouterRefused(r) => slot.say(&format!("was offered router {r}, off its subnet; no default route")),
+            News::AddressRefused(a) => slot.say(&format!("was offered {a}, which no NIC may hold; not taken")),
         }
     }
 }

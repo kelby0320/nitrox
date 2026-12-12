@@ -12,10 +12,22 @@ pub const PATH: &str = "/system/network.toml";
 /// Why the settings were not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
+    /// There, and not read, or not text.
+    Unread,
     /// Not TOML this reader reads, at this line.
     Toml(usize),
     /// A `[[dns]]` entry whose `address` is not a host's, or whose `port` is not 1 to 65,535.
     Server(usize),
+}
+
+/// **The servers a read of the file names**: none for no file, and `Unread` for one that is there
+/// and does not read, which is said rather than taken for none.
+pub fn from_read(read: Result<Vec<u8>, libfs::FileError>) -> Result<Vec<IpEndpoint>, Refused> {
+    match read {
+        Err(libfs::FileError::NotFound) => Ok(Vec::new()),
+        Err(_) => Err(Refused::Unread),
+        Ok(bytes) => core::str::from_utf8(&bytes).map_err(|_| Refused::Unread).and_then(name_servers),
+    }
 }
 
 /// **The `[[dns]]` entries' servers**, in order, each an `address` and a `port`, 53 if none.
@@ -48,6 +60,15 @@ mod tests {
         let at = |a: [u8; 4], p| IpEndpoint::new(IpAddress::Ipv4(Ipv4Addr::from(a)), p);
         assert_eq!(servers, [at([10, 0, 2, 2], 47053), at([10, 0, 2, 3], 53)]);
         assert_eq!(name_servers(""), Ok(Vec::new()), "no entry, no server");
+    }
+
+    #[test]
+    fn no_file_names_none_and_one_that_does_not_read_is_refused() {
+        assert_eq!(from_read(Err(libfs::FileError::NotFound)), Ok(Vec::new()));
+        assert_eq!(from_read(Err(libfs::FileError::TooLarge)), Err(Refused::Unread));
+        assert_eq!(from_read(Err(libfs::FileError::Io(-40))), Err(Refused::Unread));
+        assert_eq!(from_read(Ok(std::vec![0xff, 0xfe])), Err(Refused::Unread), "not text");
+        assert_eq!(from_read(Ok(b"[[dns]]\naddress = \"10.0.2.3\"\n".to_vec())).map(|s| s.len()), Ok(1));
     }
 
     #[test]

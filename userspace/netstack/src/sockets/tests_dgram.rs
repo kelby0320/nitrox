@@ -167,3 +167,19 @@ fn an_echo_whose_timeout_cannot_be_sent_is_offered_again_in_10_ms() {
     w.sent(&o);
     assert_eq!(w.sockets.due(), None);
 }
+
+#[test]
+fn a_datagram_past_its_bound_is_cut_to_it_not_answered_empty() {
+    let mut w = super::wire::Wire::sending(4, 1518);
+    let theirs = bind(&mut w, 99);
+    let chan = ready(&mut w, Asked::UdpBind(None, 5000));
+    let to = IpEndpoint::new(IpAddress::Ipv4(OURS), 5000);
+    peer(&mut w, theirs).send_slice(&[3u8; NET_DATAGRAM_MAX + 4], to).unwrap();
+    for _ in 0..5 {
+        w.step(10);
+    }
+    w.ask(chan, OP_NET_RECV_FROM, 1, b"");
+    let got = w.until(chan, OP_NET_RECV_FROM, 5, 10).expect("received");
+    let (_, bytes) = parse_datagram(body(&got)).expect("a datagram, not an empty body");
+    assert_eq!(bytes.len(), NET_DATAGRAM_MAX, "cut to the bound, as a smaller buffer cuts it");
+}

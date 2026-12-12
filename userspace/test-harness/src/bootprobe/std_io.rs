@@ -232,8 +232,23 @@ pub(super) fn std_net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>
         a stream's clone reads what its peer writes\n\
         UDP over loopback: sent, peeked, received from its sender, and a connected socket's stray dropped\n\
         over loopback: a listener at a port it was given, a line each way, and each end's addresses\n\
-        nodelay set and read back; IPv6 unsupported\n";
-    judged(WHAT, &ran, want)
+        nodelay set and read back; IPv6 unsupported\n\
+        writes cut short: nonblocking and timed out, each sent only what it said it took\n\
+        datagrams that cannot leave: refused nonblocking, and timed out\n\
+        a second acceptor's turn, localhost, peek, a read shutdown, connect_timeout, an address in use, and UDP's timeouts\n\
+        256 KiB over loopback, whole\n";
+    judged(WHAT, &ran, want) & std_net_no_stack(root, notify)
+}
+
+/// **`std::net` in a namespace with no stack** says there is none, and asks for no grant.
+fn std_net_no_stack(root: Root<'_>, notify: &Handle<Notify, Only>) -> bool {
+    const WHAT: &[u8] = b"std's sockets with no stack in the namespace: each says so";
+    let env = env_of(&[("PWD", "/")], &[]);
+    let given = Given { bare_root: true, ..Given::default() };
+    let Some(ran) = run_to_zero(root, notify, ("/bin/std-net", &["std-net", "no-stack"], &env), &given) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    judged(WHAT, &ran, b"no stack in the namespace: a listener, a datagram socket and a dial each say so\n")
 }
 
 /// `std-process` run as `mode`, as a stage handed `given`, in `/system`.

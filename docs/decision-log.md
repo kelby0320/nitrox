@@ -40466,3 +40466,37 @@ The review of the PR building Part C ([`rsproto-net-ops.md`](spec/rsproto-net-op
   count of the first.
 - **`std` finds the stack by looking `interfaces.tsm` up** under `/dev/net`, then `/svc/net`, once.
 - **`std-process` checks `net` no more**: `std-net` does, beside it.
+
+## 2026-12-12 — Phase 8 Part D, after its review: a write withdrawn, a socket on its address
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md), [`networking.md`](architecture/networking.md) §7,
+[`toolchain.md`](architecture/toolchain.md)'s `net` row.
+- **A held request may be withdrawn**, `Cancel`, `0x120D`, the maintainer's call: one still held is
+  dropped and never answered, none of it done; one already answered is refused `NotFound`, and its
+  answer read. **`std` withdraws a write or a datagram whose wait was cut short**, by its timeout or
+  by nonblocking, so an error means nothing was sent, as `io::Write` says, and a count that came
+  first is returned. A write left held had sent its bytes after `std` said it had not, and refused
+  every other write after it `OUTSTANDING`. Accepting any bytes once the held write's count was in
+  was the other shape offered; it left the bytes sent behind an error.
+- **A nonblocking request waits 5 ms for the stack's answer**, which comes a pass after it is asked:
+  one that never waited was cut short and withdrawn every time, and no nonblocking write was taken.
+- **`SendTo` and `Send` are held with a deadline in `libnet`**, as a write is, and `std` waits on
+  them as on a write. They were asked under the socket's lock with no deadline, so a full buffer
+  held the sender, and every thread after it, for good, whatever its timeout or nonblocking.
+- **A thread waiting its direction's turn honours its timeout and nonblocking**: the turn is a flag
+  under a condition variable, not a lock waited on.
+- **A listener or bound socket listens on its address**, not on whatever its interface holds: a
+  lease moving away leaves it listening where no interface is, as it followed the slot to the next
+  address before. Two on one port meet when their addresses do.
+- **Only `127.0.0.1` answers on loopback**: another `127/8` address is `UNREACHABLE` at once, where
+  it waited out a 30 s handshake. **A lease offering a NIC a `127/8` address**, or one no host may
+  hold, **is refused**: smoltcp's DHCP client takes any unicast address.
+- **`localhost` is the loopback's** in `netstack::dns`, asked of no server (RFC 6761), and a name
+  server no interface reaches is passed over at once: it ended the lookup.
+- **A datagram past 1,472 bytes is cut to 1,472**: from a network of larger frames it was answered
+  with an empty body, which `libnet` then kept, failing every read after it.
+- **A namespace with no stack is said so** by `std`, `NotFound`, where binding asked for the
+  `net-listen` grant.
+- **`libnet`'s host tests had never run in CI**: not in the host suite, and so not in Miri's list,
+  which is held to that suite and to nothing else. A test now holds every userspace crate with a
+  test in the host suite.

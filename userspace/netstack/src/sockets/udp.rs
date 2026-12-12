@@ -3,7 +3,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use librsproto::net::build_datagram;
+use librsproto::net::{NET_DATAGRAM_MAX, build_datagram};
 use smoltcp::iface::SocketHandle;
 use smoltcp::socket::udp;
 use smoltcp::wire::{IpAddress, IpEndpoint};
@@ -37,27 +37,30 @@ impl Udp {
         for (i, handle) in self.handles.iter_mut().enumerate() {
             let Some(sockets) = set(nics, i).filter(|_| handle.is_none() && self.on.has(i)) else { continue };
             let mut s = socket();
-            if s.bind(self.port).is_ok() {
+            if s.bind(self.on.endpoint(self.port)).is_ok() {
                 *handle = Some(sockets.add(s));
             }
         }
     }
 
     /// **The next datagram**, peeked, taken only once sent: with its sender for `RecvFrom`;
-    /// for `Recv`, only from the default peer, any other dropped.
+    /// for `Recv`, only from the default peer, any other dropped. One past [`NET_DATAGRAM_MAX`],
+    /// from a network of larger frames, is cut to it, as a smaller buffer cuts it.
     pub(super) fn recv(&mut self, with_sender: bool, nics: Nics<'_, '_>) -> Option<(Answer, Then)> {
         for (i, handle) in self.handles.iter().enumerate() {
             let (Some(h), Some(sockets)) = (handle, set(nics, i)) else { continue };
             let s = sockets.get_mut::<udp::Socket>(*h);
             loop {
+                let cut = |data: &[u8]| data.len().min(NET_DATAGRAM_MAX);
                 let (body, theirs) = match s.peek() {
                     Ok((data, meta)) if with_sender => {
+                        let data = &data[..cut(data)];
                         let mut body = vec![0; data.len() + 8];
                         let n = build_datagram(&mut body, endpoint(Some(meta.endpoint)), data).unwrap_or(0);
                         body.truncate(n);
                         (body, true)
                     }
-                    Ok((data, meta)) => (data.to_vec(), Some(meta.endpoint) == self.peer),
+                    Ok((data, meta)) => (data[..cut(data)].to_vec(), Some(meta.endpoint) == self.peer),
                     Err(_) => break,
                 };
                 if theirs {

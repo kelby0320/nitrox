@@ -96,7 +96,7 @@ it too. `with`, `account` and `desktop-shell` use it. It owns no wire format —
 `librsproto::views` — and it asks no person anything.
 
 `libnet` is netstack's client: a socket a channel, looked up by path, and a name's table. It is
-built on `libos`, `librsproto` and `libstream` alone, and takes no external crate, to join the
+built on `libkern`, `libos`, `librsproto` and `libstream` alone, and takes no external crate, to join the
 crates `std` depends on for `std::net`. It owns no wire format — the codec is `librsproto::net`.
 `connect`, `lookup`, `ping` and `boot-probe` use it.
 

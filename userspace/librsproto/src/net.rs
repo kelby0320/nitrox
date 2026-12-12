@@ -29,6 +29,9 @@ pub const OP_NET_SEND: u16 = 0x120A;
 pub const OP_NET_RECV: u16 = 0x120B;
 /// An echo request ([`build_echo`]); the reply is the round trip ([`build_round_trip`]).
 pub const OP_NET_ECHO: u16 = 0x120C;
+/// Withdraw the held request numbered by the body ([`build_cancel`]): answered empty when it was
+/// held, and then never answered itself; `NotFound` when none is held by that number.
+pub const OP_NET_CANCEL: u16 = 0x120D;
 
 /// The most bytes a `Read` answers or a `Write` carries: a body's 3,980, less room for fields.
 pub const NET_BYTES_MAX: usize = 3968;
@@ -210,6 +213,20 @@ pub fn build_round_trip(out: &mut [u8], ns: u64) -> Option<usize> {
     Some(8)
 }
 
+/// Build a `Cancel` request: the number of the request it withdraws.
+pub fn build_cancel(out: &mut [u8], request_id: u64) -> Option<usize> {
+    put_u64(out.get_mut(..8)?, 0, request_id);
+    Some(8)
+}
+
+/// The request a `Cancel` withdraws.
+pub fn parse_cancel(body: &[u8]) -> Option<u64> {
+    let mut r = Reader::new(body);
+    let id = r.u64()?;
+    r.finish()?;
+    Some(id)
+}
+
 /// The round trip of an `Echo` reply.
 pub fn parse_round_trip(body: &[u8]) -> Option<u64> {
     let mut r = Reader::new(body);
@@ -281,5 +298,9 @@ mod tests {
         refuses_every_prefix(&out[..n], |b| parse_datagram(b).is_some());
         let n = build_echo(&mut out, 1, b"").unwrap();
         refuses_every_prefix(&out[..n], |b| parse_echo(b).is_some());
+        let n = build_cancel(&mut out, 0x0102_0304_0506_0708).unwrap();
+        assert_eq!(parse_cancel(&out[..n]), Some(0x0102_0304_0506_0708));
+        assert_eq!(parse_cancel(&out[..n + 1]), None, "a byte past its number");
+        refuses_every_prefix(&out[..n], |b| parse_cancel(b).is_some());
     }
 }

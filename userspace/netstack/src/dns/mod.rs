@@ -32,6 +32,8 @@ const TRY: Duration = Duration::from_secs(2);
 const TRIES: usize = 3;
 /// A lookup's whole time: three tries.
 pub const WHOLE: Duration = Duration::from_secs(6);
+/// The seconds `localhost` is said to be good for: it is the loopback's for good (RFC 6761 §6.3).
+const LOCALHOST_TTL: u32 = 86_400;
 /// A TCP answer's most bytes.
 const TCP_MAX: usize = 65_537;
 
@@ -75,6 +77,9 @@ struct Ask {
     /// `dns-via`: neither read from nor written to the cache.
     direct: bool,
     failures: usize,
+    /// Whose turn it is among `servers`: each try's end moves it on, and so does a server no
+    /// interface reaches, passed over without a try.
+    turn: usize,
     /// The last try ended in a server's failure rather than its silence.
     failed: bool,
     over_tcp: bool,
@@ -139,6 +144,9 @@ impl Resolver {
             return Err(KError::InvalidArgument);
         }
         let asked = name.to_ascii_lowercase();
+        if asked == "localhost" || asked.ends_with(".localhost") {
+            return Ok(Some(rows(&asked, &[Ipv4Addr::LOCALHOST], LOCALHOST_TTL)));
+        }
         self.cache.retain(|c| c.until > now);
         if server.is_none()
             && let Some(c) = self.cache.iter().find(|c| c.name == asked)
@@ -162,6 +170,7 @@ impl Resolver {
             servers,
             direct: server.is_some(),
             failures: 0,
+            turn: 0,
             failed: false,
             over_tcp: false,
             id: 0,
@@ -294,6 +303,7 @@ impl Ask {
     /// server, at the try's end.
     fn give_up(&mut self, failed: bool) {
         self.failures += 1;
+        self.turn += 1;
         self.failed = failed;
         self.over_tcp = false;
     }
@@ -305,7 +315,7 @@ impl Ask {
 
     /// The server this try asks: each in turn, a failure moving to the next.
     fn server(&self) -> IpEndpoint {
-        self.servers[self.failures % self.servers.len()]
+        self.servers[self.turn % self.servers.len()]
     }
 
     /// **A try**: the next server, on a socket of its own from a port of its own.
@@ -320,9 +330,16 @@ impl Ask {
         if let Some(via) = self.via.take() {
             via.remove(nics);
         }
-        let server = self.server();
-        let IpAddress::Ipv4(addr) = server.addr;
-        let Some(nic) = route::choose(nics, addr) else { return false };
+        let mut reached = None;
+        for _ in 0..self.servers.len() {
+            let IpAddress::Ipv4(addr) = self.server().addr;
+            reached = route::choose(nics, addr);
+            if reached.is_some() {
+                break;
+            }
+            self.turn += 1;
+        }
+        let (Some(nic), server) = (reached, self.server()) else { return false };
         let Some(port) = rand.pick(|p| taken.contains(&p) || held.contains(&p)) else { return false };
         let Some(n) = nics[nic].as_deref_mut() else { return false };
         let (iface, sockets) = n.parts();

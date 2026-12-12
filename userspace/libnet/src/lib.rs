@@ -27,10 +27,10 @@ use libos::{
 use librsproto::error::parse_error;
 use librsproto::net::{
     NET_BYTES_MAX, NET_ERR_ADDR_IN_USE, NET_ERR_MALFORMED, NET_ERR_OUTSTANDING, NET_ERR_REFUSED, NET_ERR_RESET,
-    NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY, NET_ERR_UNREACHABLE, OP_NET_ACCEPT, OP_NET_CLONE, OP_NET_ECHO, OP_NET_INFO,
-    OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO, OP_NET_SET_OPTION,
-    OP_NET_SHUTDOWN, OP_NET_WRITE, build_count, build_datagram, build_echo, build_option, parse_addresses, parse_count,
-    parse_datagram, parse_info, parse_round_trip,
+    NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY, NET_ERR_UNREACHABLE, OP_NET_ACCEPT, OP_NET_CANCEL, OP_NET_CLONE, OP_NET_ECHO,
+    OP_NET_INFO, OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO,
+    OP_NET_SET_OPTION, OP_NET_SHUTDOWN, OP_NET_WRITE, build_cancel, build_count, build_datagram, build_echo,
+    build_option, parse_addresses, parse_count, parse_datagram, parse_info, parse_round_trip,
 };
 use librsproto::{RS_MAX_BODY, decode, encode};
 use libstream::wire::{Table, Value};
@@ -402,8 +402,12 @@ impl Socket {
 
     /// **Write what fits of `bytes`**, waiting while none does, until `deadline`; how many were
     /// taken. A write the deadline cut short stays held: **ask again with the same bytes**, as its
-    /// count, when it comes, is of the bytes first asked.
+    /// count, when it comes, is of the bytes first asked, or [`withdraw`](Self::withdraw) it. No
+    /// bytes are taken at once, and asked for nothing.
     pub fn write(&mut self, bytes: &[u8], deadline: Deadline) -> Result<usize, Error> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
         let (body, _) = self.held(OP_NET_WRITE, &bytes[..bytes.len().min(NET_BYTES_MAX)], deadline)?;
         parse_count(&body).map(|n| n as usize).ok_or(Error::kernel(KError::InvalidArgument))
     }
@@ -454,14 +458,16 @@ impl Socket {
         Ok((accepted, Addresses { local, peer }))
     }
 
-    /// A datagram to `to`.
-    pub fn send_to(&mut self, to: NetEndpoint, bytes: &[u8]) -> Result<(), Error> {
+    /// **A datagram to `to`**, held while it does not fit the interface's buffer, until `deadline`.
+    /// One the deadline cut short stays held, as a write does.
+    pub fn send_to(&mut self, to: NetEndpoint, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
         let mut body = [0u8; RS_MAX_BODY];
         let n = build_datagram(&mut body, to, bytes).ok_or(Error::kernel(KError::TooLarge))?;
-        self.call(OP_NET_SEND_TO, &body[..n]).map(|_| ())
+        self.held(OP_NET_SEND_TO, &body[..n], deadline).map(|_| ())
     }
 
-    /// The next datagram into `buf`, by `deadline`: its length, cut to `buf`'s, and its sender.
+    /// The next datagram into `buf`, by `deadline`: its length, cut to `buf`'s, and its sender. One
+    /// whose reply does not read is taken and refused, not kept.
     pub fn recv_from(&mut self, buf: &mut [u8], deadline: Deadline) -> Result<(usize, NetEndpoint), Error> {
         let got = self.peek_from(buf, deadline)?;
         self.kept = None;
@@ -474,15 +480,43 @@ impl Socket {
             self.kept = Some(self.held(OP_NET_RECV_FROM, &[], deadline)?.0);
         }
         let body = self.kept.as_deref().unwrap_or_default();
-        let (from, bytes) = parse_datagram(body).ok_or(Error::kernel(KError::InvalidArgument))?;
+        let Some((from, bytes)) = parse_datagram(body) else {
+            self.kept = None;
+            return Err(Error::kernel(KError::InvalidArgument));
+        };
         let n = bytes.len().min(buf.len());
         buf[..n].copy_from_slice(&bytes[..n]);
         Ok((n, from))
     }
 
-    /// A datagram to the default peer.
-    pub fn send_datagram(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.call(OP_NET_SEND, bytes).map(|_| ())
+    /// A datagram to the default peer, as [`send_to`](Self::send_to).
+    pub fn send_datagram(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
+        self.held(OP_NET_SEND, bytes, deadline).map(|_| ())
+    }
+
+    /// **Withdraw the write, datagram or echo a deadline left held**: `Ok(None)` when the server
+    /// dropped it, nothing of it done; `Ok(Some(reply))` when the server had answered it first,
+    /// the reply's body; `Ok(None)` too when none is held. A write that is to end with an error
+    /// rather than be asked again ends here, so the error means nothing was sent.
+    pub fn withdraw(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        let Some(held) = self.pending[1].as_ref() else { return Ok(None) };
+        let (op, id, answered) = (held.op, held.id, held.reply.is_some());
+        if !answered {
+            let mut body = [0u8; 8];
+            let _ = build_cancel(&mut body, id);
+            match self.call(OP_NET_CANCEL, &body) {
+                Ok(_) => {
+                    self.pending[1] = None;
+                    return Ok(None);
+                }
+                Err(e) if e.kerror == KError::NotFound && e.code == 0 => {}
+                Err(e) => return Err(e),
+            }
+        }
+        match self.pending[1].take().and_then(|p| p.reply) {
+            Some(reply) => reply.into_result().map(|r| Some(r.0)),
+            None => self.answer(op, id, Deadline::NEVER, false).into_result().map(|r| Some(r.0)),
+        }
     }
 
     /// The next datagram from the default peer into `buf`, by `deadline`, cut to `buf`'s length.

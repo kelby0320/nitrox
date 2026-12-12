@@ -15,6 +15,9 @@ const ECHO: &str = "10.0.2.2:47007";
 const CLOSED: &str = "10.0.2.2:47009";
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("no-stack") {
+        return no_stack();
+    }
     looks_up();
     echoes();
     let refused = TcpStream::connect(CLOSED).map(|_| ()).map_err(|e| e.kind());
@@ -29,6 +32,147 @@ fn main() {
     let v6 = TcpStream::connect("[::1]:80").map(|_| ()).map_err(|e| e.kind());
     assert_eq!(v6, Err(ErrorKind::Unsupported));
     println!("nodelay set and read back; IPv6 unsupported");
+    cut_writes();
+    cut_datagrams();
+    turns_and_the_rest();
+    bulk();
+}
+
+/// The bytes the peer of `ours` reads to its end, read on a thread while `write` runs.
+fn read_all_while(ours: TcpStream, theirs: TcpStream, write: impl FnOnce(&TcpStream) -> Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    let reader = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        let mut got = Vec::new();
+        (&theirs).read_to_end(&mut got).expect("read to the end");
+        got
+    });
+    let sent = write(&ours);
+    ours.shutdown(Shutdown::Write).expect("shut down");
+    (sent, reader.join().expect("the reader"))
+}
+
+/// **A write cut short sends nothing**: one that ends `WouldBlock` or `TimedOut` is withdrawn, so
+/// the peer reads exactly the bytes each write said it took.
+fn cut_writes() {
+    let (ours, theirs) = loopback_quiet();
+    ours.set_nonblocking(true).expect("nonblocking");
+    let (sent, got) = read_all_while(ours, theirs, |s| {
+        let (mut sent, mut blocked) = (Vec::new(), 0);
+        for k in 0..200u32 {
+            let block = [k as u8; 512];
+            match (&*s).write(&block) {
+                Ok(n) => sent.extend_from_slice(&block[..n]),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => blocked += 1,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        assert!(blocked > 0, "a nonblocking write was refused while the peer did not read");
+        assert!(sent.len() >= 32 * 1024, "and others taken: {}", sent.len());
+        sent
+    });
+    assert_eq!(got, sent, "what was said sent, and only that");
+    let (ours, theirs) = loopback_quiet();
+    ours.set_write_timeout(Some(Duration::from_millis(50))).expect("timeout set");
+    let (sent, got) = read_all_while(ours, theirs, |s| {
+        let (mut sent, mut timed_out) = (Vec::new(), false);
+        let block = vec![7u8; 4096];
+        while !timed_out {
+            match (&*s).write(&block) {
+                Ok(n) => sent.extend_from_slice(&block[..n]),
+                Err(e) if e.kind() == ErrorKind::TimedOut => timed_out = true,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        sent
+    });
+    assert_eq!(got.len(), sent.len(), "a timed-out write sent nothing");
+    println!("writes cut short: nonblocking and timed out, each sent only what it said it took");
+}
+
+/// **A datagram that cannot leave** ends `WouldBlock` or `TimedOut`, not a wait for good.
+fn cut_datagrams() {
+    let s = UdpSocket::bind("0.0.0.0:0").expect("bound");
+    let silent: SocketAddr = "10.0.2.77:9".parse().unwrap();
+    s.set_nonblocking(true).expect("nonblocking");
+    let refused =
+        (0..64).map(|_| s.send_to(&[1u8; 1400], silent)).any(|r| r.map_err(|e| e.kind()) == Err(ErrorKind::WouldBlock));
+    assert!(refused, "a full buffer refuses a nonblocking send");
+    s.set_nonblocking(false).expect("blocking");
+    s.set_write_timeout(Some(Duration::from_millis(100))).expect("timeout set");
+    assert_eq!(s.send_to(&[1u8; 1400], silent).map_err(|e| e.kind()), Err(ErrorKind::TimedOut));
+    println!("datagrams that cannot leave: refused nonblocking, and timed out");
+}
+
+/// A loopback pair, no line exchanged.
+fn loopback_quiet() -> (TcpStream, TcpStream) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
+    let at = listener.local_addr().unwrap();
+    let dialer = thread::spawn(move || TcpStream::connect(at).expect("connected"));
+    let (theirs, _) = listener.accept().expect("accepted");
+    (dialer.join().expect("the dialer"), theirs)
+}
+
+/// **A second acceptor waits its turn**, or not at all when nonblocking; and the rest of the API.
+fn turns_and_the_rest() {
+    let listener = Arc::new(TcpListener::bind("127.0.0.1:0").expect("bound"));
+    let at = listener.local_addr().unwrap();
+    let first = {
+        let listener = Arc::clone(&listener);
+        thread::spawn(move || listener.accept().map(|(s, _)| s))
+    };
+    thread::sleep(Duration::from_millis(200));
+    listener.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(listener.accept().map(|_| ()).map_err(|e| e.kind()), Err(ErrorKind::WouldBlock), "the turn taken");
+    listener.set_nonblocking(false).expect("blocking");
+    let dialed = TcpStream::connect(("localhost", at.port())).expect("localhost, connected");
+    let theirs = first.join().expect("the first acceptor").expect("accepted");
+    let clone = listener.try_clone().expect("the listener cloned");
+    assert_eq!(clone.local_addr().unwrap(), at);
+    let resolved: Vec<SocketAddr> = ("localhost", 80).to_socket_addrs().expect("localhost").collect();
+    assert_eq!(resolved, [SocketAddr::from((Ipv4Addr::LOCALHOST, 80))]);
+    (&theirs).write_all(b"peeked\n").expect("written");
+    let mut buf = [0u8; 7];
+    assert_eq!(dialed.peek(&mut buf).expect("peeked"), 7);
+    read_back(&dialed, b"peeked\n");
+    dialed.shutdown(Shutdown::Read).expect("read half shut");
+    assert_eq!((&dialed).read(&mut buf).expect("read"), 0, "a read past a read shutdown");
+    let timed = TcpStream::connect_timeout(&"10.0.2.2:47009".parse().unwrap(), Duration::from_secs(5));
+    assert_eq!(timed.map(|_| ()).map_err(|e| e.kind()), Err(ErrorKind::ConnectionRefused));
+    let taken = TcpListener::bind(at).map(|_| ()).map_err(|e| e.kind());
+    assert_eq!(taken, Err(ErrorKind::AddrInUse));
+    let u = UdpSocket::bind("127.0.0.1:0").expect("bound");
+    u.set_read_timeout(Some(Duration::from_millis(50))).expect("timeout");
+    assert_eq!(u.recv_from(&mut buf).map(|_| ()).map_err(|e| e.kind()), Err(ErrorKind::TimedOut));
+    u.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(u.recv_from(&mut buf).map(|_| ()).map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+    println!(
+        "a second acceptor's turn, localhost, peek, a read shutdown, connect_timeout, an address in use, and UDP's timeouts"
+    );
+}
+
+/// **256 KiB over loopback**, written on one thread and read on another.
+fn bulk() {
+    let (ours, theirs) = loopback_quiet();
+    let sent: Vec<u8> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
+    let copy = sent.clone();
+    let writer = thread::spawn(move || {
+        (&ours).write_all(&copy).expect("written");
+        ours.shutdown(Shutdown::Write).expect("shut down");
+    });
+    let mut got = Vec::new();
+    (&theirs).read_to_end(&mut got).expect("read");
+    writer.join().expect("the writer");
+    assert!(got == sent, "256 KiB whole");
+    println!("256 KiB over loopback, whole");
+}
+
+/// **In a namespace with no stack**, each socket says there is none, and asks for no grant.
+fn no_stack() {
+    let none = Err(ErrorKind::NotFound);
+    assert_eq!(TcpListener::bind("127.0.0.1:0").map(|_| ()).map_err(|e| e.kind()), none, "a listener");
+    assert_eq!(UdpSocket::bind("0.0.0.0:0").map(|_| ()).map_err(|e| e.kind()), none, "a datagram socket");
+    assert_eq!(TcpStream::connect(ECHO).map(|_| ()).map_err(|e| e.kind()), none, "a dial");
+    println!("no stack in the namespace: a listener, a datagram socket and a dial each say so");
 }
 
 /// The gate's names, through the server the test image's `network.toml` names.

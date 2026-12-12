@@ -64,6 +64,7 @@ const LEFT_OUT: &[(Target, &str)] = &[
     (("fs-server-fat", None), "its library has none outside tests, whose images come from `mkfs.fat`"),
     (("libgpt", None), "it has no `unsafe`, and its tests check themselves with `sfdisk`"),
     (("netstack", None), "it has no `unsafe`, and smoltcp, vendored, denies its own"),
+    (("libnet", None), "it has no `unsafe`"),
     (("nxinstall", None), "its library has no `unsafe`, and its tests take fourteen minutes"),
     (("libui", SOFT), "its `unsafe` is a scrub, which `desktop-session-mgr` reaches, for half an hour"),
     (("libterm", SOFT), "it has no `unsafe`"),
@@ -175,17 +176,22 @@ mod tests {
         assert!(TARGETS.iter().filter(|t| t.0 != "libos").all(|t| !flags(t.0).contains(LEAKS)));
     }
 
-    /// **A crate added to the host suite is added here, or says why not.**
-    #[test]
-    fn every_host_test_target_is_run_or_left_out_with_a_reason() {
-        let suite = std::fs::read_to_string(repo_root().join("tools/xtask/src/host_test.rs")).unwrap();
-        let names: Vec<&str> = suite
+    /// The packages the host suite names, each the argument after a `-p`.
+    fn in_suite(suite: &str) -> Vec<&str> {
+        suite
             .lines()
             .collect::<Vec<_>>()
             .windows(2)
             .filter(|w| w[0].trim() == ".arg(\"-p\")")
             .map(|w| w[1].trim().trim_start_matches(".arg(\"").trim_end_matches("\")"))
-            .collect();
+            .collect()
+    }
+
+    /// **A crate added to the host suite is added here, or says why not.**
+    #[test]
+    fn every_host_test_target_is_run_or_left_out_with_a_reason() {
+        let suite = std::fs::read_to_string(repo_root().join("tools/xtask/src/host_test.rs")).unwrap();
+        let names = in_suite(&suite);
         assert!(names.contains(&"libkern"), "{names:?}");
         let run = TARGETS.iter().map(|t| t.0);
         let known: Vec<&str> = run.clone().chain(LEFT_OUT.iter().map(|l| l.0.0)).collect();
@@ -196,5 +202,38 @@ mod tests {
             assert!(names.contains(name), "{name} is not in the host suite");
         }
         assert!(run.into_iter().all(|t| !LEFT_OUT.iter().any(|l| l.0.0 == t)), "run and left out both");
+    }
+
+    /// **A userspace crate with a test is in the host suite**: one that was not ran in no job.
+    #[test]
+    fn every_userspace_crate_with_a_test_is_in_the_host_suite() {
+        let suite = std::fs::read_to_string(repo_root().join("tools/xtask/src/host_test.rs")).unwrap();
+        let names = in_suite(&suite);
+        let manifest = std::fs::read_to_string(repo_root().join("userspace/Cargo.toml")).unwrap();
+        let members = manifest.split_once("members = [").and_then(|(_, m)| m.split_once(']')).unwrap().0;
+        let tested = |dir: &std::path::Path| -> bool {
+            let mut todo = vec![dir.to_path_buf()];
+            while let Some(d) = todo.pop() {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        todo.push(p);
+                    } else if p.extension().is_some_and(|x| x == "rs")
+                        && std::fs::read_to_string(&p).is_ok_and(|s| s.contains("#[test]"))
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        let crates: Vec<&str> =
+            members.split(',').map(|m| m.trim().trim_matches('"')).filter(|m| !m.is_empty()).collect();
+        assert!(crates.contains(&"libnet"), "{crates:?}");
+        for name in crates {
+            if tested(&repo_root().join("userspace").join(name).join("src")) {
+                assert!(names.contains(&name), "{name} has a test and is not in the host suite");
+            }
+        }
     }
 }

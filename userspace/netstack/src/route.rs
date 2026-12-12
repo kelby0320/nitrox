@@ -8,7 +8,8 @@ use crate::nic::{Lease, Nic};
 pub const EPHEMERAL: u16 = 49_152;
 
 /// The first leased interface whose subnet holds `dst`, else the first with a default route; **for
-/// `127/8`, the loopback alone**, as no NIC may send it. A NIC's own address is not looped back
+/// `127/8`, the loopback alone, and only to the address it holds**, `127.0.0.1`: no NIC may send it,
+/// and no other loopback address answers. A NIC's own address is not looped back
 /// (`TODO(net-own-address-loopback)`).
 pub fn choose(nics: &[Option<&mut Nic>], dst: Ipv4Addr) -> Option<usize> {
     choose_by(nics.iter().map(|n| n.as_ref().and_then(|n| n.lease())), dst)
@@ -17,7 +18,7 @@ pub fn choose(nics: &[Option<&mut Nic>], dst: Ipv4Addr) -> Option<usize> {
 fn choose_by<'a>(leases: impl Iterator<Item = Option<&'a Lease>> + Clone, dst: Ipv4Addr) -> Option<usize> {
     let on = |f: &dyn Fn(&Lease) -> bool| leases.clone().position(|l| l.is_some_and(f));
     if dst.is_loopback() {
-        return on(&|l| l.address.address().is_loopback() && l.address.contains_addr(&dst));
+        return on(&|l| l.address.address().is_loopback() && l.address.address() == dst);
     }
     on(&|l| l.address.contains_addr(&dst)).or_else(|| on(&|l| l.router.is_some()))
 }
@@ -95,7 +96,7 @@ mod tests {
         let lo = lease([127, 0, 0, 1], 8, None);
         let by = |leases: &[Option<&Lease>], a: [u8; 4]| choose_by(leases.iter().copied(), Ipv4Addr::from(a));
         assert_eq!(by(&[Some(&nic), Some(&lo)], [127, 0, 0, 1]), Some(1));
-        assert_eq!(by(&[Some(&nic), Some(&lo)], [127, 9, 9, 9]), Some(1), "all of 127/8");
+        assert_eq!(by(&[Some(&nic), Some(&lo)], [127, 9, 9, 9]), None, "no other loopback address answers");
         assert_eq!(by(&[Some(&nic), None], [127, 0, 0, 1]), None, "not by the NIC's default route");
         let wide = lease([0, 0, 0, 0], 0, Some([10, 0, 2, 2]));
         assert_eq!(by(&[Some(&wide)], [127, 0, 0, 1]), None, "not by a NIC whose subnet holds it");

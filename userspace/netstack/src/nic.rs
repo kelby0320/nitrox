@@ -60,6 +60,8 @@ pub enum News {
     Lost,
     /// A lease named a router not unicast or off its subnet, so no default route.
     RouterRefused(Ipv4Address),
+    /// A lease offered an address no NIC may hold, in `127/8` or not a host's: not taken.
+    AddressRefused(Ipv4Address),
 }
 
 /// One NIC's interface.
@@ -152,6 +154,10 @@ impl Nic {
             None => return self.renewed(),
         };
         match event {
+            Some((address, _, _)) if !unicast(address.address()) || address.address().is_loopback() => {
+                self.drop_lease(news);
+                news.push(News::AddressRefused(address.address()));
+            }
             Some((address, router, dns)) => self.apply(address, router, &dns, news),
             None => self.drop_lease(news),
         }

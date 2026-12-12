@@ -31,6 +31,9 @@ use crate::time::{Duration, Instant};
 
 const READING: usize = 0;
 const WRITING: usize = 1;
+/// **How long a nonblocking request waits for the stack's answer**, which comes a pass after it is
+/// asked: a write that fits is then taken, not cut short and withdrawn every time.
+const BRIEF: Duration = Duration::from_millis(5);
 
 /// **The stack's endpoint in the program's namespace**, found once: a session's, else the root's.
 fn base() -> io::Result<&'static str> {
@@ -48,10 +51,11 @@ fn base() -> io::Result<&'static str> {
     Err(io::const_error!(io::ErrorKind::NotFound, "no network stack in this program's namespace"))
 }
 
-fn open(path: &str, deadline: Deadline) -> Result<(Socket, Addresses), NetError> {
-    let full = format!("{}/{path}", base().map_err(|_| NetError { kerror: KError::NotFound, code: 0 })?);
-    let ns = root().map_err(|_| NetError { kerror: KError::NotFound, code: 0 })?;
-    Socket::open(ns, &full, deadline)
+/// **The socket at `path`**, its stack's refusal told by `refused`: a namespace with no stack is
+/// its own error, not the stack's.
+fn open(path: &str, deadline: Deadline, refused: fn(NetError) -> io::Error) -> io::Result<(Socket, Addresses)> {
+    let full = format!("{}/{path}", base()?);
+    Socket::open(root()?, &full, deadline).map_err(refused)
 }
 
 fn v4(addr: &SocketAddr) -> io::Result<SocketAddrV4> {
@@ -132,6 +136,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How a wait for a request ended: answered or refused, or cut short, by the deadline or by
+/// nonblocking, with the request perhaps still held at the stack.
+enum Ran<T> {
+    Done(io::Result<T>),
+    Cut(io::Error),
+}
+
 /// **One socket, and how its threads share it.**
 struct Shared {
     socket: Mutex<Socket>,
@@ -143,17 +154,31 @@ struct Shared {
     changed: Condvar,
     /// Threads ringing for the socket, which a leader that was rung lets take it first.
     wanting: AtomicUsize,
-    /// A reader's turn and a writer's.
-    turns: [Mutex<()>; 2],
+    /// Whether a reader's turn and a writer's are taken, and the condition the next waits on.
+    turns: Mutex<[bool; 2]>,
+    turned: Condvar,
+}
+
+/// A direction's turn, given back as it drops.
+struct Turn<'a> {
+    shared: &'a Shared,
+    turn: usize,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        lock(&self.shared.turns)[self.turn] = false;
+        self.shared.turned.notify_all();
+    }
 }
 
 impl Shared {
     fn new(mut socket: Socket) -> io::Result<Shared> {
         let (ring, bell) = Handle::<Channel, Only>::pair(1).map_err(kernel_error)?;
         socket.set_bell(bell);
-        let turns = [Mutex::new(()), Mutex::new(())];
+        let (turns, turned) = (Mutex::new([false; 2]), Condvar::new());
         let (leading, changed, wanting) = (Mutex::new((false, 0)), Condvar::new(), AtomicUsize::new(0));
-        Ok(Shared { socket: Mutex::new(socket), ring, leading, changed, wanting, turns })
+        Ok(Shared { socket: Mutex::new(socket), ring, leading, changed, wanting, turns, turned })
     }
 
     /// **The socket**, ringing for it if a leader waits on it.
@@ -181,17 +206,54 @@ impl Shared {
         lock(&self.leading).1
     }
 
+    /// **The direction's turn**, waited for until `at`, and not at all when `nonblocking`.
+    fn turn(&self, turn: usize, at: Option<Instant>, nonblocking: bool) -> io::Result<Turn<'_>> {
+        let mut taken = lock(&self.turns);
+        while taken[turn] {
+            if nonblocking {
+                return Err(would_block());
+            }
+            taken = match left(at)? {
+                None => self.turned.wait(taken).unwrap_or_else(PoisonError::into_inner),
+                Some(d) => self.turned.wait_timeout(taken, d).unwrap_or_else(PoisonError::into_inner).0,
+            };
+        }
+        taken[turn] = true;
+        Ok(Turn { shared: self, turn })
+    }
+
     /// **`ask` in the direction `turn`, until `at`**: asked without waiting, then waited for by the
-    /// leader, or by a follower until the leader says something changed. `nonblocking`, never
-    /// waited for.
+    /// leader, or by a follower until the leader says something changed. `nonblocking`, waited for
+    /// [`BRIEF`]ly, for the stack's answer and no more. **A wait cut short gives `cut` the socket**,
+    /// to withdraw what it asked: what it returns is the answer, and `None` the cut's error, nothing
+    /// of the request done.
     fn run<T>(
         &self,
         turn: usize,
         at: Option<Instant>,
         nonblocking: bool,
         mut ask: impl FnMut(&mut Socket, Deadline) -> Result<T, NetError>,
+        cut: impl FnOnce(&mut Socket) -> Option<Result<T, NetError>>,
     ) -> io::Result<T> {
-        let _turn = lock(&self.turns[turn]);
+        let _turn = self.turn(turn, at, nonblocking)?;
+        let (at, why): (_, fn() -> io::Error) =
+            if nonblocking { (until(Some(BRIEF)), would_block) } else { (at, timed_out) };
+        match self.wait(at, why, &mut ask) {
+            Ran::Done(done) => done,
+            Ran::Cut(why) => {
+                let withdrawn = cut(&mut self.take());
+                self.tell();
+                withdrawn.map_or(Err(why), |done| done.map_err(error))
+            }
+        }
+    }
+
+    fn wait<T>(
+        &self,
+        at: Option<Instant>,
+        why: fn() -> io::Error,
+        ask: &mut dyn FnMut(&mut Socket, Deadline) -> Result<T, NetError>,
+    ) -> Ran<T> {
         // Each ask is a statement of its own: the socket's guard, a temporary, lives to the end of
         // the statement, and a `match` on the ask would hold it through the arms.
         let look = |ask: &mut dyn FnMut(&mut Socket, Deadline) -> Result<T, NetError>| {
@@ -206,19 +268,16 @@ impl Shared {
             }
         };
         let mut seen = self.told();
-        if let Some(done) = look(&mut ask) {
-            return done;
-        }
-        if nonblocking {
-            return Err(would_block());
+        if let Some(done) = look(ask) {
+            return Ran::Done(done);
         }
         loop {
-            let wait = left(at)?;
+            let Ok(wait) = left(at) else { return Ran::Cut(why()) };
             let mut state = lock(&self.leading);
             if !state.0 {
                 state.0 = true;
                 drop(state);
-                return self.lead(at, &mut ask);
+                return self.lead(at, why, ask);
             }
             if state.1 == seen {
                 state = match wait {
@@ -228,8 +287,8 @@ impl Shared {
             }
             seen = state.1;
             drop(state);
-            if let Some(done) = look(&mut ask) {
-                return done;
+            if let Some(done) = look(ask) {
+                return Ran::Done(done);
             }
         }
     }
@@ -239,13 +298,11 @@ impl Shared {
     fn lead<T>(
         &self,
         at: Option<Instant>,
+        why: fn() -> io::Error,
         ask: &mut dyn FnMut(&mut Socket, Deadline) -> Result<T, NetError>,
-    ) -> io::Result<T> {
+    ) -> Ran<T> {
         let done = loop {
-            let wait = match left(at) {
-                Ok(wait) => wait,
-                Err(e) => break Err(e),
-            };
+            let Ok(wait) = left(at) else { break Ran::Cut(why()) };
             let asked = ask(&mut *self.take(), deadline(wait));
             match asked {
                 Err(e) if e == NetError::RUNG || e == NetError::KEPT => {
@@ -256,8 +313,8 @@ impl Shared {
                         crate::thread::yield_now();
                     }
                 }
-                Err(e) if e == NetError::LATE => break Err(timed_out()),
-                done => break done.map_err(error),
+                Err(e) if e == NetError::LATE => break Ran::Cut(why()),
+                done => break Ran::Done(done.map_err(error)),
             }
         };
         lock(&self.leading).0 = false;
@@ -272,6 +329,23 @@ impl Shared {
         self.tell();
         done.map_err(error)
     }
+}
+
+/// **A write or a datagram cut short, withdrawn**: `None` when nothing of it was sent, else what
+/// `taken` makes of the answer the stack gave first.
+fn withdraw<T>(s: &mut Socket, taken: impl FnOnce(&[u8]) -> Option<T>) -> Option<Result<T, NetError>> {
+    let unread = NetError { kerror: KError::InvalidArgument, code: 0 };
+    match s.withdraw() {
+        Ok(None) => None,
+        Ok(Some(reply)) => Some(taken(&reply).ok_or(unread)),
+        Err(e) => Some(Err(e)),
+    }
+}
+
+/// A read, an accept or a datagram received, cut short: its request stays held, and its answer,
+/// when it comes, is the next one's.
+fn keep<T>(_: &mut Socket) -> Option<Result<T, NetError>> {
+    None
 }
 
 /// A socket's timeouts and modes, as `std` keeps them.
@@ -318,7 +392,7 @@ impl TcpStream {
 
     fn connect_by(addr: &SocketAddr, by: Deadline) -> io::Result<TcpStream> {
         let a = v4(addr)?;
-        let (socket, addresses) = open(&format!("tcp/{}:{}", a.ip(), a.port()), by).map_err(error)?;
+        let (socket, addresses) = open(&format!("tcp/{}:{}", a.ip(), a.port()), by, error)?;
         TcpStream::of(socket, Some(addresses), Modes::default())
     }
 
@@ -353,14 +427,14 @@ impl TcpStream {
         if self.read_shut.load(Ordering::Relaxed) {
             return Ok(0);
         }
-        self.inner.run(READING, self.modes.read_until(), self.modes.nonblocking(), |s, d| s.peek(buf, d))
+        self.inner.run(READING, self.modes.read_until(), self.modes.nonblocking(), |s, d| s.peek(buf, d), keep)
     }
 
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         if self.read_shut.load(Ordering::Relaxed) {
             return Ok(0);
         }
-        self.inner.run(READING, self.modes.read_until(), self.modes.nonblocking(), |s, d| s.read(buf, d))
+        self.inner.run(READING, self.modes.read_until(), self.modes.nonblocking(), |s, d| s.read(buf, d), keep)
     }
 
     pub fn read_buf(&self, cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
@@ -376,7 +450,8 @@ impl TcpStream {
     }
 
     pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
-        self.inner.run(WRITING, self.modes.write_until(), self.modes.nonblocking(), |s, d| s.write(buf, d))
+        let taken = |s: &mut Socket| withdraw(s, |r| librsproto::net::parse_count(r).map(|n| n as usize));
+        self.inner.run(WRITING, self.modes.write_until(), self.modes.nonblocking(), |s, d| s.write(buf, d), taken)
     }
 
     pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
@@ -489,8 +564,7 @@ pub struct TcpListener {
 impl TcpListener {
     pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<TcpListener> {
         super::each_addr(addr, |a| {
-            let (socket, addresses) =
-                open(&format!("tcp-listen/{}", bound(v4(a)?)), Deadline::NEVER).map_err(bind_error)?;
+            let (socket, addresses) = open(&format!("tcp-listen/{}", bound(v4(a)?)), Deadline::NEVER, bind_error)?;
             let local = ours(addresses.local);
             Ok(TcpListener { inner: Shared::new(socket)?, nonblocking: AtomicBool::new(false), local })
         })
@@ -502,7 +576,7 @@ impl TcpListener {
 
     pub fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
         let nonblocking = self.nonblocking.load(Ordering::Relaxed);
-        let (socket, addresses) = self.inner.run(READING, None, nonblocking, |s, d| s.accept(d))?;
+        let (socket, addresses) = self.inner.run(READING, None, nonblocking, |s, d| s.accept(d), keep)?;
         Ok((TcpStream::of(socket, Some(addresses), Modes::default())?, ours(addresses.peer)))
     }
 
@@ -561,7 +635,7 @@ impl UdpSocket {
             } else {
                 format!("udp-bind/{}", bound(a))
             };
-            let (socket, addresses) = open(&path, Deadline::NEVER).map_err(bind_error)?;
+            let (socket, addresses) = open(&path, Deadline::NEVER, bind_error)?;
             let local = ours(addresses.local);
             Ok(UdpSocket { inner: Shared::new(socket)?, modes: Modes::default(), local, peer: Mutex::new(None) })
         })
@@ -580,21 +654,33 @@ impl UdpSocket {
     }
 
     pub fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
-        let (n, from) =
-            self.inner.run(READING, self.modes.read_until(), self.modes.nonblocking(), |s, d| s.recv_from(buf, d))?;
+        let (n, from) = self.inner.run(
+            READING,
+            self.modes.read_until(),
+            self.modes.nonblocking(),
+            |s, d| s.recv_from(buf, d),
+            keep,
+        )?;
         Ok((n, ours(from)))
     }
 
     pub fn peek_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
-        let (n, from) =
-            self.inner.run(READING, self.modes.read_until(), self.modes.nonblocking(), |s, d| s.peek_from(buf, d))?;
+        let (n, from) = self.inner.run(
+            READING,
+            self.modes.read_until(),
+            self.modes.nonblocking(),
+            |s, d| s.peek_from(buf, d),
+            keep,
+        )?;
         Ok((n, ours(from)))
     }
 
     pub fn send_to(&self, buf: &[u8], addr: &SocketAddr) -> io::Result<usize> {
         let to = v4(addr)?;
         let to = NetEndpoint { addr: to.ip().octets(), port: to.port() };
-        self.inner.call(|s| s.send_to(to, buf))?;
+        let (at, nonblocking) = (self.modes.write_until(), self.modes.nonblocking());
+        let sent = |s: &mut Socket| withdraw(s, |_| Some(()));
+        self.inner.run(WRITING, at, nonblocking, |s, d| s.send_to(to, buf, d), sent)?;
         Ok(buf.len())
     }
 
@@ -691,18 +777,24 @@ impl UdpSocket {
     fn from_peer(&self, buf: &mut [u8], peek: bool) -> io::Result<usize> {
         let peer = self.connected()?;
         let peer = NetEndpoint { addr: peer.ip().octets(), port: peer.port() };
-        self.inner.run(READING, self.modes.read_until(), self.modes.nonblocking(), |s, d| {
-            loop {
-                let (n, from) = s.peek_from(buf, d)?;
-                if from == peer {
-                    if !peek {
-                        s.recv_from(buf, d)?;
+        self.inner.run(
+            READING,
+            self.modes.read_until(),
+            self.modes.nonblocking(),
+            |s, d| {
+                loop {
+                    let (n, from) = s.peek_from(buf, d)?;
+                    if from == peer {
+                        if !peek {
+                            s.recv_from(buf, d)?;
+                        }
+                        return Ok(n);
                     }
-                    return Ok(n);
+                    s.recv_from(&mut [], d)?;
                 }
-                s.recv_from(&mut [], d)?;
-            }
-        })
+            },
+            keep,
+        )
     }
 
     pub fn recv(&self, buf: &mut [u8]) -> io::Result<usize> {

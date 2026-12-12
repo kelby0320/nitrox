@@ -10,9 +10,10 @@ use libkern::error::KError;
 use librsproto::net::{
     ECHO_HEADER_LEN, ENDPOINT_LEN, NET_BYTES_MAX, NET_DATAGRAM_MAX, NET_ECHO_MAX, NET_ERR_ADDR_IN_USE,
     NET_ERR_MALFORMED, NET_ERR_OUTSTANDING, NET_ERR_REFUSED, NET_ERR_RESET, NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY,
-    NET_ERR_UNREACHABLE, NET_STATE_OPEN, NetEndpoint, OP_NET_ACCEPT, OP_NET_CLONE, OP_NET_ECHO, OP_NET_INFO,
-    OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO, OP_NET_SET_OPTION,
-    OP_NET_SHUTDOWN, OP_NET_WRITE, build_addresses, build_info, parse_count, parse_datagram, parse_echo, parse_option,
+    NET_ERR_UNREACHABLE, NET_STATE_OPEN, NetEndpoint, OP_NET_ACCEPT, OP_NET_CANCEL, OP_NET_CLONE, OP_NET_ECHO,
+    OP_NET_INFO, OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO,
+    OP_NET_SET_OPTION, OP_NET_SHUTDOWN, OP_NET_WRITE, build_addresses, build_info, parse_cancel, parse_count,
+    parse_datagram, parse_echo, parse_option,
 };
 use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp;
@@ -42,7 +43,8 @@ mod wire;
 /// The NICs, by slot: what every socket's smoltcp sockets live in.
 pub type Nics<'a, 'n> = &'a mut [Option<&'n mut Nic>];
 
-/// **The interfaces a listener or a bound UDP socket is on**: all, or the one holding its address.
+/// **The interfaces a listener or a bound UDP socket is on**: all, or the one holding its address
+/// when it was asked for, and there on that address alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct On {
     /// The address asked for, `None` for every interface's.
@@ -59,9 +61,15 @@ impl On {
         self.nic.is_none_or(|n| n == i)
     }
 
-    /// Whether it and `other` share an interface.
+    /// Whether it and `other` share an address: every interface's meets every address.
     fn meets(&self, other: &On) -> bool {
-        self.nic.is_none() || other.nic.is_none() || self.nic == other.nic
+        self.addr.is_none() || other.addr.is_none() || self.addr == other.addr
+    }
+
+    /// Where a smoltcp socket listens or binds: its address alone, so a lease that moves away
+    /// leaves it, and every address on every interface.
+    pub(crate) fn endpoint(&self, port: u16) -> smoltcp::wire::IpListenEndpoint {
+        smoltcp::wire::IpListenEndpoint { addr: self.addr.map(IpAddress::Ipv4), port }
     }
 
     /// Its end, with `port`: `0.0.0.0` on every interface.
@@ -101,6 +109,7 @@ impl Refusal {
     pub(crate) const UNSUPPORTED: Refusal = Refusal::of(KError::Unsupported, 0);
     pub(crate) const TOO_LARGE: Refusal = Refusal::of(KError::TooLarge, 0);
     pub(crate) const NOT_YET: Refusal = Refusal::of(KError::InvalidArgument, 0);
+    pub(crate) const NOT_HELD: Refusal = Refusal::of(KError::NotFound, 0);
 }
 
 /// A message for a socket's channel.
@@ -379,6 +388,18 @@ impl Sockets {
         };
         let answered = match (op, &mut sock.kind) {
             (OP_NET_INFO, k) => now(info(k, nics)),
+            (OP_NET_CANCEL, _) => match parse_cancel(body) {
+                Some(held) => {
+                    match [&mut c.read, &mut c.write].into_iter().find(|s| s.as_ref().is_some_and(|h| h.id == held)) {
+                        Some(slot) => {
+                            *slot = None;
+                            now(Vec::new())
+                        }
+                        None => Err(Refusal::NOT_HELD),
+                    }
+                }
+                None => Err(Refusal::MALFORMED),
+            },
             (OP_NET_CLONE, _) if c.clone.is_some() => Err(Refusal::OUTSTANDING),
             (OP_NET_CLONE, _) => {
                 c.clone = Some(id);
