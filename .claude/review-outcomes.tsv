@@ -1338,3 +1338,28 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-11	497	922feb67	9	tests	optional	unverified	declined		fixed ports kept: no two gates run at once and CI runs each group on a machine of its own, a taken port fails saying so; ping moved to a host test only, so no coverage depends on the machine
 2026-12-11	497	922feb67	10	rules-and-docs	optional	demonstrated	fixed	4f75abcb	TODO(server-fanout)'s entry now triggers at Phase 9's browser, and Phase 9's plan lists it
 2026-12-11	497	922feb67	11	rules-and-docs	optional	demonstrated	fixed	4f75abcb	Part B's line now says Part C caps its sockets and server-fanout would wait beyond
+2026-12-12	498	965f7549	1	logic	blocking	demonstrated	fixed	ff4e975d	a failed try is followed at its end, over UDP; last try failed ends IoError; controls: no pacing, over_tcp kept, close not a failure, TimedOut at the third
+2026-12-12	498	965f7549	2	logic	worth-fixing	demonstrated	fixed	ff4e975d	an unsent answer offered again in 10 ms (Sockets::unsent from main's send), also a held read's; host-tested, not booted
+2026-12-12	498	965f7549	3	logic	worth-fixing	demonstrated	fixed	ff4e975d	Sockets::closed drops the closed channel's queued answers; spec names the outcome's exception (replies to requests asked first)
+2026-12-12	498	965f7549	4	logic+architecture	worth-fixing	demonstrated	fixed	ff4e975d	SendTo and Echo bounded before parsing, TooLarge; ECHO_HEADER_LEN; at-bound and one-past test
+2026-12-12	498	965f7549	5	error-paths+architecture	worth-fixing	demonstrated	fixed	ff4e975d	udp-bind's in-use check includes the lookups' ports; spec says so
+2026-12-12	498	965f7549	6	tests	worth-fixing	demonstrated	fixed	ff4e975d	write, datagram and echo bounds at and one past; review's mutations and >= each fail
+2026-12-12	498	965f7549	7	tests	worth-fixing	demonstrated	fixed	ff4e975d	second listener refused ADDR_IN_USE; guard false fails
+2026-12-12	498	965f7549	8	tests	worth-fixing	demonstrated	fixed	ff4e975d	five guards each held by a test: closing ports, lookup ports, nic_gone closing and resolver, room
+2026-12-12	498	965f7549	9	tests	worth-fixing	demonstrated	fixed	ff4e975d	busy and clone take_if each held; review's mutations fail
+2026-12-12	498	965f7549	10	tests	worth-fixing	demonstrated	fixed	ff4e975d	eleven resolver tests; ttl 0 needed a full cache and nic_gone the same server to bite
+2026-12-12	498	965f7549	11	tests	worth-fixing	demonstrated	fixed	ff4e975d	libnet 5 to 14 tests; PeerClosed arm unreached before (send refused first), now held
+2026-12-12	498	965f7549	12	logic	optional	demonstrated	fixed	ff4e975d	an alias to an invalid name ends NotFound at once
+2026-12-12	498	965f7549	13	logic	optional	demonstrated	fixed	ff4e975d	xtask counts each image's servers and DERIVED against MAX_ROUTES read from source; hand count gone
+2026-12-12	498	965f7549	14	logic	optional	demonstrated	fixed	ff4e975d	Launcher's doc restored, Handed.services documented; branch diff swept, no other
+2026-12-12	498	965f7549	15	logic+error-paths	optional	unverified	fixed	ff4e975d	libnet write takes a deadline, held like a read; connect checks Ctrl-C between 200 ms writes; host-tested, stuck send not booted
+2026-12-12	498	965f7549	16	logic+architecture	optional	unverified	fixed	ff4e975d	spec: a net-listen view reaches session-endpoint and gains nothing; no code change
+2026-12-12	498	965f7549	17	error-paths	optional	demonstrated	fixed	ff4e975d	libnet holds a request a slot with its reply; another in the slot waits it out and drops it
+2026-12-12	498	965f7549	18	error-paths	optional	demonstrated	fixed	ff4e975d	an echo of another number is its own; same change as 17
+2026-12-12	498	965f7549	19	tests	optional	demonstrated	fixed	ff4e975d	malformed SetOption, Accept on a connection, Recv without peer; review's parse_option mutation equivalent, another used
+2026-12-12	498	965f7549	20	tests	optional	unverified	fixed	ff4e975d	chain order is data (handoff::SERIAL, DESKTOP), test reads both supervisors' receives from source
+2026-12-12	498	965f7549	21	tests	optional	unverified	refuted		banner follows the listener's Ready, which only netstack sends; boot with the grant at a wrong base fails step (d)
+2026-12-12	498	965f7549	22	rules-and-docs	optional	demonstrated	fixed	ff4e975d	Depth 11
+2026-12-12	498	965f7549	23	rules-and-docs	optional	demonstrated	fixed	ff4e975d	future tense gone; libnet in the layering
+2026-12-12	498	965f7549	24	architecture	optional	demonstrated	fixed	ff4e975d	LOOKUP_SUFFIX_MAX in kernel libkern/resolve_op.rs and libkern::abi, held by abi-sync-check (missing and drifted each fail)
+2026-12-12	498	965f7549	25	architecture	optional	demonstrated	fixed	ff4e975d	spec: version stays 1 until stabilisation; the rules apply after
