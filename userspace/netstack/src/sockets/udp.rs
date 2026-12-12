@@ -9,7 +9,7 @@ use smoltcp::socket::udp;
 use smoltcp::wire::{IpAddress, IpEndpoint};
 
 use super::{Answer, Nics, Refusal, Slot, Then, endpoint, set};
-use crate::MAX_NICS;
+use crate::MAX_INTERFACES;
 use crate::route;
 
 const BUFFER: usize = 16 * 1024;
@@ -23,18 +23,19 @@ fn socket() -> udp::Socket<'static> {
 pub(super) struct Udp {
     pub(super) port: u16,
     pub(super) peer: Option<IpEndpoint>,
-    handles: [Option<SocketHandle>; MAX_NICS],
+    pub(super) on: super::On,
+    handles: [Option<SocketHandle>; MAX_INTERFACES],
 }
 
 impl Udp {
-    pub(super) fn new(port: u16, peer: Option<IpEndpoint>) -> Udp {
-        Udp { port, peer, handles: [None; MAX_NICS] }
+    pub(super) fn new(port: u16, peer: Option<IpEndpoint>, on: super::On) -> Udp {
+        Udp { port, peer, on, handles: [None; MAX_INTERFACES] }
     }
 
-    /// Bind on each interface that has none yet.
+    /// Bind on each interface it is on that has none yet.
     pub(super) fn upkeep(&mut self, nics: Nics<'_, '_>) {
         for (i, handle) in self.handles.iter_mut().enumerate() {
-            let Some(sockets) = set(nics, i).filter(|_| handle.is_none()) else { continue };
+            let Some(sockets) = set(nics, i).filter(|_| handle.is_none() && self.on.has(i)) else { continue };
             let mut s = socket();
             if s.bind(self.port).is_ok() {
                 *handle = Some(sockets.add(s));
@@ -79,7 +80,7 @@ impl Udp {
     /// buffer, sent once the answer is; `UNREACHABLE` when no interface reaches `to`.
     pub(super) fn send(&mut self, to: IpEndpoint, len: usize, nics: Nics<'_, '_>) -> Option<(Answer, Then)> {
         let IpAddress::Ipv4(addr) = to.addr;
-        let Some(i) = route::choose(nics, addr) else {
+        let Some(i) = route::choose(nics, addr).filter(|&i| self.on.has(i)) else {
             return Some((Answer::Refused(Refusal::UNREACHABLE), Then::Answered(Slot::Write)));
         };
         let s = set(nics, i)?.get_mut::<udp::Socket>(self.handles[i]?);

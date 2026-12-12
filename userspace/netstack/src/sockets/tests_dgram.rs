@@ -54,8 +54,8 @@ fn a_socket_with_a_default_peer_sends_to_it_and_hears_only_it() {
 fn a_datagram_received_is_taken_only_once_its_reply_is_sent_with_its_sender() {
     let mut w = Wire::new(4);
     let theirs = bind(&mut w, 99);
-    let chan = ready(&mut w, Asked::UdpBind(5000));
-    assert_eq!(w.open(Asked::UdpBind(5000)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
+    let chan = ready(&mut w, Asked::UdpBind(None, 5000));
+    assert_eq!(w.open(Asked::UdpBind(None, 5000)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
     let to = IpEndpoint::new(IpAddress::Ipv4(OURS), 5000);
     peer(&mut w, theirs).send_slice(b"one", to).unwrap();
     peer(&mut w, theirs).send_slice(b"two", to).unwrap();

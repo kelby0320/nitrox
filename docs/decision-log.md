@@ -40422,3 +40422,22 @@ The review of the PR building Part C ([`rsproto-net-ops.md`](spec/rsproto-net-op
 - **netstack reads name servers from `/system/network.toml`**, asked before every lease's: the
   test image's names the gate's server, so `std`'s lookups are booted as any program's, and a
   machine whose lease names none can be given one.
+
+## 2026-12-12 — Phase 8 Part D.1 built: loopback, a listener's address, named name servers
+
+[`rsproto-net-ops.md`](spec/rsproto-net-ops.md), [`network-toml-schema.md`](spec/network-toml-schema.md),
+[`networking.md`](architecture/networking.md) §7. What the detail left to the build:
+- **The loopback is a `Nic` with no DHCP client**, whose `Port` hands back each frame smoltcp
+  sends (`Port::loop_back`), after any not yet read, so it drops nothing. It is the sockets' fifth
+  interface, after the four NICs', and every per-interface table grew by one; the binary polls it
+  each pass, and its deadline is in the loop's. No change to smoltcp, which runs its own example
+  this way.
+- **`127/8` is the loopback's alone in `route::choose`**: never a NIC's, by its subnet or a default
+  route, even with no loopback to give it to.
+- **A listener or bound socket is `On` every interface, or the one holding its address**, and two
+  on one port are refused where their interfaces meet. A UDP socket on one interface sends from it
+  alone, else `UNREACHABLE`.
+- **`network.toml` is staged in a release image too**, naming no server: `check-images` lets a test
+  root differ from a release root in a file, but not hold one a release root lacks, and a file a
+  person can read and edit is better than none. Its servers are `[[dns]]` entries, an `address` and
+  a `port`, as `libinittoml`'s reader takes tables and not arrays of strings.

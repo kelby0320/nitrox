@@ -353,3 +353,25 @@ fn only_an_acknowledgement_of_its_own_request_moves_a_leases_end() {
     read(&mut nic, None, &two, 61_005);
     assert_eq!(ends(&nic), Some(Instant::from_millis(61_005) + Duration::from_secs(300)), "the last read");
 }
+
+#[test]
+fn the_loopback_is_leased_127_0_0_1_slash_8_and_asks_to_be_polled_while_frames_wait() {
+    let now = Instant::from_secs(1);
+    let mut lo = Nic::loopback(5, now);
+    let lease = lo.lease().cloned().unwrap();
+    assert_eq!(
+        (lease.address, lease.router, lease.dns.len()),
+        (Ipv4Cidr::new(Ipv4Address::new(127, 0, 0, 1), 8), None, 0)
+    );
+    assert_eq!(lo.poll_at(now), None, "nothing to send");
+    let mut stage = Stage::new();
+    stage.push(60, |f| f.fill(0));
+    let bytes = stage.bytes().to_vec();
+    lo.port.load(bytes.len(), |b| {
+        b.copy_from_slice(&bytes);
+        true
+    });
+    assert_eq!(lo.poll_at(now), Some(now), "a frame not yet read");
+    lo.poll(now, &mut Vec::new());
+    assert!(lo.port.drained());
+}

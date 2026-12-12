@@ -19,6 +19,7 @@ pub(crate) const STAGED_SPECS: &[(&str, u8, &str)] = &[
     ("service-toml-schema.md", 5, "services.toml"),
     ("theme-toml-schema.md", 5, "theme.toml"),
     ("views-toml-schema.md", 5, "views.toml"),
+    ("network-toml-schema.md", 5, "network.toml"),
     ("desktop-entry.md", 5, "desktop-entry"),
     ("typed-stream-format.md", 5, "typed-stream"),
     ("program-notes.md", 5, "program-notes"),

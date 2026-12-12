@@ -1,7 +1,7 @@
 //! **Sockets on the root's endpoint** (`rsproto-net-ops.md`), against what `test-qemu` serves on the
 //! host through QEMU's first network: a connection carrying 256 KiB to an echo server and back, a
 //! listener the host connects to when asked on the serial line, a port nothing listens on, and the
-//! cap.
+//! cap; and the loopback, and a name through the server `/system/network.toml` names.
 
 use super::words::within;
 use super::*;
@@ -59,7 +59,49 @@ pub(super) fn sockets_test(root: Root<'_>) -> bool {
         b"a second session endpoint is refused WouldBlock: service-mgr derived the one there is again after the restart",
         derived_again(root),
     );
-    echoed & listened & refused & capped & named & derived
+    let looped = say(
+        b"over loopback: a listener on 127.0.0.1 at a port it picks, a line each way, and a ping answered",
+        loopback(root),
+    );
+    let found = libnet::lookup(root, ROOT, "gate.nitrox.test", None).map(|a| a.into_iter().map(|a| a.0).collect());
+    let found = say(
+        b"a name through the server /system/network.toml names, not dns-via",
+        found == Ok(alloc::vec![[10, 0, 2, 99]]),
+    );
+    echoed & listened & refused & capped & named & derived & looped & found
+}
+
+/// `want` read from `s`, whole.
+fn read_back(s: &mut Socket, want: &[u8]) -> bool {
+    let mut got = Vec::new();
+    let mut buf = [0u8; 64];
+    while got.len() < want.len() {
+        match s.read(&mut buf, within(5_000)) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+        }
+    }
+    got == want
+}
+
+/// **A listener on `127.0.0.1`**, port 0 so the server picks, connected to there, a line each way;
+/// and `127.0.0.1` pinged, which the loopback answers itself.
+fn loopback(root: Root<'_>) -> bool {
+    let Ok((mut listener, at)) = Socket::open(root, &path("tcp-listen/127.0.0.1:0"), within(5_000)) else {
+        return false;
+    };
+    let dial = path(&alloc::format!("tcp/127.0.0.1:{}", at.local.port));
+    let (Ok((mut conn, _)), Ok((mut accepted, addrs))) =
+        (Socket::open(root, &dial, within(5_000)), listener.accept(within(5_000)))
+    else {
+        return false;
+    };
+    let ends = at.local.addr == [127, 0, 0, 1] && addrs.peer.addr == [127, 0, 0, 1];
+    let there = conn.write_all(b"over loopback\n").is_ok() && read_back(&mut accepted, b"over loopback\n");
+    let back = accepted.write_all(b"and back\n").is_ok() && read_back(&mut conn, b"and back\n");
+    let pinged = Socket::open(root, &path("ping/127.0.0.1"), within(5_000))
+        .is_ok_and(|(mut p, _)| p.echo(1, b"lo", within(5_000)).is_ok());
+    ends && there && back && pinged
 }
 
 /// **One session endpoint at a time**, and `service-mgr` holds it: so a restarted server it did not

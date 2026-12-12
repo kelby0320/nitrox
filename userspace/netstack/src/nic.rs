@@ -1,5 +1,6 @@
 //! **One NIC, an interface of its own**: its port, its smoltcp `Interface` and sockets, its DHCP
-//! client, and the lease that client holds.
+//! client, and the lease that client holds. **The loopback is one too**, at `127.0.0.1/8`, its port
+//! handing back what it sends, with no DHCP client.
 
 use alloc::vec::Vec;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
@@ -67,7 +68,8 @@ pub struct Nic {
     pub port: Port,
     iface: Interface,
     sockets: SocketSet<'static>,
-    dhcp: SocketHandle,
+    /// `None` for the loopback.
+    dhcp: Option<SocketHandle>,
     state: State,
     lease: Option<Lease>,
     /// The lease time the last acknowledgement to this NIC gave, and when it was read: smoltcp
@@ -87,8 +89,22 @@ impl Nic {
         config.random_seed = seed;
         let iface = Interface::new(config, &mut port, now);
         let mut sockets = SocketSet::new(Vec::new());
-        let dhcp = sockets.add(dhcpv4::Socket::new());
+        let dhcp = Some(sockets.add(dhcpv4::Socket::new()));
         Nic { port, iface, sockets, dhcp, state, lease: None, acked: None, requested: None }
+    }
+
+    /// **The loopback**, at `127.0.0.1/8` with no router and no DHCP client: what it sends, it
+    /// reads.
+    pub fn loopback(seed: u64, now: Instant) -> Nic {
+        let state = State { mac: LOOPBACK_MAC, link: true, full_duplex: true, mbits: 0, changes: 0 };
+        let mut port = Port::new();
+        let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(state.mac)));
+        config.random_seed = seed;
+        let iface = Interface::new(config, &mut port, now);
+        let sockets = SocketSet::new(Vec::new());
+        let mut nic = Nic { port, iface, sockets, dhcp: None, state, lease: None, acked: None, requested: None };
+        nic.apply(Ipv4Cidr::new(Ipv4Address::new(127, 0, 0, 1), 8), None, &[], &mut Vec::new());
+        nic
     }
 
     /// Its state, as the NIC last said.
@@ -119,6 +135,7 @@ impl Nic {
     /// DHCP client's news applied. A link down polls nothing, and its frames are dropped so the
     /// next read, which brings the link back, is armed.
     pub fn poll(&mut self, now: Instant, news: &mut Vec<News>) {
+        let Some(dhcp) = self.dhcp else { return self.poll_looped(now) };
         if let Some(s) = self.port.take_state() {
             self.set_state(s, news);
         }
@@ -129,7 +146,7 @@ impl Nic {
         self.read_acks(now);
         self.iface.poll(now, &mut self.port, &mut self.sockets);
         self.note_requests();
-        let event = match self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).poll() {
+        let event = match self.sockets.get_mut::<dhcpv4::Socket>(dhcp).poll() {
             Some(dhcpv4::Event::Configured(c)) => Some((c.address, c.router, c.dns_servers.clone())),
             Some(dhcpv4::Event::Deconfigured) => None,
             None => return self.renewed(),
@@ -140,8 +157,24 @@ impl Nic {
         }
     }
 
-    /// When it must be polled next, `None` while its link is down.
+    /// **The loopback's pass**: what smoltcp sends read back, until it sends nothing more or
+    /// [`LOOP_ROUNDS`] end it, the rest left for the next.
+    fn poll_looped(&mut self, now: Instant) {
+        for _ in 0..LOOP_ROUNDS {
+            self.iface.poll(now, &mut self.port, &mut self.sockets);
+            if self.port.stage().bytes().is_empty() && self.port.drained() {
+                return;
+            }
+            self.port.loop_back();
+        }
+    }
+
+    /// When it must be polled next, `None` while its link is down; at once for the loopback with
+    /// frames still to read.
     pub fn poll_at(&mut self, now: Instant) -> Option<Instant> {
+        if self.dhcp.is_none() && !self.port.drained() {
+            return Some(now);
+        }
         self.state.link.then(|| self.iface.poll_at(now, &self.sockets)).flatten()
     }
 
@@ -153,9 +186,11 @@ impl Nic {
         if s.link != was.link || bounced {
             news.push(News::Link(s));
         }
-        if bounced || !s.link {
+        if (bounced || !s.link)
+            && let Some(dhcp) = self.dhcp
+        {
             self.drop_lease(news);
-            self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).reset();
+            self.sockets.get_mut::<dhcpv4::Socket>(dhcp).reset();
         }
     }
 
@@ -235,6 +270,11 @@ impl Nic {
         }
     }
 }
+
+/// The loopback's MAC: locally administered, and no NIC's.
+const LOOPBACK_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 0];
+/// The loopback's rounds of sending and reading in one pass: a handshake and its first bytes.
+const LOOP_ROUNDS: usize = 8;
 
 /// Unicast as smoltcp has it: not broadcast, multicast or unspecified.
 fn unicast(a: Ipv4Address) -> bool {

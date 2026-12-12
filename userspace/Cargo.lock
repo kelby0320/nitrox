@@ -465,7 +465,9 @@ dependencies = [
 name = "netstack"
 version = "0.1.0"
 dependencies = [
+ "libfs",
  "libheap",
+ "libinittoml",
  "libkern",
  "libos",
  "librsproto",

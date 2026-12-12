@@ -481,11 +481,22 @@ fn a_port_a_lookup_holds_is_not_bound() {
     w.resolve(1, ASKED).unwrap();
     run(&mut w, dns, 1, |_| None);
     let held = w.sockets.names.ports().next().unwrap();
-    assert_eq!(w.open(Asked::UdpBind(held)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
-    assert!(w.open(Asked::UdpBind(held ^ 1)).is_ok());
+    assert_eq!(w.open(Asked::UdpBind(None, held)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
+    assert!(w.open(Asked::UdpBind(None, held ^ 1)).is_ok());
     w.sockets.ports = crate::route::Ports::new(7);
     let chan = w.open(Asked::Udp(None)).unwrap();
     let Answer::Body(b) = w.until(chan, OP_NET_OUTCOME, 1, 10).unwrap().answer else { panic!() };
     let port = librsproto::net::parse_addresses(&b).unwrap().0.port;
     assert_ne!(port, held, "an ephemeral port passes over a lookup's");
+}
+
+#[test]
+fn a_server_the_machine_names_is_asked_before_the_leases() {
+    let mut w = Wire::new(2);
+    let dns = server(&mut w);
+    w.sockets.name_servers(std::vec![IpEndpoint::new(IpAddress::Ipv4(PEER_TOO), 53)]);
+    w.resolve(1, ASKED).unwrap();
+    let (asked, _) = run(&mut w, dns, 5, |_| None);
+    let to: Vec<IpAddress> = asked.iter().map(|a| a.1).collect();
+    assert_eq!(to, [PEER_TOO, PEER, PEER_TOO].map(IpAddress::Ipv4), "the named, then the lease's, in turn");
 }

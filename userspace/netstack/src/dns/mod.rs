@@ -90,17 +90,19 @@ struct Ask {
 pub struct Resolver {
     asks: Vec<Ask>,
     cache: Vec<Cached>,
+    /// The servers the machine names, asked before any lease's.
+    named: Vec<IpEndpoint>,
 }
 
 fn set<'a>(nics: &'a mut [Option<&mut Nic>], i: usize) -> Option<&'a mut SocketSet<'static>> {
     Some(nics.get_mut(i)?.as_deref_mut()?.parts().1)
 }
 
-/// The DNS servers of every lease, in the NICs' order, each once.
-fn servers(nics: &[Option<&mut Nic>]) -> Vec<IpEndpoint> {
+/// The servers `named`, then the DNS servers of every lease, in the NICs' order, each once.
+fn servers(named: &[IpEndpoint], nics: &[Option<&mut Nic>]) -> Vec<IpEndpoint> {
+    let leased = nics.iter().flatten().filter_map(|n| n.lease()).flat_map(|l| l.dns.iter());
     let mut out: Vec<IpEndpoint> = Vec::new();
-    for dns in nics.iter().flatten().filter_map(|n| n.lease()).flat_map(|l| l.dns.iter()) {
-        let e = IpEndpoint::new(IpAddress::Ipv4(*dns), 53);
+    for e in named.iter().copied().chain(leased.map(|dns| IpEndpoint::new(IpAddress::Ipv4(*dns), 53))) {
         if !out.contains(&e) {
             out.push(e);
         }
@@ -113,6 +115,11 @@ fn rows(name: &str, addresses: &[Ipv4Addr], ttl: u32) -> Vec<u8> {
 }
 
 impl Resolver {
+    /// **The servers the machine names**, asked before every lease's.
+    pub fn name(&mut self, servers: Vec<IpEndpoint>) {
+        self.named = servers;
+    }
+
     /// The ports its sockets hold.
     pub fn ports(&self) -> impl Iterator<Item = u16> + '_ {
         self.asks.iter().filter_map(|a| a.via.as_ref().map(Via::port))
@@ -142,7 +149,7 @@ impl Resolver {
         if self.asks.len() >= HELD_MAX {
             return Err(KError::WouldBlock);
         }
-        let servers = server.map_or_else(|| servers(nics), |s| vec![s]);
+        let servers = server.map_or_else(|| servers(&self.named, nics), |s| vec![s]);
         if servers.is_empty() {
             return Err(KError::NotFound);
         }

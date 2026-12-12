@@ -107,13 +107,13 @@ fn an_address_no_interface_reaches_is_unreachable_at_once() {
 #[test]
 fn the_cap_refuses_one_past_it_too_many_and_a_close_frees_a_slot() {
     let mut w = Wire::new(2);
-    let first = w.open(Asked::TcpListen(80)).unwrap();
-    w.open(Asked::TcpListen(81)).unwrap();
-    let past = w.open(Asked::TcpListen(82)).map(|_| ());
+    let first = w.open(Asked::TcpListen(None, 80)).unwrap();
+    w.open(Asked::TcpListen(None, 81)).unwrap();
+    let past = w.open(Asked::TcpListen(None, 82)).map(|_| ());
     assert_eq!(past, Err(Refusal { kerror: KError::WouldBlock, code: NET_ERR_TOO_MANY }));
     w.close(first);
-    assert!(w.open(Asked::TcpListen(82)).is_ok());
-    assert_eq!(w.open(Asked::TcpListen(81)).map(|_| ()), Err(Refusal::TOO_MANY), "the cap before the port");
+    assert!(w.open(Asked::TcpListen(None, 82)).is_ok());
+    assert_eq!(w.open(Asked::TcpListen(None, 81)).map(|_| ()), Err(Refusal::TOO_MANY), "the cap before the port");
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn a_clone_is_a_second_channel_to_the_same_connection() {
 #[test]
 fn a_listener_takes_more_connections_than_its_backlog_holds() {
     let mut w = Wire::new(8);
-    let listener = w.open(Asked::TcpListen(8080)).unwrap();
+    let listener = w.open(Asked::TcpListen(None, 8080)).unwrap();
     assert!(w.until(listener, OP_NET_OUTCOME, 1, 10).is_some());
     for k in 0..6u16 {
         let theirs = dial(&mut w, 8080, 40_000 + k);
@@ -241,7 +241,7 @@ fn a_listener_takes_more_connections_than_its_backlog_holds() {
 #[test]
 fn at_the_cap_an_accept_waits_for_a_slot() {
     let mut w = Wire::new(2);
-    let listener = w.open(Asked::TcpListen(8080)).unwrap();
+    let listener = w.open(Asked::TcpListen(None, 8080)).unwrap();
     dial(&mut w, 8080, 40_000);
     w.ask(listener, OP_NET_ACCEPT, 1, b"");
     let Answer::Channel { at, .. } = w.until(listener, OP_NET_ACCEPT, 20, 10).unwrap().answer else { panic!() };
@@ -299,9 +299,9 @@ fn a_write_past_its_bound_is_too_large_and_one_at_it_held() {
 #[test]
 fn a_second_listener_on_a_port_is_refused_in_use() {
     let mut w = Wire::new(4);
-    w.open(Asked::TcpListen(8080)).unwrap();
-    assert_eq!(w.open(Asked::TcpListen(8080)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
-    assert!(w.open(Asked::TcpListen(8081)).is_ok());
+    w.open(Asked::TcpListen(None, 8080)).unwrap();
+    assert_eq!(w.open(Asked::TcpListen(None, 8080)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
+    assert!(w.open(Asked::TcpListen(None, 8081)).is_ok());
 }
 
 #[test]

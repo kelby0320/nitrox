@@ -4,7 +4,8 @@
 our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP lease on each
 (Parts B.2 and B.3, 2026-12-10), sockets, a channel each, with `libnet` (Part C.1, 2026-12-11),
 names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `net-listen` grant and
-four commands (C.3, 2026-12-11); `std::net` (D) and HTTPS (E) are not built.** What exists is a
+four commands (C.3, 2026-12-11), and the loopback, a listener's address and named DNS servers (D.1,
+2026-12-12); `std::net` (D.2, D.3) and HTTPS (E) are not built.** What exists is a
 machine that takes an address on every network it is plugged into, and whose sessions resolve
 names, connect, send datagrams and ping over one, and listen through a grant. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
@@ -158,9 +159,16 @@ answer, host-tested against a peer's smoltcp interface; the binary moves the byt
   socket one bound on each.
 - **A closed connection** sends its FIN after what it queued, and is aborted after 10 s; a NIC that
   departs resets what was on it.
+- **The loopback is an interface too**, at `127.0.0.1/8`, the sockets' fifth after the four NICs':
+  a `Nic` with no node and no DHCP client, whose port hands back each frame smoltcp sends
+  (`Port::loop_back`), polled each pass. `127/8` is its alone, never a NIC's, by a subnet or a
+  default route. A listener or a bound UDP socket may name an address, `tcp-listen/127.0.0.1:0`,
+  and is then on the interface holding it alone; port 0 is a port the server picks. A session
+  listens on loopback no more than anywhere, as its ports are every session's.
 
 **A name is a path too**: `dns/<name>.tsm` is a TSM1 table of its addresses, held while
-`netstack::dns` resolves it, by the lease's servers in turn, three tries a try every 2 s and at
+`netstack::dns` resolves it, by the servers `/system/network.toml` names
+([`network-toml-schema.md`](../spec/network-toml-schema.md)) and then the leases', in turn, three tries a try every 2 s and at
 most 6 s, a server that fails at once asked no sooner than one that is silent, over TCP when an
 answer is cut short, its aliases followed, and kept in a cache of 64 by TTL; `dns-via/…` asks one
 server, past the cache. Its queries are built here and parsed by smoltcp's DNS wire types

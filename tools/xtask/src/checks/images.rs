@@ -248,6 +248,7 @@ const IMAGE_DIVERGENCE_ALLOWED: &[&str] = &["etc/init.toml"];
 /// beside the test package's store directory, which only a test root has. Store paths are
 /// compared with their hash taken out ([`unhashed`]):
 /// - **the declarations**, with the test services in them;
+/// - **the network settings**, naming the gates' DNS server;
 /// - **the profile manifest**, which lists the test package — and the coreutils package by a
 ///   different hash, for the next reason;
 /// - **`nxterm`**, the one program built differently: a test-harness image's reports each
@@ -258,7 +259,7 @@ const IMAGE_DIVERGENCE_ALLOWED: &[&str] = &["etc/init.toml"];
 /// **Every other file on the two roots must be byte-identical**, including the system and
 /// coreutils packages: every program a release image runs.
 const ROOT_DIVERGENCE_ALLOWED: &[&str] =
-    &["system/services.toml", "system/profiles/system.toml", "store/coreutils-0.1.0/bin/nxterm"];
+    &["system/services.toml", "system/network.toml", "system/profiles/system.toml", "store/coreutils-0.1.0/bin/nxterm"];
 
 /// A root path with a store package's hash taken out: `store/<hash>-<name>-<version>/…` becomes
 /// `store/<name>-<version>/…`. A package with one differing file then compares file by file.
