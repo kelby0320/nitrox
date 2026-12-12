@@ -40441,3 +40441,28 @@ The review of the PR building Part C ([`rsproto-net-ops.md`](spec/rsproto-net-op
   root differ from a release root in a file, but not hold one a release root lacks, and a file a
   person can read and edit is better than none. Its servers are `[[dns]]` entries, an `address` and
   a `port`, as `libinittoml`'s reader takes tables and not arrays of strings.
+
+## 2026-12-12 — Phase 8 Parts D.2 and D.3 built: `libnet` for `std`, and `std::net`
+
+[`toolchain.md`](architecture/toolchain.md)'s `net` row; [`networking.md`](architecture/networking.md)
+§7. What the detail left to the build:
+- **The doorbell needed a leader.** As first written, a holder rung away let the ringer take the
+  socket and then rang back to resume, and two threads both waiting on the network handed it to and
+  fro with nothing between; and a reply kept for the thread not holding the socket woke no one, so a
+  reader could wait out a stuck writer with its bytes already kept. So one thread at a time waits on
+  the channel, the leader, and the others on a condition variable: a ring lets another thread ask
+  without waiting, the leader keeping the lead, and **a reply the leader keeps for another held
+  request ends its wait too**, `libnet::Error::KEPT` apart from a ring's `RUNG`, so it wakes them.
+  It wakes them for that and when it is done, never at a ring: a woken follower rings, and a leader
+  waking them at each ring handed the socket to and fro. A count of what they were told keeps one
+  from missing a wake between looking and waiting.
+- **No socket's lock is held through a `match` on what was asked with it**: as first booted, the
+  leader's guard, a temporary in the scrutinee, lived through the arm in which it waited for the
+  ringer to take the lock, and `std-net` hung; `test-qemu`'s later check then found its CPU busy.
+- **A deadline's end is `libnet::Error::LATE`**, `TimedOut` with a code of its own: a refusal
+  `TimedOut` from the server, an echo's, ends its request, and the handover must not wait on it again.
+- **A held `Write` is asked again only by bytes beginning with its own**, others refused
+  `OUTSTANDING` with nothing sent, tightening #498's rule, which took any bytes and gave the held
+  count of the first.
+- **`std` finds the stack by looking `interfaces.tsm` up** under `/dev/net`, then `/svc/net`, once.
+- **`std-process` checks `net` no more**: `std-net` does, beside it.

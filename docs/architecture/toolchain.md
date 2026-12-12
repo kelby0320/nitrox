@@ -9,7 +9,7 @@ wait in the kernel, and `Instant` reads the monotonic clock. Since 2026-12-04 (P
 has files and directories, stdin, the working directory, the wall clock and random bytes, and since
 2026-12-04 (Part D.6) it starts children and waits on them, as the shell starts stages. Since
 2026-12-07 (Part F) it builds ripgrep 16.0.0, one dependency patched, which every image carries as
-`/bin/rg`.
+`/bin/rg`. Since 2026-12-12 (Phase 8 Part D.3) it has `std::net`, over `netstack`.
 
 ## What builds what
 
@@ -36,8 +36,8 @@ programs build on the pinned nightly with its `rust-src` library patched.
 - **`tools/std/`** holds the patch. Under `patches/` is one `git diff` per change against the pinned
   nightly's `library/`, applied in order of name. Under `library/` are new files, copied whole over
   the library after the diffs: the platform layer (below).
-- **`std` depends on six of our crates**, `libkern`, `libheap`, `libos`, `librsproto`, `libfs` and
-  `libstream`, each built with its `rustc-dep-of-std` feature. The assembly copies them from `userspace/` into
+- **`std` depends on seven of our crates**, `libkern`, `libheap`, `libos`, `librsproto`, `libfs`,
+  `libstream` and `libnet`, each built with its `rustc-dep-of-std` feature. The assembly copies them from `userspace/` into
   the library's `nitrox/`, where the patched manifest names them, and `std`'s build resolves them
   with no change to its lockfile (`userspace/CLAUDE.md`, *What `std` stands on*).
 - **`cargo xtask toolchain`** assembles `tools/build-cache/toolchain/`, checks it, and links it
@@ -54,7 +54,7 @@ programs build on the pinned nightly with its `rust-src` library patched.
     with `GIT_CEILING_DIRECTORIES` so it finds none; the files are the proof. A patch with no
     `diff --git` header names no file, and is refused.
   - **A stamp of what it is made from**: the channel, the stock toolchain's installed components,
-    `toolchain.rs` itself, every file in `tools/std/`, and the six crates'. A run with none changed
+    `toolchain.rs` itself, every file in `tools/std/`, and the seven crates'. A run with none changed
     does nothing more than check and link. An assembly is built beside the last and swapped in by renames, so
     `toolchain` is always one whole assembly, or for an instant none; what a killed run left is
     cleared first.
@@ -103,9 +103,9 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `process` | `process/nitrox.rs`: a child spawned by path, or by name through its `PATH`, or ours if it has none, with a copy of its parent's namespace (`TODO(std-narrower-namespace)`), and its arguments, environment, streams and, when it inherits a stdin its parent reads from the terminal, a sibling terminal if the terminal gives one, in a setup message checked before it starts (`ArgumentListTooLong` past one), as the shell starts a stage. Its working directory is `current_dir`'s, else its `PWD`, else ours. Its environment is `std`'s strings, a variable unchanged keeping the type it came with and one `std` cannot read passed on unless removed (`libstream::setup::environment_record`). `kill` asks it to stop, as no process is stopped from outside; a program asked to stop, faulting or aborting asks its children too. A stream the program could not keep a second handle to is refused to one | its handle's stat says its pid; the runtime thread keeps each `ChildExited` by pid for the `Child` that waits, without allocating, and each child's handle (`pal/nitrox/children.rs`); `process::id` is `/proc/self/status`'s, or `0` where the namespace binds none |
 | `io::is_terminal` | `io/is_terminal/nitrox.rs` | the setup message, kept at the start, so the question never waits on a read: stdin when it reads the terminal, stdout when the shell shows it; stderr and a file never |
 | `exit` | `libos::exit` | `std::process::exit`, and `main`'s return |
+| `net` | `net/connection/nitrox.rs`: `TcpStream`, `TcpListener`, `UdpSocket` and `lookup_host` over `netstack`'s protocol, by `libnet`; the stack found at `/dev/net` where the namespace binds it, else `/svc/net`. Timeouts end a wait `TimedOut`, and nonblocking is a wait that ends at once, `WouldBlock`; a listener binds an address, port 0 the stack's pick; `shutdown(Read)` is the program's own; a connected UDP socket's peer is `std`'s, others' datagrams dropped. **A socket two threads share is handed over on a doorbell**: one thread waits on its channel, rung to let another ask without waiting, and the others on a condition variable it wakes when their reply is kept. IPv6, `ttl`, `linger`, `keepalive` and multicast are `Unsupported` ([`networking.md`](networking.md)) | `libnet::Socket` |
 
-Every other module takes `std`'s catch-all, `unsupported`: `net` answers `Unsupported` until Phase
-8. A futex wait whose deadline cannot be read times
+Every other module takes `std`'s catch-all, `unsupported`, `hostname` among them. A futex wait whose deadline cannot be read times
 out; one the kernel refuses reads as a wake, so the lock looks at its word again.
 
 ### A program's start
@@ -156,7 +156,7 @@ It also requires the `stdio: bytes` note of each. **Without an entry, lld keeps 
 program with no `_start` linked to an empty image, `std` and its crates collected away.
 
 **The test ports**, `std-hello`, `std-panic`, `std-overflow`, `std-stop`, `std-threads`, `std-files`,
-`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child` and `std-process`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
+`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process` and `std-net`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
 ports` first. boot-probe runs each as a stage (`std_programs.rs`): `std-hello` prints its arguments,
 its environment and a thread-local starting at 100, then returns 72 from `main`; `std-panic` says
 why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs into its stack's guard and
@@ -184,12 +184,20 @@ differently each time.
 stdin and reads its stdout and stderr, passes it an environment and a directory, lets it inherit
 its stdout, waits on two at once from two threads, the one that ends first waited on second, and
 starts one that crashes, one asked to stop, one that prints its pid and one writing into a pipe of
-its own; `net` answers `Unsupported`. It starts one with its environment cleared, one with `PWD`
+its own. It starts one with its environment cleared, one with `PWD`
 removed, and one whose setup would not fit. Run again, it gives a child a terminal of its own and
 then runs one the terminal refuses; is asked to stop while waiting on a child that holds its stdout,
 which must close; holds its allocator while a child ends and then faults, and must end crashed; and
 is handed a stderr it cannot duplicate, which a child must be refused. The terminal `std-stdin`
 reads sends each answer after the last one's again, which a read must not take.
+
+`std-net` looks `gate.nitrox.test` up through the server the test image's `network.toml` names,
+and a name it has not; connects to the host's echo server, a line there and back, a read timed out
+and one that would block, and its end after ours; is refused a port nothing listens on; listens on
+`127.0.0.1:0` and is connected to from a thread, a line each way; **reads on one thread with no
+timeout while another writes what the peer waits for before it answers**, which a socket held by
+one lock would wait on for good; reads through a clone; sends, peeks and receives UDP over
+loopback, a connected socket's stray dropped; and is refused IPv6.
 
 ### ripgrep
 

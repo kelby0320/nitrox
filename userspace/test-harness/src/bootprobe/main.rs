@@ -228,7 +228,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & registry_test(root)
         & past_two_tib_test(root)
         & devices_test(root)
-        & net::net_test(root)
+        & net::net_test(root, notify.as_ref())
         & storage_test(root)
         & storage_mount_test(root)
         & io_counters_test(root)

@@ -58,6 +58,8 @@ pub struct Error {
 impl Error {
     /// **A wait the doorbell ended**, the request still held: not the server's, and no `NET_ERR_*`.
     pub const RUNG: Error = Error { kerror: KError::WouldBlock, code: u32::MAX };
+    /// **A wait a reply for another held request ended**, kept for it, this request still held.
+    pub const KEPT: Error = Error { kerror: KError::WouldBlock, code: u32::MAX - 2 };
     /// **A wait a deadline ended**, the request still held: `TimedOut`, as the server's own refusal
     /// is, but told apart from it.
     pub const LATE: Error = Error { kerror: KError::TimedOut, code: u32::MAX - 1 };
@@ -79,6 +81,7 @@ impl Error {
             (NET_ERR_SHUT_DOWN, _) => "the socket's writing half is shut down",
             (NET_ERR_MALFORMED, _) => "a malformed request",
             (u32::MAX, _) => "handed to another thread",
+            (c, _) if c == Error::KEPT.code => "a reply kept for another thread",
             (_, KError::TimedOut) => "timed out",
             (_, KError::NotFound) => "not found",
             (_, KError::PeerClosed) => "the socket has closed",
@@ -108,6 +111,8 @@ enum Waited {
     Late,
     /// The doorbell rang.
     Rung,
+    /// A reply for another held request was kept.
+    Kept,
 }
 
 impl Waited {
@@ -117,12 +122,13 @@ impl Waited {
             Waited::Refused(e) => Err(e),
             Waited::Late => Err(Error::LATE),
             Waited::Rung => Err(Error::RUNG),
+            Waited::Kept => Err(Error::KEPT),
         }
     }
 
     /// Whether the request is still held at the server.
     fn held(&self) -> bool {
-        matches!(self, Waited::Late | Waited::Rung)
+        matches!(self, Waited::Late | Waited::Rung | Waited::Kept)
     }
 }
 
@@ -247,7 +253,7 @@ impl Socket {
 
     /// **The doorbell**: the receiving end of a channel another thread sends on when it wants
     /// this socket. A wait for a request the server may hold then ends at a ring, or when a reply
-    /// for another held request is kept, [`Error::RUNG`], the request still held; a request
+    /// for another held request is kept, [`Error::KEPT`], the request still held; a request
     /// answered at once is never cut short.
     pub fn set_bell(&mut self, bell: Handle<Channel, Only>) {
         self.bell = Some(bell);
@@ -272,7 +278,7 @@ impl Socket {
     /// skipped. `ringable` with a bell set, a ring ends the wait once no reply waits, and so does a
     /// reply kept for another held request, so the thread that asked it can be told.
     fn answer(&mut self, op: u16, id: u64, deadline: Deadline, ringable: bool) -> Waited {
-        let mut rung = false;
+        let (mut rung, mut kept) = (false, false);
         loop {
             let mut msg = Msg::new();
             match self.ch.recv(&mut msg) {
@@ -292,12 +298,15 @@ impl Socket {
                     }
                     if let Some(p) = self.pending.iter_mut().flatten().find(|p| (p.op, p.id) == (m.op, m.request_id)) {
                         p.reply = Some(waited);
-                        rung |= ringable && self.bell.is_some();
+                        kept |= ringable && self.bell.is_some();
                     }
                     continue;
                 }
                 Err(e) if e.code() == KError::PeerClosed => return Waited::Refused(Error::kernel(KError::PeerClosed)),
                 Err(_) => {}
+            }
+            if kept {
+                return Waited::Kept;
             }
             if rung {
                 return Waited::Rung;

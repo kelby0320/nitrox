@@ -5,7 +5,7 @@ our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP
 (Parts B.2 and B.3, 2026-12-10), sockets, a channel each, with `libnet` (Part C.1, 2026-12-11),
 names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `net-listen` grant and
 four commands (C.3, 2026-12-11), and the loopback, a listener's address and named DNS servers (D.1,
-2026-12-12); `std::net` (D.2, D.3) and HTTPS (E) are not built.** What exists is a
+2026-12-12), and `std::net` over it all (D.2 and D.3, 2026-12-12); HTTPS (E) is not built.** What exists is a
 machine that takes an address on every network it is plugged into, and whose sessions resolve
 names, connect, send datagrams and ping over one, and listen through a grant. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
@@ -198,12 +198,23 @@ with its own**, others refused `OUTSTANDING`, as no count could say what was sen
 a deadline, so `connect` notices Ctrl-C while a peer does not read. **A doorbell**
 (`Socket::set_bell`), the receiving end of a channel another thread rings, ends a wait for a
 request the server may hold, `Error::RUNG`, the request still held; so does a reply kept for
-another held request, so the thread that asked it can be told: how `std` hands one socket between
-threads. A request answered at once is never cut short, so none is sent twice. `peek` and
+another held request, `Error::KEPT`, so the thread that asked it can be told: how `std` hands one
+socket between threads. A deadline that ends a wait is `Error::LATE`, told apart from a `TimedOut`
+the server sends, which ends its request. A request answered at once is never cut short, so none is sent twice. `peek` and
 `peek_from` keep what they read for the next read, and a socket keeps the addresses its outcome or
 its `Accept` said. **It is the seventh crate `std` stands on**, with a `rustc-dep-of-std` feature. `lookup` reads a name's table, refusing a name
 past what the kernel passes a server, `TooLarge`, rather than leave the kernel to refuse it without
 saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::net`.
+
+**`std::net` is built on it** (`tools/std/library/std/src/sys/net/connection/nitrox.rs`,
+[`toolchain.md`](toolchain.md)'s `net` row): a `std` socket holds a `libnet::Socket`, and **one two
+threads share is handed between them on a doorbell**. One thread waits on the channel, the leader,
+and the others on a condition variable; a thread with a request to ask rings, asks without waiting,
+and follows, and the leader, keeping the lead, wakes the others when it keeps a reply for one of
+theirs, and when it is done; **only then**, as a woken follower rings the leader, and a leader that
+woke them at each ring would hand the socket to and fro. A count of what they were told keeps a
+follower from missing one between looking and waiting. So a read waiting with no timeout never holds
+back a write the peer is waiting for, nor a second write that needs the first's count.
 
 ## 8. What holds it
 
@@ -252,5 +263,8 @@ saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::
 
 ## 9. Not built
 
-- **`std::net`** (D) answers `Unsupported`, and **TLS** (E) is not there.
+- **TLS** (E) is not there.
+- **IPv6**, and `std`'s `ttl`, `linger`, `keepalive` and multicast, are `Unsupported`.
+- **A NIC's own address is not looped back**: a connection to it from the machine leaves by the
+  NIC, which no peer answers for it.
 - **More than four NICs**: a fifth is said and not driven.

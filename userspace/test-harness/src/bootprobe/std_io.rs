@@ -210,7 +210,29 @@ pub(super) fn std_process_test(root: Root<'_>, notify: Option<&Handle<Notify, On
         one asked to stop: exit status: 0\n\
         its pid is the one it reads, and not ours: true\n\
         through a pipe of ours: child exits 5 exit status: 5\n\
-        no such program: not found; net: unsupported\n";
+        no such program: not found\n";
+    judged(WHAT, &ran, want)
+}
+
+/// **`std::net` through `netstack`**: a name the test image's `network.toml` resolves, the host's
+/// echo server, a refused port, loopback, two threads on one stream, a clone, UDP, and what is not
+/// supported (`ports/std-net`).
+pub(super) fn std_net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+    const WHAT: &[u8] = b"std's sockets: looked up, connected, listened on, shared by threads, and datagrams";
+    let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
+    let env = env_of(&[("PWD", "/system")], &["/bin"]);
+    let Some(ran) = run_to_zero(root, notify, ("/bin/std-net", &["std-net"], &env), &Given::default()) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    let want: &[u8] = b"gate.nitrox.test is 10.0.2.99, and none.nitrox.test is not found\n\
+        the echo server: a line there and back, a read timed out and one that would block, and its end after ours\n\
+        a port nothing listens on: connection refused\n\
+        over loopback: a listener at a port it was given, a line each way, and each end's addresses\n\
+        two threads on one stream: a read waiting with no timeout, and a write the peer waits for\n\
+        a stream's clone reads what its peer writes\n\
+        UDP over loopback: sent, peeked, received from its sender, and a connected socket's stray dropped\n\
+        over loopback: a listener at a port it was given, a line each way, and each end's addresses\n\
+        nodelay set and read back; IPv6 unsupported\n";
     judged(WHAT, &ran, want)
 }
 

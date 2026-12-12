@@ -8,7 +8,8 @@ use crate::nic::{Lease, Nic};
 pub const EPHEMERAL: u16 = 49_152;
 
 /// The first leased interface whose subnet holds `dst`, else the first with a default route; **for
-/// `127/8`, the loopback alone**, as no NIC may send it.
+/// `127/8`, the loopback alone**, as no NIC may send it. A NIC's own address is not looped back
+/// (`TODO(net-own-address-loopback)`).
 pub fn choose(nics: &[Option<&mut Nic>], dst: Ipv4Addr) -> Option<usize> {
     choose_by(nics.iter().map(|n| n.as_ref().and_then(|n| n.lease())), dst)
 }

@@ -336,7 +336,7 @@ fn with_a_bell_a_reply_kept_for_another_held_request_ends_the_wait() {
     let write = requests(&ours)[0].1;
     let _ringer = bell(&mut s);
     reply(&ours, OP_NET_WRITE, write, 0, &count_of(4));
-    assert_eq!(s.read(&mut [0u8; 4], Deadline::NEVER), Err(Error::RUNG), "the write's reply came: its thread is told");
+    assert_eq!(s.read(&mut [0u8; 4], Deadline::NEVER), Err(Error::KEPT), "the write's reply came: its thread is told");
     assert_eq!(s.write(b"held", soon()), Ok(4), "kept for it");
     assert_eq!(requests(&ours).len(), 1, "a read asked, and nothing asked anew");
 }

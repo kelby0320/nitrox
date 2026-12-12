@@ -7,7 +7,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{ErrorKind, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{env, hint, io, net, thread, time};
+use std::{env, hint, io, thread, time};
 
 /// The system's allocator, which waits while `HELD` is set, as a heap's lock held by a thread that
 /// faulted would.
@@ -158,9 +158,7 @@ fn every_way() {
 
     let missing = Command::new("no-such-program").spawn().map(|_| ()).map_err(|e| e.kind());
     assert_eq!(missing, Err(ErrorKind::NotFound));
-    let net = net::TcpStream::connect("127.0.0.1:1").map(|_| ()).map_err(|e| e.kind());
-    assert_eq!(net, Err(ErrorKind::Unsupported));
-    println!("no such program: not found; net: unsupported");
+    println!("no such program: not found");
 }
 
 fn process_id() -> u32 {

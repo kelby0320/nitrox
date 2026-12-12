@@ -1,0 +1,27 @@
+diff --git a/std/Cargo.toml b/std/Cargo.toml
+index e48b19e..5fbecc7 100644
+--- a/std/Cargo.toml
++++ b/std/Cargo.toml
+@@ -112,6 +112,7 @@ libos = { path = "../nitrox/libos", features = ['rustc-dep-of-std'] }
+ librsproto = { path = "../nitrox/librsproto", features = ['rustc-dep-of-std', 'io'] }
+ libfs = { path = "../nitrox/libfs", features = ['rustc-dep-of-std'] }
+ libstream = { path = "../nitrox/libstream", features = ['rustc-dep-of-std', 'io'] }
++libnet = { path = "../nitrox/libnet", features = ['rustc-dep-of-std'] }
+ 
+ [features]
+ backtrace = [
+diff --git a/std/src/sys/net/connection/mod.rs b/std/src/sys/net/connection/mod.rs
+index 84b53fd..662f90a 100644
+--- a/std/src/sys/net/connection/mod.rs
++++ b/std/src/sys/net/connection/mod.rs
+@@ -29,6 +29,10 @@ cfg_select! {
+         mod uefi;
+         pub use uefi::*;
+     }
++    target_os = "nitrox" => {
++        mod nitrox;
++        pub use nitrox::*;
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::*;
