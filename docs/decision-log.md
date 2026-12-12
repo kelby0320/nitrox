@@ -40403,3 +40403,22 @@ The review of the PR building Part C ([`rsproto-net-ops.md`](spec/rsproto-net-op
 - **A view with `net-listen` reaches `session-endpoint`**, as it holds the whole endpoint; what it
   could mint reaches nothing that endpoint does not, so the spec says so rather than the server
   telling its callers apart.
+
+## 2026-12-12 — Phase 8 Part D detailed: `std::net`
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *Part D*. The maintainer's calls:
+- **A socket two threads share is handed over on a doorbell**, a channel pair of the program's
+  own: the thread holding the socket waits on its channel and the doorbell, and one that wants it
+  rings, takes it and gives it back, the holder's request still held at netstack and its reply kept.
+  So a read waiting with no timeout never holds a write back, with no netstack channel spent and
+  nothing polling. **Cloning a channel on contention was offered first and withdrawn**: a `Clone`
+  is asked on the socket's channel, which the blocked reader waits on, and that reader would take
+  the reply and drop it; making it work needs the wake the doorbell is.
+- **Loopback is built in Part D**: an interface at `127.0.0.1/8` over a device that hands its
+  frames back, and `127/8` never sent by a NIC, which today it is, by the default route. A listener
+  may name its address, so one on `127.0.0.1` is not reached from the network, and port 0 takes a
+  port the server picks. Listening on loopback stays the `net-listen` grant's, as a loopback port is
+  shared by every session.
+- **netstack reads name servers from `/system/network.toml`**, asked before every lease's: the
+  test image's names the gate's server, so `std`'s lookups are booted as any program's, and a
+  machine whose lease names none can be given one.

@@ -7,7 +7,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
 parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 to A.4 built
 2026-12-09 — Part A built; Part B detailed 2026-12-09, B.1 built 2026-12-10, B.2, B.3 and their
-gate built 2026-12-10 — Part B built; Part C detailed 2026-12-11.**
+gate built 2026-12-10 — Part B built; Part C detailed 2026-12-11, C.1 to C.3 built 2026-12-11 —
+Part C built; Part D detailed 2026-12-12.**
 
 ---
 
@@ -687,10 +688,140 @@ Each check is controlled against its mutation:
 
 ## Part D — `std::net`
 
-- **`net` joins our `std`**: `TcpStream`, `TcpListener`, `UdpSocket` and `lookup_host` over Part
-  C's protocol, with timeouts and `shutdown`. What Part C has no answer for is `Unsupported`.
-- **Gate**: a `std` test port, as Phase 7's areas have: it connects, echoes, listens, accepts and
-  looks up, each line matched, and it fails under its mutation.
+**Detailed 2026-12-12**, on `main` at #498's merge (`b07ffe41`). `std::net` over Part C's
+protocol, with a loopback interface and a name server the machine names. **The maintainer's calls:
+a socket two threads share is handed over on a doorbell; loopback is built in Part D; a netstack
+setting names DNS servers, which the test image points at the gate's.**
+
+### Where D starts
+
+Measured on `main` at `b07ffe41`:
+- **`net` takes `std`'s catch-all**, `unsupported`, and `std-process` checks that it does
+  (`ports/std-process/src/main.rs`, a connect to `127.0.0.1:1`).
+- **`std`'s `sys::net` is about sixty functions**: `TcpStream`, `TcpListener`, `UdpSocket` and
+  `lookup_host` (`connection/unsupported.rs` in the pinned toolchain's source). Motor OS's, a
+  userspace stack under a Rust OS, is the nearest kin, though over descriptors.
+- **`std` stands on six of our crates** (`CRATES` in `tools/xtask/src/toolchain.rs`, the manifest
+  in `0002-std-stands-on-nitrox-crates.diff`). `libnet` needs nothing outside them, but has no
+  `rustc-dep-of-std` feature. Our `std` holds the program's namespace in `pal/nitrox/start.rs`'s
+  `ROOT`.
+- **`libnet`'s `Socket` is one channel and `&mut self`**: one waiter at a time, a request a deadline
+  cut short held a slot each with its reply (#498). `std`'s sockets are `Sync`, and `&TcpStream` is
+  `Read` and `Write`.
+- **No loopback, and `127/8` leaves by the default route**: `path::host` refuses unspecified,
+  broadcast and multicast addresses but not loopback, and smoltcp counts `127.0.0.1` unicast. A
+  connect to it today goes to the gateway, which RFC 1122 forbids.
+- **smoltcp has a loopback device** (`phy::Loopback`, under `alloc`, which netstack builds), and
+  its own example runs TCP over `127.0.0.1/8` on an Ethernet-medium loopback.
+- **A listener listens on every interface**, and its port is 1 to 65,535: `tcp-listen/0` is
+  refused. `udp` already takes a port the server picks.
+- **netstack reads no file**; the lease's DNS servers are the only ones. `libinittoml::toml_lite`
+  reads TOML. `test-qemu`'s lease names QEMU's DNS, `10.0.2.3`, which forwards to the host's own
+  resolver, so no gate can look a name up through the lease hermetically: boot-probe asks the
+  gate's server through `dns-via`.
+
+### D.1 Loopback, a listener's address, and a name server named
+
+- **A loopback interface**: a smoltcp interface at `127.0.0.1/8` over a device that hands each frame
+  it sends back as received, as smoltcp's own example runs it, polled each pass beside the NICs:
+  no node, no DHCP and no wait handle, its deadline in the loop's.
+  - **The sockets' fifth interface**: `route::choose` gives it `127/8` and nothing else, and a NIC
+    never sends to `127/8`, by its subnet or a default route.
+  - A ping to `127.0.0.1` is answered by the interface.
+  - Not a row of `interfaces.tsm`, a NIC's table.
+  - **A NIC's own address is not looped back**: a connection to `10.0.2.15` from the machine itself
+    leaves by its NIC, which no peer answers for it. Noted, not built.
+- **A listener on one address**: `tcp-listen/<address>:<port>` and `udp-bind/<address>:<port>`
+  listen on the interface holding the address alone, `127.0.0.1` on loopback alone, so a server
+  bound there is not reached from the network; `tcp-listen/<port>` stays every interface. An
+  address no interface holds is `NotFound`, `UNREACHABLE`.
+- **Port 0**: `tcp-listen/0` and `tcp-listen/<address>:0`, and `udp-bind/<address>:0`, take a port
+  the server picks, as `udp` does, said in the outcome.
+- **Listening on loopback is listening**, the `net-listen` grant's: a loopback port is shared by
+  every session, so a session's endpoint refuses `tcp-listen` and `udp-bind` at any address. A
+  session connects to loopback as to anything.
+- **Name servers named**: `/system/network.toml`'s `dns`, a list of `address` or `address:port`,
+  asked before every lease's, in order, as one more server each. Read at the server's start; no
+  file is none, and a malformed one is said and ignored. A release image stages none. Its format
+  is a spec of its own, `network-toml-schema.md`. <!-- check-docs: allow-missing -->
+- **Host tests**: a connection, a listener and a datagram over loopback; `127/8` never framed on a
+  NIC; a listener on one address reached there and not on another interface; port 0; the setting
+  parsed and its servers asked first.
+
+### D.2 `libnet` for `std`
+
+- **The seventh crate `std` stands on**: a `rustc-dep-of-std` feature, `CRATES`, and the patch's
+  manifest.
+- **A wait a doorbell ends**: a request waits on its channel and, given one, a second handle, and a
+  ring ends the wait as a deadline does, the request still held and its reply kept for it.
+- **A held `Write` asked again only by bytes beginning with its own**, its count of those. Other
+  bytes are refused, as no count could say what was sent; `std` reaches this only after a write
+  timed out.
+- **`peek`**: bytes or a datagram kept, not taken, read again by the next read.
+- **A socket's addresses kept** from its outcome or its `Accept`, so `local_addr` and `peer_addr`
+  ask nothing.
+- **Host tests**, on the mock channel: a ring ends a wait with the request held, and a reply that
+  came meanwhile is kept; a write asked again by other bytes refused; a peek read again.
+
+### D.3 `std::net`
+
+`sys/net/connection/nitrox.rs`, a patch of its own putting `nitrox` in `connection`'s arms, and
+the `net` row of `toolchain.md`'s table.
+- **The stack**: `/dev/net` if the program's namespace binds it, else `/svc/net`, found once.
+- **`TcpStream`**: `connect`, each address in turn; `connect_timeout`; read and write timeouts, a
+  timed-out wait `TimedOut`; `set_nonblocking`, a wait that ends at once, `WouldBlock`; `peek`;
+  `local_addr` and `peer_addr`; `shutdown`, `Write` the protocol's and `Read` the program's own,
+  its reads then empty; `try_clone`, Part C's `Clone`; `set_nodelay` and `nodelay`. `linger`,
+  `ttl` and `keepalive` are `Unsupported`, and `take_error` is `None`.
+- **`TcpListener`**: `bind` on an address and a port, `0` included; `accept`; `try_clone`;
+  `set_nonblocking`. `ttl` and `only_v6` are `Unsupported`.
+- **`UdpSocket`**: `bind`, `0.0.0.0:0` the protocol's `udp` and any other `udp-bind/…`;
+  `send_to`, `recv_from` and `peek_from`; `connect`, whose peer `std` keeps, `send` a `SendTo` to it
+  and `recv` dropping datagrams from any other; timeouts and nonblocking. Broadcast, multicast and
+  `ttl` are `Unsupported`, but for setting broadcast off.
+- **`lookup_host`**: `libnet::lookup`'s addresses with the port.
+- **IPv6 is `Unsupported`** throughout, and `hostname` stays `std`'s catch-all.
+- **Errors by their server codes**: `REFUSED` `ConnectionRefused`, `RESET` `ConnectionReset`,
+  `UNREACHABLE` `HostUnreachable` (`AddrNotAvailable` on a bind), `ADDR_IN_USE` `AddrInUse`,
+  `TOO_MANY` `ResourceBusy`, `SHUT_DOWN` `BrokenPipe`; a listen a session's endpoint refuses,
+  `PermissionDenied`; a name with no address, `NotFound`; the rest by their `KError`, as Phase 7's.
+- **A socket two threads share is handed over on a doorbell**, a channel pair of the program's own:
+  - two readers take turns, and two writers;
+  - a reader and a writer share the socket: the thread holding it waits on its channel and the
+    doorbell, and a thread that wants it rings, takes it, and gives it back. The holder's request
+    stays held at netstack, and `libnet` keeps its reply if it comes meanwhile;
+  - so a read waiting with no timeout never holds a write back. No netstack channel is spent, and
+    nothing polls.
+- **`std-process`** checks `net` no more: `std-net` does.
+
+### The gate
+
+- **`std-net`**, a test port boot-probe runs from `std_io.rs` in `test-qemu`, every line matched and
+  its `0` required:
+  - looks `gate.nitrox.test` up, `10.0.2.99`, through the test image's `network.toml` naming
+    xtask's server, and a name it has not, `NotFound`;
+  - connects to xtask's echo server at `10.0.2.2:47007`, writes, reads back, shuts its write down
+    and reads the echo's end; a read with a timeout and none due, `TimedOut`; nonblocking,
+    `WouldBlock`;
+  - connects to `10.0.2.2:47009`, `ConnectionRefused`;
+  - binds `127.0.0.1:0`, connects to its port from a thread, accepts, and a line crosses each way,
+    each end's addresses checked;
+  - **two threads on one stream**: one reading with no timeout, the other writing what its loopback
+    peer waits for before it answers the read;
+  - `try_clone`'s stream reads what the first's peer writes;
+  - UDP over loopback: two sockets on port 0, `send_to` and `recv_from`, `peek_from`, and a
+    connected pair's `send` and `recv`, a third socket's datagram dropped;
+  - `set_nodelay`, read back; an IPv6 address, `Unsupported`.
+- **boot-probe**, on netstack's endpoint: a connection over loopback; `127.0.0.1` pinged;
+  `dns/gate.nitrox.test.tsm` through the configured server, not `dns-via`.
+- **The test image stages `/system/network.toml`**, on `check-images`' allow-list.
+
+Each check is controlled against its mutation:
+- the handover gone, a lock alone: the two-thread check waits for good;
+- `127/8` given to the default route; a listener on `127.0.0.1` listening everywhere;
+- port 0 refused; the configured servers asked after the lease's;
+- a held write asked again by other bytes; a peek taking what it read;
+- a timed-out read answered `WouldBlock`, and a connected UDP socket's stray kept.
 
 ## Part E — HTTPS
 
@@ -731,6 +862,8 @@ triaged.
   blocks, has no silly-window avoidance, no listen backlog and fixed buffers, and holds TIME-WAIT
   10 s.
 - **MSI-X**: still no consumer, as the e1000e takes MSI.
+- **A NIC's own address looped back** (Part D): a program that must reach its machine by the
+  address its NIC was leased, as `127/8` is reached.
 
 ### Definition of Done
 
