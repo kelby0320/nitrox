@@ -54,12 +54,12 @@ fn soon() -> Deadline {
 fn a_read_cut_short_is_waited_for_again_and_not_asked_anew() {
     let (mut s, ours) = socket();
     let mut buf = [0u8; 8];
-    assert_eq!(s.read(&mut buf, soon()), Err(Error::kernel(KError::TimedOut)));
+    assert_eq!(s.read(&mut buf, soon()), Err(Error::LATE));
     let asked = requests(&ours);
     assert_eq!(asked.len(), 1);
     let (op, id, _) = asked[0];
     assert_eq!(op, OP_NET_READ);
-    assert_eq!(s.read(&mut buf, soon()), Err(Error::kernel(KError::TimedOut)));
+    assert_eq!(s.read(&mut buf, soon()), Err(Error::LATE));
     assert!(requests(&ours).is_empty(), "the held read waited for, not a second asked");
     reply(&ours, OP_NET_READ, id, 0, b"late but whole");
     assert_eq!(s.read(&mut buf, soon()), Ok(8));
@@ -100,7 +100,7 @@ fn a_refusal_carries_its_server_code() {
 #[test]
 fn a_closed_server_end_is_peer_closed() {
     let (mut s, ours) = socket();
-    assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::kernel(KError::TimedOut)));
+    assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::LATE));
     drop(ours);
     assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::kernel(KError::PeerClosed)), "the held read's wait");
     assert_eq!(s.info().map(|_| ()), Err(Error::kernel(KError::PeerClosed)), "a request's send");
@@ -137,11 +137,14 @@ fn write_all_asks_again_for_what_each_write_left() {
 fn a_write_is_cut_to_what_a_request_carries_and_one_cut_short_is_waited_for_again() {
     let (mut s, ours) = socket();
     let bytes = vec![b'w'; NET_BYTES_MAX + 1];
-    assert_eq!(s.write(&bytes, soon()), Err(Error::kernel(KError::TimedOut)));
+    assert_eq!(s.write(&bytes, soon()), Err(Error::LATE));
     let asked = requests(&ours);
     assert_eq!(asked.iter().map(|r| r.2.len()).collect::<Vec<_>>(), [NET_BYTES_MAX]);
+    assert_eq!(s.write(&bytes[..5], soon()), Err(Error::OUTSTANDING), "bytes not beginning with its own");
+    assert!(requests(&ours).is_empty(), "and nothing sent for them");
     reply(&ours, OP_NET_WRITE, asked[0].1, 0, &count_of(10));
-    assert_eq!(s.write(&bytes[..5], soon()), Ok(10), "the held write's count, whatever is asked after");
+    let more = [&bytes[..], b"more"].concat();
+    assert_eq!(s.write(&more, soon()), Ok(10), "the held write's count, of bytes beginning with its own");
     assert!(requests(&ours).is_empty(), "not asked anew");
 }
 
@@ -189,7 +192,7 @@ fn an_accept_gives_the_connection_and_a_reply_without_one_is_invalid() {
 #[test]
 fn an_echo_carries_its_number_and_one_after_an_echo_cut_short_is_its_own() {
     let (mut s, ours) = socket();
-    assert_eq!(s.echo(0, b"pay", soon()), Err(Error::kernel(KError::TimedOut)));
+    assert_eq!(s.echo(0, b"pay", soon()), Err(Error::LATE));
     let mut rt = [0u8; 8];
     librsproto::net::build_round_trip(&mut rt, 123).unwrap();
     reply(&ours, OP_NET_ECHO, 1, 0, &rt);
@@ -233,4 +236,121 @@ fn each_server_code_says_its_own_words() {
     assert_eq!(said(NET_ERR_MALFORMED, KError::InvalidArgument), "a malformed request");
     assert_eq!(said(0, KError::TimedOut), "timed out");
     assert_eq!(said(0, KError::PeerClosed), "the socket has closed");
+}
+
+/// A doorbell: the end to ring, and the socket's.
+fn bell(s: &mut Socket) -> Handle<Channel, Only> {
+    let (ring, wait) = Handle::pair(4).unwrap();
+    s.set_bell(wait);
+    ring
+}
+
+fn ring(ring: &Handle<Channel, Only>) {
+    ring.send(&Msg::new(), &mut Carried::new()).unwrap();
+}
+
+#[test]
+fn a_ring_ends_a_held_requests_wait_and_the_request_stays_held() {
+    let (mut s, ours) = socket();
+    let ringer = bell(&mut s);
+    ring(&ringer);
+    let mut buf = [0u8; 8];
+    assert_eq!(s.read(&mut buf, Deadline::NEVER), Err(Error::RUNG), "ended though it has no deadline");
+    let asked = requests(&ours);
+    assert_eq!(asked.len(), 1);
+    reply(&ours, OP_NET_READ, asked[0].1, 0, b"after");
+    assert_eq!(s.read(&mut buf, soon()), Ok(5), "the held read's reply");
+    assert!(requests(&ours).is_empty(), "not asked anew");
+}
+
+#[test]
+fn a_request_answered_at_once_leaves_the_ring_for_one_held() {
+    let (mut s, ours) = socket();
+    let ringer = bell(&mut s);
+    ring(&ringer);
+    let mut info = [0u8; librsproto::net::INFO_LEN];
+    librsproto::net::build_info(&mut info, NetEndpoint::default(), NetEndpoint::default(), 1).unwrap();
+    reply(&ours, OP_NET_INFO, 1, 0, &info);
+    assert!(s.info().is_ok(), "an Info answered");
+    assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::RUNG), "the ring kept for a held request");
+}
+
+#[test]
+fn a_bell_whose_ringer_has_gone_is_let_go() {
+    let (mut s, _ours) = socket();
+    drop(bell(&mut s));
+    assert_eq!(s.read(&mut [0u8; 4], soon()), Err(Error::LATE));
+}
+
+#[test]
+fn a_peek_is_read_again_and_asks_nothing_more() {
+    let (mut s, ours) = socket();
+    reply(&ours, OP_NET_READ, 1, 0, b"peeked");
+    reply(&ours, OP_NET_READ, 2, 0, b"next");
+    let mut buf = [0u8; 16];
+    assert_eq!(s.peek(&mut buf, soon()), Ok(6));
+    assert_eq!(s.read(&mut buf, soon()), Ok(6));
+    assert_eq!(&buf[..6], b"peeked");
+    assert_eq!(s.read(&mut buf, soon()), Ok(4), "the read took them");
+    let from = NetEndpoint { addr: [10, 0, 2, 2], port: 53 };
+    let mut d = [0u8; 64];
+    let n = build_datagram(&mut d, from, b"dgram").unwrap();
+    reply(&ours, OP_NET_RECV_FROM, 3, 0, &d[..n]);
+    let n = build_datagram(&mut d, from, b"second").unwrap();
+    reply(&ours, OP_NET_RECV_FROM, 4, 0, &d[..n]);
+    assert_eq!(s.peek_from(&mut buf, soon()), Ok((5, from)));
+    assert_eq!(s.recv_from(&mut buf, soon()), Ok((5, from)), "the same datagram");
+    assert_eq!(s.recv_from(&mut buf, soon()), Ok((6, from)), "and then the next");
+    assert_eq!(requests(&ours).len(), 4, "a request for each taken");
+}
+
+#[test]
+fn an_accepted_socket_keeps_its_addresses() {
+    let (mut s, ours) = socket();
+    let (local, peer) =
+        (NetEndpoint { addr: [127, 0, 0, 1], port: 80 }, NetEndpoint { addr: [127, 0, 0, 1], port: 50_000 });
+    let mut addrs = [0u8; 16];
+    librsproto::net::build_addresses(&mut addrs, local, peer).unwrap();
+    let (conn, _theirs) = Handle::<Channel, Only>::pair(4).unwrap();
+    reply_carrying(&ours, OP_NET_ACCEPT, 1, 0, &addrs, Some(conn));
+    let (accepted, said) = s.accept(soon()).unwrap();
+    assert_eq!(accepted.addresses(), Some(said));
+    assert_eq!(said, Addresses { local, peer });
+    assert_eq!(s.addresses(), None, "a socket from a channel alone knows none");
+}
+
+#[test]
+fn a_write_asked_again_keeps_the_bytes_it_was_first_asked_with() {
+    let (mut s, ours) = socket();
+    assert_eq!(s.write(b"short", soon()), Err(Error::LATE));
+    assert_eq!(s.write(b"short and more", soon()), Err(Error::LATE), "waited for again");
+    let id = requests(&ours)[0].1;
+    reply(&ours, OP_NET_WRITE, id, 0, &count_of(5));
+    assert_eq!(s.write(b"short", soon()), Ok(5), "still the request for \"short\"");
+}
+
+#[test]
+fn with_a_bell_a_reply_kept_for_another_held_request_ends_the_wait() {
+    let (mut s, ours) = socket();
+    assert_eq!(s.write(b"held", soon()), Err(Error::LATE));
+    let write = requests(&ours)[0].1;
+    let _ringer = bell(&mut s);
+    reply(&ours, OP_NET_WRITE, write, 0, &count_of(4));
+    assert_eq!(s.read(&mut [0u8; 4], Deadline::NEVER), Err(Error::RUNG), "the write's reply came: its thread is told");
+    assert_eq!(s.write(b"held", soon()), Ok(4), "kept for it");
+    assert_eq!(requests(&ours).len(), 1, "a read asked, and nothing asked anew");
+}
+
+#[test]
+fn a_timeout_the_server_says_is_not_a_deadline_that_ended_the_wait() {
+    let (mut s, ours) = socket();
+    let mut body = [0u8; 16];
+    let n = error_body(&mut body, KError::TimedOut.as_i32(), 0, b"").unwrap();
+    reply(&ours, OP_NET_ECHO, 1, RS_FLAG_ERROR, &body[..n]);
+    let said = s.echo(0, b"p", soon());
+    assert_eq!(said, Err(Error::kernel(KError::TimedOut)), "the server's");
+    assert_ne!(said, Err(Error::LATE));
+    assert_eq!(s.echo(1, b"p", soon()), Err(Error::LATE), "a deadline's");
+    assert_eq!(requests(&ours).len(), 2, "the answered echo not waited for again");
+    assert_eq!(Error::LATE.words(), "timed out");
 }

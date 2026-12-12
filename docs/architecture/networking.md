@@ -193,8 +193,15 @@ comes back written as lines, or `connect --listen PORT` with the grant.
 outcome, and each request waits for its reply by id. **A request a deadline cut short stays held at
 the server**, so the next of its kind waits for that reply rather than asking again, and a reply
 that comes while another is awaited is kept for it; one of another kind in its slot, an echo of
-another number, waits it out and drops it. A `Write` takes a deadline, so `connect` notices Ctrl-C
-while a peer does not read. `lookup` reads a name's table, refusing a name
+another number, waits it out and drops it, but **a `Write` is asked again only by bytes beginning
+with its own**, others refused `OUTSTANDING`, as no count could say what was sent. A `Write` takes
+a deadline, so `connect` notices Ctrl-C while a peer does not read. **A doorbell**
+(`Socket::set_bell`), the receiving end of a channel another thread rings, ends a wait for a
+request the server may hold, `Error::RUNG`, the request still held; so does a reply kept for
+another held request, so the thread that asked it can be told: how `std` hands one socket between
+threads. A request answered at once is never cut short, so none is sent twice. `peek` and
+`peek_from` keep what they read for the next read, and a socket keeps the addresses its outcome or
+its `Accept` said. **It is the seventh crate `std` stands on**, with a `rustc-dep-of-std` feature. `lookup` reads a name's table, refusing a name
 past what the kernel passes a server, `TooLarge`, rather than leave the kernel to refuse it without
 saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::net`.
 

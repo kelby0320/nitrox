@@ -4,9 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 # `libnet` — sockets, as `netstack` serves them (docs/spec/rsproto-net-ops.md): a channel each,
-# looked up by path. Written to join the crates `std` depends on, for `std::net`: `libos` and
-# `librsproto`, and no external crate.
+# looked up by path. One of the crates `std` depends on, for `std::net`: it stands on `libos`,
+# `librsproto` and `libstream`, and takes no external crate.
 [dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
+alloc = { version = "1.0.0", optional = true, package = "rustc-std-workspace-alloc" }
 libkern = { path = "../libkern" }
 libos = { path = "../libos" }
 librsproto = { path = "../librsproto" }
@@ -19,3 +21,14 @@ libos = { path = "../libos", features = ["mock"] }
 [lib]
 name = "libnet"
 path = "src/lib.rs"
+
+[features]
+# Built as a dependency of `std`, which names `core` and `alloc` through its own workspace.
+rustc-dep-of-std = [
+    "dep:core",
+    "dep:alloc",
+    "libkern/rustc-dep-of-std",
+    "libos/rustc-dep-of-std",
+    "librsproto/rustc-dep-of-std",
+    "libstream/rustc-dep-of-std",
+]

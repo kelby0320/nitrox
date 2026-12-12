@@ -330,6 +330,8 @@ dependencies = [
  "libos",
  "librsproto",
  "libstream",
+ "rustc-std-workspace-alloc",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]
