@@ -1,0 +1,26 @@
+diff --git a/std/src/os/mod.rs b/std/src/os/mod.rs
+index a7ffd87..7c5ad1b 100644
+--- a/std/src/os/mod.rs
++++ b/std/src/os/mod.rs
+@@ -121,6 +121,8 @@ pub mod macos;
+ pub mod motor;
+ #[cfg(target_os = "netbsd")]
+ pub mod netbsd;
++#[cfg(target_os = "nitrox")]
++pub mod nitrox;
+ #[cfg(any(target_os = "nto", target_os = "qnx"))]
+ pub mod nto;
+ #[cfg(target_os = "nuttx")]
+diff --git a/std/src/sys/random/mod.rs b/std/src/sys/random/mod.rs
+index 0d9dff6..9c0fd08 100644
+--- a/std/src/sys/random/mod.rs
++++ b/std/src/sys/random/mod.rs
+@@ -101,7 +101,7 @@ cfg_select! {
+     }
+     target_os = "nitrox" => {
+         mod nitrox;
+-        pub use nitrox::{fill_bytes, hashmap_random_keys};
++        pub use nitrox::{fill, fill_bytes, hashmap_random_keys};
+     }
+     target_os = "zkvm" => {
+         mod zkvm;

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::{differs, listed};
 use crate::build::userspace_cargo;
 use crate::{R, build_cache, repo_root, run};
 
@@ -104,7 +105,7 @@ pub(crate) fn build(toolchain: &Path, target: &Path) -> R<()> {
     if !out.status.success() {
         return Err(format!("cargo tree of ripgrep failed: {}", String::from_utf8_lossy(&out.stderr)).into());
     }
-    match differs(&listed(&String::from_utf8_lossy(&out.stdout))) {
+    match differs("rg", "ripgrep::CRATES", &listed(&String::from_utf8_lossy(&out.stdout)), &CRATES) {
         Some(why) => Err(why.into()),
         None => Ok(()),
     }
@@ -187,30 +188,6 @@ fn copy_tree(from: &Path, to: &Path) -> R<()> {
     Ok(())
 }
 
-/// The crates a `cargo tree --prefix none` lists, each once, as its lines name them.
-fn listed(tree: &str) -> Vec<(String, String)> {
-    let mut crates: Vec<(String, String)> = (tree.lines())
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            Some((words.next()?.to_string(), words.next()?.strip_prefix('v')?.to_string()))
-        })
-        .collect();
-    crates.sort();
-    crates.dedup();
-    crates
-}
-
-/// How `linked` differs from [`CRATES`], if it does.
-fn differs(linked: &[(String, String)]) -> Option<String> {
-    let named = |&(n, v): &(&str, &str)| (n.to_string(), v.to_string());
-    let expected: Vec<(String, String)> = CRATES.iter().map(named).collect();
-    let say = |c: &(String, String)| format!("{} {}", c.0, c.1);
-    let extra: Vec<String> = linked.iter().filter(|c| !expected.contains(c)).map(say).collect();
-    let missing: Vec<String> = expected.iter().filter(|c| !linked.contains(c)).map(say).collect();
-    (!extra.is_empty() || !missing.is_empty())
-        .then(|| format!("rg links {extra:?} past `ripgrep::CRATES`, and not {missing:?} of it"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,11 +215,11 @@ mod tests {
     #[test]
     fn a_crate_linked_past_the_list_or_missing_from_it_is_said() {
         let all: Vec<(String, String)> = CRATES.iter().map(|&(n, v)| (n.into(), v.into())).collect();
-        assert_eq!(differs(&all), None);
+        assert_eq!(differs("rg", "ripgrep::CRATES", &all, &CRATES), None);
         let mut other = all.clone();
         other[0].1 = "1.1.6".into();
         other.push(("libc".into(), "0.2.191".into()));
-        let said = differs(&other).unwrap();
+        let said = differs("rg", "ripgrep::CRATES", &other, &CRATES).unwrap();
         assert!(said.contains("[\"aho-corasick 1.1.6\", \"libc 0.2.191\"]"), "{said}");
         assert!(said.contains("not [\"aho-corasick 1.1.5\"]"), "{said}");
     }

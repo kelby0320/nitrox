@@ -40538,3 +40538,24 @@ calls, three of them made again after the detail's review:
   authority and its leaves. A server in xtask on rustls was the other: with graviola, it would be
   the client's own crypto checking itself; with ring, it would build C on the host; and making the
   certificates would take rcgen.
+
+## 2026-12-13 — Phase 8 Part E.1 built: `getrandom`, and random bytes asked for
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *E.1*.
+- **`getrandom` 0.4.4 is vendored** at `third_party/getrandom/`, its SHA-256 the one crates.io's
+  API and index give, with an arm for Nitrox calling `std::os::nitrox::random::fill`. The ports'
+  manifest names it in a `[patch]`, so a port builds with no flag of ours.
+- **`std::os::nitrox::random::fill`**, new in our `std` (patch `0017`), marked stable so a crate
+  needs no `#![feature]`, is `sys::random`'s fallible `fill` over `libos::entropy::Source`, which
+  now says why it gives nothing rather than only panicking.
+- **getrandom gives Nitrox's codes back as they came**, negative, beside Solid's: our `std` takes a
+  kernel's code as it is, and the code negated, as upstream gives every other system's, named
+  another error. Not planned; found writing the arm, and held by the refusal's check.
+- **`std-random` holds the arm**: two buffers through `getrandom`, which must differ from each
+  other and from the other run's, neither all zeros; and, in a namespace with no generator, a
+  refusal read back as `std` reads it, `NotFound`. Each controlled against an arm filling zeros,
+  one constant, the same bytes each run, a refusal turned to zeros, and the code negated.
+- **What the ports link from outside their workspace is held** to `ports::CRATES` by `cargo tree`,
+  as `rg`'s is, and the image's licence check takes that list: `cfg-if` and `getrandom`.
+- **rustls, `rustls-graviola` and `webpki-root-certs`, and the CPU check, come with `fetch`** in
+  E.2: the licence check refuses a licence for a crate no program takes.

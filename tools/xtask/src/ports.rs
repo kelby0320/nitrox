@@ -28,6 +28,10 @@ const STACK_SIZE: u64 = 8 * 1024 * 1024;
 const MAX_LOAD_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 4_190_208;
 
+/// **The crates the ports link from outside their workspace**, for our target, as `cargo tree -e
+/// normal` must say: each has its licences in `assets/licenses`.
+pub(crate) const CRATES: [(&str, &str); 2] = [("cfg-if", "1.0.5"), ("getrandom", "0.4.4")];
+
 /// Build every port and ripgrep, then check each one's link.
 pub(crate) fn cmd_ports() -> R<()> {
     crate::toolchain::cmd_toolchain()?;
@@ -37,11 +41,53 @@ pub(crate) fn cmd_ports() -> R<()> {
     cargo.arg(format!("+{}", build_cache().join("toolchain").display()));
     cargo.args(["build", "--release", "--locked", "-Z", "build-std=std,panic_abort", "-Z", "json-target-spec"]);
     run(cargo.arg("--target").arg(target()).current_dir(&ports))?;
-    for name in ports_in(&ports)? {
-        let elf = read_program(&release_dir(), &name)?;
+    let members = ports_in(&ports)?;
+    for name in &members {
+        let elf = read_program(&release_dir(), name)?;
         said_linked(&format!("ports/{name}"), &elf)?;
     }
+    let linked = linked_by_ports(&ports, &members)?;
+    if let Some(why) = differs("the ports", "ports::CRATES", &linked, &CRATES) {
+        return Err(why.into());
+    }
+    println!("xtask: the ports link {} crates from outside their workspace, as listed ✓", CRATES.len());
     build_ripgrep()
+}
+
+/// The crates the workspace at `ports` links for our target, its own `members` left out.
+fn linked_by_ports(ports: &Path, members: &[String]) -> R<Vec<(String, String)>> {
+    let mut tree = userspace_cargo();
+    tree.arg(format!("+{}", build_cache().join("toolchain").display()));
+    tree.args(["-Z", "json-target-spec", "tree", "--locked", "--offline", "--workspace", "-e", "normal"]);
+    let out = tree.args(["--prefix", "none", "--target"]).arg(target()).current_dir(ports).output()?;
+    if !out.status.success() {
+        return Err(format!("cargo tree of the ports failed: {}", String::from_utf8_lossy(&out.stderr)).into());
+    }
+    let crates = listed(&String::from_utf8_lossy(&out.stdout));
+    Ok(crates.into_iter().filter(|(name, _)| !members.contains(name)).collect())
+}
+
+/// The crates a `cargo tree --prefix none` lists, each once, as its lines name them.
+fn listed(tree: &str) -> Vec<(String, String)> {
+    let mut crates: Vec<(String, String)> = (tree.lines())
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            Some((words.next()?.to_string(), words.next()?.strip_prefix('v')?.to_string()))
+        })
+        .collect();
+    crates.sort();
+    crates.dedup();
+    crates
+}
+
+/// How the crates `what` links differ from `expected`, the list named `list`, if they do.
+fn differs(what: &str, list: &str, linked: &[(String, String)], expected: &[(&str, &str)]) -> Option<String> {
+    let expected: Vec<(String, String)> = expected.iter().map(|&(n, v)| (n.to_string(), v.to_string())).collect();
+    let say = |c: &(String, String)| format!("{} {}", c.0, c.1);
+    let extra: Vec<String> = linked.iter().filter(|c| !expected.contains(c)).map(say).collect();
+    let missing: Vec<String> = expected.iter().filter(|c| !linked.contains(c)).map(say).collect();
+    (!extra.is_empty() || !missing.is_empty())
+        .then(|| format!("{what} links {extra:?} past `{list}`, and not {missing:?} of it"))
 }
 
 /// Build ripgrep alone, as an image without the test ports needs.

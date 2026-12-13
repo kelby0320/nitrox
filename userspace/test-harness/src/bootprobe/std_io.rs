@@ -166,10 +166,10 @@ fn seconds(out: &[u8]) -> Option<u64> {
     line.strip_suffix(" s since the epoch")?.parse().ok()
 }
 
-/// **`HashMap`'s keys come from the kernel's generator**: two runs hash one string differently,
-/// which keys taken from addresses, the same in every run, would not.
+/// **Random bytes come from the kernel's generator**: two runs' hashes, and `getrandom`'s buffers,
+/// differ, none all zeros; with no generator, `getrandom` refuses.
 pub(super) fn std_random_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
-    const WHAT: &[u8] = b"std's hash keys are random, from /dev/entropy";
+    const WHAT: &[u8] = b"std's hash keys and getrandom's bytes are random, from /dev/entropy";
     let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
     let started = ("/bin/std-random", &["std-random"][..], &Record::default());
     let (Some(one), Some(two)) =
@@ -177,15 +177,50 @@ pub(super) fn std_random_test(root: Root<'_>, notify: Option<&Handle<Notify, Onl
     else {
         return words::verdict_line(WHAT, Some(b"not started"));
     };
-    let hash =
-        |ran: &Ran| ran.out.strip_prefix(b"a map of 1000 keys\nhash ").filter(|h| h.len() == 17).map(<[u8]>::to_vec);
     let quiet = |ran: &Ran| ran.ours && ran.err.is_empty();
-    match (hash(&one), hash(&two)) {
+    let zeros = [b'0'; 64];
+    let random = match (said_random(&one), said_random(&two)) {
         _ if !quiet(&one) || !quiet(&two) => failed(WHAT, b"a run wrote to stderr, or did not end 0", &two),
-        (Some(a), Some(b)) if a != b => words::verdict_line(WHAT, None),
-        (Some(_), Some(_)) => failed(WHAT, b"two runs hashed alike", &two),
-        _ => failed(WHAT, b"not a map and a hash", &one),
-    }
+        (Some(a), Some(b)) if a.hash == b.hash => failed(WHAT, b"two runs hashed alike", &two),
+        (Some(a), Some(b)) if [a.one, a.two, b.one, b.two].contains(&&zeros[..]) => {
+            failed(WHAT, b"getrandom filled a buffer with zeros", &two)
+        }
+        (Some(a), Some(b)) if a.one == a.two || b.one == b.two => {
+            failed(WHAT, b"getrandom filled two buffers alike", &two)
+        }
+        (Some(a), Some(b)) if [a.one, a.two].iter().any(|x| [b.one, b.two].contains(x)) => {
+            failed(WHAT, b"getrandom filled a buffer alike in two runs", &two)
+        }
+        (Some(_), Some(_)) => words::verdict_line(WHAT, None),
+        _ => failed(WHAT, b"not a map, a hash and two buffers", &one),
+    };
+    random & std_random_no_generator(root, notify)
+}
+
+struct Said<'a> {
+    hash: &'a [u8],
+    one: &'a [u8],
+    two: &'a [u8],
+}
+
+fn said_random(ran: &Ran) -> Option<Said<'_>> {
+    let text = core::str::from_utf8(&ran.out).ok()?;
+    let mut lines = text.lines();
+    (lines.next()? == "a map of 1000 keys").then_some(())?;
+    let hash = lines.next()?.strip_prefix("hash ")?;
+    let (one, two) = lines.next()?.strip_prefix("bytes ")?.split_once(' ')?;
+    let whole = lines.next().is_none() && hash.len() == 16 && one.len() == 64 && two.len() == 64;
+    whole.then_some(Said { hash: hash.as_bytes(), one: one.as_bytes(), two: two.as_bytes() })
+}
+
+fn std_random_no_generator(root: Root<'_>, notify: &Handle<Notify, Only>) -> bool {
+    const WHAT: &[u8] = b"getrandom with no generator in the namespace: refused, NotFound";
+    let given = Given { bare_root: true, ..Given::default() };
+    let started = ("/bin/std-random", &["std-random", "no-generator"][..], &Record::default());
+    let Some(ran) = run_to_zero(root, notify, started, &given) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    judged(WHAT, &ran, b"no generator: getrandom refused, Some(NotFound)\n")
 }
 
 /// **`std::process` starts children as the shell starts stages**: by name through `PATH` and by

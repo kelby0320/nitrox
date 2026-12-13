@@ -9,7 +9,7 @@ parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 t
 2026-12-09 — Part A built; Part B detailed 2026-12-09, B.1 built 2026-12-10, B.2, B.3 and their
 gate built 2026-12-10 — Part B built; Part C detailed 2026-12-11, C.1 to C.3 built 2026-12-11 —
 Part C built; Part D detailed 2026-12-12, D.1 to D.3 and the gate built 2026-12-12 — Part D
-built; Part E detailed 2026-12-13.**
+built; Part E detailed 2026-12-13, E.1 built 2026-12-13.**
 
 ---
 

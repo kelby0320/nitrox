@@ -187,11 +187,12 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
 }
 
 /// **The crates the image's programs take from crates.io**: those `userspace/Cargo.lock` names from
-/// a registry or a git source, those it names from `third_party/`, and those `rg` links.
+/// a registry or a git source, those it names from `third_party/`, and those ports and `rg` link.
 pub(crate) fn shipped_crates() -> R<Vec<String>> {
     let lock = read_text(&repo_root().join("userspace").join("Cargo.lock"))?;
     let mut crates = registry_crates(&lock);
     crates.extend(vendored_crates(&lock, &vendored()?));
+    crates.extend(crate::ports::CRATES.iter().map(|(name, _)| name.to_string()));
     crates.extend(crate::ports::ripgrep::CRATES.iter().map(|(name, _)| name.to_string()));
     crates.sort();
     crates.dedup();
@@ -327,7 +328,7 @@ mod tests {
     #[test]
     fn the_image_carries_a_licence_for_every_crate_its_programs_take_from_crates_io() {
         let crates = dependency_licences(&shipped_crates().unwrap(), &repo_root().join("assets/licenses")).unwrap();
-        for named in ["ab_glyph", "ripgrep", "regex-automata", "smoltcp", "managed"] {
+        for named in ["ab_glyph", "ripgrep", "regex-automata", "smoltcp", "managed", "getrandom"] {
             assert!(crates.iter().any(|(n, t)| n == named && !t.is_empty()), "{named}: {crates:?}");
         }
     }

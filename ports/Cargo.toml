@@ -1,6 +1,7 @@
 # Programs that use `std`, built by `cargo xtask ports` with our toolchain, `nitrox`, named by its
-# path, for `x86_64-unknown-nitrox`. As a port from crates.io would, they carry no build
-# configuration of ours: the target spec carries the link.
+# path, for `x86_64-unknown-nitrox`. As a port from crates.io would, they carry no build flags of
+# ours: the target spec carries the link. What this manifest adds is a `[patch]` for each crate we
+# vendor with an arm for Nitrox, in `third_party/`.
 [workspace]
 resolver = "3"
 members = [
@@ -19,3 +20,7 @@ members = [
     "std-stop",
     "std-threads",
 ]
+
+[patch.crates-io]
+# An arm for Nitrox, filling from `std::os::nitrox::random` (`third_party/getrandom/PATCHES.md`).
+getrandom = { path = "../third_party/getrandom" }
