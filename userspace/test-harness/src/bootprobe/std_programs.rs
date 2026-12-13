@@ -57,6 +57,8 @@ pub(super) struct Given<'a> {
     pub(super) bare_stderr: bool,
     /// Its root is a namespace of its own, empty.
     pub(super) bare_root: bool,
+    /// Its root is this namespace, made for it.
+    pub(super) namespace: Option<&'a Handle<Namespace, NsMutable>>,
     /// What the terminal answers its raw reads with, a read each, then `Ctrl-D`.
     pub(super) keys: Option<&'a [&'a [u8]]>,
     /// Each sends an `Interrupt` before the reply to the write that puts it on the screen.
@@ -124,7 +126,7 @@ pub(super) fn run_given(
     };
     let empty = if given.bare_root { Some(Handle::<Namespace, NsMutable>::create().ok()?) } else { None };
     let mut spawn = block_on(Spawn::path(root, path)).ok()?;
-    if let Some(ns) = &empty {
+    if let Some(ns) = given.namespace.or(empty.as_ref()) {
         spawn.namespace(ns);
     }
     spawn.arg0(bootstrap_arg0(true));

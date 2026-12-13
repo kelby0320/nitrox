@@ -144,6 +144,10 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
                 .map_err(|e| format!("stage {prog} into the store: {e}"))?;
         }
         println!("xtask: store package {test_store}/bin/ ({} test programs)", programs.len());
+        // The authority the gate's TLS servers' leaf is signed by, at `/system/tls/nitrox-test.pem`.
+        let tls = staging.join(test_store.trim_start_matches('/')).join("tls");
+        fs::create_dir_all(&tls)?;
+        fs::copy(crate::tls_peers::certificates()?.join(crate::tls_peers::AUTHORITY), tls.join("nitrox-test.pem"))?;
     }
 
     // `/system/fonts`: **here and not in the initramfs**, as nothing that draws text runs before

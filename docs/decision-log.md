@@ -40587,3 +40587,36 @@ calls, three of them made again after the detail's review:
   files' authorities in place of Mozilla's, `-o` written in place, BMI2 left off, an eleventh
   redirect followed, a 404 taken, the deadline dropped. Miri leaves it out: graviola's assembly.
 - **Not yet booted over HTTPS**: E.3's gate.
+
+## 2026-12-13 — Phase 8 Part E.3 built: the HTTPS gate
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *E.3*.
+- **The root namespace binds no `/system/tls`**, the maintainer's call. `init` binds what booting
+  needs, the mounts `init.toml` names and `/bin`, which it spawns `service-mgr` from and every
+  declaration names its executable in; `/system/manual` and `/applications` are the sessions' alone,
+  and `/system/tls` with them. `service-mgr` binds in the root only at a declaration's `endpoint`.
+  Binding it in `init` was offered and withdrawn as a one-off; handing boot-probe what a session
+  supervisor gets was chosen.
+- **A declaration's `profile = true` hands a service the profile server's endpoint**, a copy of the
+  one `service-mgr` carries from `init`, which it now keeps beside the login supervisors' copies,
+  after the clock node and before its `routes`. A test image's `boot-probe` declares it with
+  `routes = ["netstack"]`. A service sees the machine's authorities only if it asks.
+- **boot-probe runs `fetch` on `test-qemu`'s machine alone**, after `std::net`'s checks, as only that
+  gate serves the host's side; every gate booting a test image runs boot-probe. It runs it
+  **in a copy of the root with `/system/tls` bound** as a session binds it,
+  so `-o` has `/system` to write in, and once in a namespace `libsession` builds from those two
+  endpoints. Over TLS 1.3 and 1.2 from three `openssl s_server`s on the host, refused by address,
+  `not valid for name`, and by an authority no image trusts, `UnknownIssuer`, each reason matched;
+  `-o` read back, and left as it was by the refusal.
+- **The certificate set** is made by a test image's build, in `tools/build-cache/tls/`, beside the
+  last and renamed in with a stamp written last, checked as a set at each use; valid from when made,
+  as OpenSSL 3.0's `x509` takes no start date. A port taken before a server starts is refused, as
+  `s_server` that cannot bind ends `0`; each server must answer before the boot.
+- **The page's length and FNV-1a are held to the served file's** by `test-qemu`: the expected answer
+  is the file, not a second rule for it.
+- **`test-interactive`'s session lists `/system/tls`**, empty on the release image.
+- Each check is controlled against its mutation: `/system/tls` not read, not bound in a session's
+  namespace, TLS 1.3 alone offered, verification off, the by-address fetch refused for another
+  reason, `-o` written in place, and the body read in part. **`tls12` taken off `fetch`'s manifest is
+  no control**: `rustls-graviola` and `ureq` turn rustls's `tls12` on themselves, and the gate passed
+  with it gone; the versions `ureq` offers, cut to TLS 1.3, is the one that bites.

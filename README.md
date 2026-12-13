@@ -48,7 +48,7 @@ userspace builds on an exact nightly, used only to rebuild the standard library 
 target (`-Z build-std`), `core` and `alloc`, and `std`, patched, for the programs ported to it;
 never for a nightly language feature. Each is pinned in a `rust-toolchain.toml`, and `rustup
 toolchain install`, run once in the repository's root and once in `userspace/`, installs the one
-pinned there. An image's first build fetches ripgrep and its crates from crates.io.
+pinned there. An image's first build fetches ripgrep, and `fetch`'s crates, from crates.io.
 
 **The image tools and QEMU**, as CI installs them:
 
@@ -58,7 +58,8 @@ brew install qemu gptfdisk mtools dosfstools e2fsprogs util-linux    # macOS
 ```
 
 `test-qemu` needs QEMU's `user` network, which Ubuntu's package has; a QEMU built from source needs
-libslirp. `curl` fetches the pinned [Limine](https://github.com/limine-bootloader/limine) release
+libslirp. A test image's build and `test-qemu` need the `openssl` command line, which makes and
+serves the HTTPS gate's certificates; Ubuntu and macOS have one. `curl` fetches the pinned [Limine](https://github.com/limine-bootloader/limine) release
 the first time an image is built. QEMU's UEFI firmware is looked for where the common distributions
 and Homebrew put it; `NITROX_OVMF` names it otherwise. **`--kvm` is worth having**: it is faster,
 and needed with a QEMU older than 9.0, whose software emulation lacks the x2APIC the kernel

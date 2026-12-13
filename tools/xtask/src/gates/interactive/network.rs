@@ -1,5 +1,6 @@
 //! `test-interactive`'s network: a session's `/dev/net`, what it refuses, the `net-listen` grant,
-//! and a restart of `netstack` the session survives. The host's side is `net_peers`'.
+//! a restart of `netstack` the session survives, and the authorities `fetch` trusts. The host's side
+//! is `net_peers`'.
 
 use crate::*;
 
@@ -35,6 +36,14 @@ pub(crate) fn interactive_network(s: &mut Session) -> R<usize> {
     s.send("format(\"nics={}\", (net | count))")?;
     s.expect("nics=1")?;
     s.expect("/home>")?;
-    println!("  ok: a session's /dev/net connects and resolves, refuses a listener, and survives a restart");
+    //       (f) **The session's `/system/tls`**, the profile's projection of each package's `tls/`,
+    //           which a release image's packages leave empty.
+    s.send("format(\"authorities={}\", (list /system/tls | count))")?;
+    s.expect("authorities=0")?;
+    s.expect("/home>")?;
+    println!(
+        "  ok: a session's /dev/net connects and resolves, refuses a listener, and survives a restart; its \
+         /system/tls lists"
+    );
     Ok(1)
 }

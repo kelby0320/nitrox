@@ -34,8 +34,8 @@ const LINK_ASK: &[u8] = b" asks for its link ";
 
 /// **Every NIC answers a query; `test-qemu`'s two are leased, leased again after a restart of the
 /// server, and, past its retries, have their links read down and back up.** On that machine alone,
-/// whose host serves what they reach, the sockets' checks and `std::net`'s follow.
-pub(super) fn net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
+/// whose host serves what they reach, the sockets' checks, `std::net`'s and HTTPS's follow.
+pub(super) fn net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>, handed: &super::https::Handed) -> bool {
     let fail = |what: &[u8]| {
         Line::new().s(b"boot-probe: net: ").s(what).s(b" FAIL").end();
         false
@@ -86,7 +86,9 @@ pub(super) fn net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) ->
             ok = false;
         }
     }
-    ok & super::sockets::sockets_test(root) & super::std_io::std_net_test(root, notify)
+    ok & super::sockets::sockets_test(root)
+        & super::std_io::std_net_test(root, notify)
+        & super::https::https_test(root, notify, handed)
 }
 
 /// An interface's row in `/svc/net/interfaces.tsm`.

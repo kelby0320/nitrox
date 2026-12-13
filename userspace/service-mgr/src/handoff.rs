@@ -38,7 +38,8 @@ pub fn send_handle<T, M>(ctrl: &Endpoint, handle: Option<Handle<T, M>>) {
 
 /// **What a service is handed after its spawn, in order**: its log endpoint, if it is not a
 /// server; then the clock node if it declares `clock`, moved, so a later declarer gets none; then
-/// a route to each server its `routes` names, `None` for one this boot lacks.
+/// `routes`: the profile server's endpoint if it declares `profile`, and a route to each server its
+/// `routes` names, `None` for one this boot lacks.
 pub fn hand_on(
     ours: &Endpoint,
     server: bool,

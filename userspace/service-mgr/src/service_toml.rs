@@ -133,7 +133,10 @@ pub struct ServiceDecl {
     pub essential: bool,
     /// **Handed the clock node** at its start, moved, so it reaches one service once.
     pub clock: bool,
-    /// **Handed a route to each of these servers** at its start, after the clock, in this order:
+    /// **Handed the profile server's endpoint** at its start, a copy, after the clock: the store's
+    /// read-only projections, for a service that builds a session's namespace, as `boot-probe` does.
+    pub profile: bool,
+    /// **Handed a route to each of these servers** at its start, after the profile's, in this order:
     /// a server binding another in the namespaces it makes, as the view broker does `netstack`.
     pub routes: Vec<String>,
     /// **How long it may take to exit once asked to stop**, in nanoseconds — at a shutdown, or
@@ -194,6 +197,7 @@ struct RestartSeen {
     critical: bool,
     essential: bool,
     clock: bool,
+    profile: bool,
     routes: bool,
     stop_timeout: bool,
     policy: bool,
@@ -327,6 +331,7 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
     let mut critical = false;
     let mut essential = false;
     let mut clock = false;
+    let mut profile = false;
     let mut routes: Vec<String> = Vec::new();
     let mut stop_timeout: Option<u64> = None;
     let mut restart = RestartConfig::default();
@@ -361,6 +366,7 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
                     critical,
                     essential,
                     clock,
+                    profile,
                     routes: routes.clone(),
                     stop_timeout,
                 });
@@ -398,6 +404,7 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
                         critical = false;
                         essential = false;
                         clock = false;
+                        profile = false;
                         stop_timeout = None;
                         name = Some(String::from(svc));
                     }
@@ -444,6 +451,10 @@ pub fn parse_all_reporting(text: &str) -> (Vec<ServiceDecl>, Vec<Skipped>) {
             Section::Root if key == "clock" && !seen.clock => {
                 seen.clock = true;
                 clock = value == "true";
+            }
+            Section::Root if key == "profile" && !seen.profile => {
+                seen.profile = true;
+                profile = value == "true";
             }
             Section::Root if key == "routes" && !seen.routes => {
                 seen.routes = true;
@@ -779,14 +790,14 @@ backoff_max = \"2s\"\n";
     fn a_server_declares_its_path_and_whether_it_is_critical_or_essential() {
         let v = parse_all(
             "[service.auth-service]\nexecutable=\"/bin/auth-service\"\nendpoint=\"/svc/auth\"\n\
-             critical=true\nessential=true\nclock=true\n\
+             critical=true\nessential=true\nclock=true\nprofile=true\nprofile=false\n\
              [service.heartbeat]\nexecutable=\"/bin/heartbeat\"\n",
         );
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].endpoint.as_deref(), Some("/svc/auth"));
-        assert!(v[0].critical && v[0].essential && v[0].clock);
+        assert!(v[0].critical && v[0].essential && v[0].clock && v[0].profile, "first value wins");
         assert_eq!(v[1].endpoint, None, "a server's path does not leak to the next service");
-        assert!(!v[1].critical && !v[1].essential && !v[1].clock, "nor do its flags");
+        assert!(!v[1].critical && !v[1].essential && !v[1].clock && !v[1].profile, "nor do its flags");
         let first = parse_all(
             "[service.a]\nexecutable=\"/a\"\nendpoint=\"/x\"\nendpoint=\"/y\"\n\
              critical=true\ncritical=false\n",

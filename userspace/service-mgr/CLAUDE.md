@@ -21,7 +21,9 @@ namespace of its own, at `/<name>` — and each path in the root is bound once, 
 reaches every binding of the path. The login supervisors are handed the same routes (Part E.1b),
 so that includes every session's. Three servers' routes lead to an endpoint the server minted for
 sessions (`registry::DERIVED`), re-derived each time it comes up. A declaration's `routes` names
-the servers a service is handed a route to at its start, as the view broker is `netstack`'s. See
+the servers a service is handed a route to at its start, as the view broker is `netstack`'s, and
+its `profile` asks for a copy of the profile server's endpoint, which this manager keeps for it
+beside the login supervisors' copies (a test image's `boot-probe`, to build a session's namespace). See
 the design doc's § *Servers, and the registry*.
 
 Design doc: **`docs/architecture/service-manager.md`** — read it before significant

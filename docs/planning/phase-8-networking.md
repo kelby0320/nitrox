@@ -9,7 +9,7 @@ parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 t
 2026-12-09 — Part A built; Part B detailed 2026-12-09, B.1 built 2026-12-10, B.2, B.3 and their
 gate built 2026-12-10 — Part B built; Part C detailed 2026-12-11, C.1 to C.3 built 2026-12-11 —
 Part C built; Part D detailed 2026-12-12, D.1 to D.3 and the gate built 2026-12-12 — Part D
-built; Part E detailed 2026-12-13, E.1 and E.2 built 2026-12-13.**
+built; Part E detailed 2026-12-13, E.1 to E.3 built 2026-12-13 — Part E built.**
 
 ---
 
@@ -993,6 +993,18 @@ over `std::net`. reqwest and hyper need mio, which knows no Nitrox.
   - the arguments.
 
 ### E.3 The gate
+
+**As built (2026-12-13)**, three differences from what follows:
+- **The root binds no `/system/tls`**, so boot-probe, which runs a program in a copy of the root,
+  is handed the profile server's endpoint by a new declaration key, `profile`, and `netstack`'s
+  route by `routes` (the maintainer's call). It runs `fetch` in a copy of the root with
+  `/system/tls` bound as a session binds it, so `-o` has `/system` to write in, and once in a
+  namespace `libsession` builds. `init` binds only what booting needs.
+- **The certificates are valid from when they are made**: OpenSSL 3.0's `x509` takes no start date.
+- **The page's length and hash are held to the served file's** by `test-qemu`, from a line
+  boot-probe prints, so its expected answer is the file and not a second rule.
+- **`tls12` off is controlled by the versions `ureq` offers cut to TLS 1.3**: `rustls-graviola` and
+  `ureq` turn rustls's `tls12` on themselves, so taking it off `fetch`'s manifest changed nothing.
 
 - **The certificates are made by the test image's build**, which stages the authority, so the
   image has it before `test-qemu` starts the peers:

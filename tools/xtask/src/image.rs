@@ -355,6 +355,10 @@ after = [\"test-harness\"]\n\
 # To bind a channel of its own into a namespace it made, and answer its own lookups\n\
 # with `SUBNAMESPACE` (administration Part C.4).\n\
 syscaps = [\"BIND_NAMESPACE\"]\n\
+# To build a session's namespace, as `fetch` meets one: the profile's projections, `/system/tls`\n\
+# among them, and `netstack`.\n\
+profile = true\n\
+routes = [\"netstack\"]\n\
 \n\
 [service.boot-probe.restart]\n\
 policy = \"never\"\n";
@@ -512,9 +516,12 @@ pub(crate) fn package_bytes(bins: &[&str], elf: &dyn Fn(&str) -> R<Vec<u8>>) -> 
             bytes.extend_from_slice(display.as_bytes());
         }
     }
-    // The manual travels with `man`.
+    // The manual travels with `man`, and the gate's test authority with `boot-probe`.
     if bins.contains(&"man") {
         bytes.extend(manual_bytes()?);
+    }
+    if bins.contains(&"boot-probe") {
+        bytes.extend(fs::read(crate::tls_peers::certificates()?.join(crate::tls_peers::AUTHORITY))?);
     }
     for b in bins {
         bytes.extend(elf(b)?);

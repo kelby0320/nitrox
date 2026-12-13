@@ -42,6 +42,7 @@ mod session;
 mod shot;
 mod syscall_counts;
 mod throughput;
+mod tls_peers;
 mod toolchain;
 mod usb;
 

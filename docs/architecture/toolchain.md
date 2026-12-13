@@ -265,4 +265,10 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   list's refusals, the CPU check and `-o`.
 - **The image stages it as the store package `fetch-0.1.0`**, beside `ripgrep`, so `/bin/fetch` is
   in every session.
+- **`test-qemu` fetches with it** from three `openssl s_server`s on the host, xtask's
+  (`tls_peers.rs`): TLS 1.3, TLS 1.2, and a leaf from an authority no image trusts, for
+  `https.nitrox.test`, which the gate's DNS server answers. The test package carries the gate's
+  authority as `tls/nitrox-test.pem`. boot-probe runs it in a copy of the root with `/system/tls`
+  bound, as a session binds it, and in a namespace `libsession` builds, from the profile server's
+  endpoint and `netstack`'s route its declaration's `profile` and `routes` hand it.
 
