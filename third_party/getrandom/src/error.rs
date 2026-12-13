@@ -137,9 +137,12 @@ impl Error {
             //
             // The only exception is Solid, `std` expects negative system error codes, see:
             // https://github.com/rust-lang/rust/blob/1.85.0/library/std/src/sys/pal/solid/error.rs#L5-L31
+            //
+            // Changed for Nitrox: its `std` takes a code as its kernel gives it, negative, as
+            // Solid's does, so Nitrox is named beside Solid below.
             if code >= 0 {
                 None
-            } else if cfg!(not(target_os = "solid_asp3")) {
+            } else if cfg!(not(any(target_os = "solid_asp3", target_os = "nitrox"))) {
                 code.checked_neg()
             } else {
                 Some(code)

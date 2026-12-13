@@ -151,6 +151,10 @@ cfg_if! {
     } else if #[cfg(target_os = "hermit")] {
         mod hermit;
         pub use hermit::*;
+    } else if #[cfg(target_os = "nitrox")] {
+        // Changed for Nitrox: this arm, and `backends/nitrox.rs`, are not upstream's.
+        mod nitrox;
+        pub use nitrox::*;
     } else if #[cfg(all(target_arch = "x86_64", any(target_os = "motor", target_env = "sgx")))] {
         mod rdrand;
         pub use rdrand::*;

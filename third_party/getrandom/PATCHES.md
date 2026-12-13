@@ -15,3 +15,5 @@ of 2026-12-13.
 
 | Change | The test |
 |---|---|
+| **An arm for `target_os = "nitrox"`**, in `src/backends.rs` and `src/backends/nitrox.rs`, filling from `std::os::nitrox::random::fill`, which Nitrox's `std` gives: the kernel's generator, waited for while unseeded. The crate is otherwise `no_std`; the arm alone names `std`. A refusal is an error carrying the kernel's code, never zeros | boot-probe's `std-random` checks (`userspace/test-harness/src/bootprobe/std_io.rs`): two buffers that differ from each other and from another run's, neither all zeros; and, with no generator in the namespace, a refusal, `NotFound` |
+| **Nitrox's codes are given back as they came**, negative, as Solid's are, in `src/error.rs`'s `raw_os_error`: Nitrox's `std` takes a kernel's code as it is, and a code negated named another error | the same refusal, read back as `std` reads a code: `NotFound`, not what `10` would name |
