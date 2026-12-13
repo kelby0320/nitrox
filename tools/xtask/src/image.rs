@@ -253,9 +253,15 @@ pub(crate) fn system_profile(mode: BuildMode) -> R<String> {
          [[package]]\n\
          name = \"ripgrep\"\n\
          version = \"{}\"\n\
+         path = \"{}\"\n\
+         \n\
+         [[package]]\n\
+         name = \"fetch\"\n\
+         version = \"0.1.0\"\n\
          path = \"{}\"\n",
         crate::ports::ripgrep::VERSION,
         ripgrep_store()?,
+        fetch_store()?,
     );
     if mode.stages_test_data() {
         // Past a page, with the test package after it: a server reading the manifest's first page
@@ -349,6 +355,10 @@ after = [\"test-harness\"]\n\
 # To bind a channel of its own into a namespace it made, and answer its own lookups\n\
 # with `SUBNAMESPACE` (administration Part C.4).\n\
 syscaps = [\"BIND_NAMESPACE\"]\n\
+# To build a session's namespace, as `fetch` meets one: the profile's projections, `/system/tls`\n\
+# among them, and `netstack`.\n\
+profile = true\n\
+routes = [\"netstack\"]\n\
 \n\
 [service.boot-probe.restart]\n\
 policy = \"never\"\n";
@@ -457,6 +467,8 @@ fn cpio_entry(out: &mut Vec<u8>, ino: u32, name: &str, data: &[u8]) {
 pub(crate) fn userspace_bin_path(name: &str) -> PathBuf {
     if name == "rg" {
         crate::ports::ripgrep::program()
+    } else if crate::ports::SMALL.contains(&name) {
+        crate::ports::small_dir().join(name)
     } else if crate::build::TEST_PORTS.contains(&name) {
         crate::ports::release_dir().join(name)
     } else {
@@ -473,6 +485,11 @@ fn store_hash(bytes: &[u8]) -> String {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h:016x}")[..12].to_string()
+}
+
+/// The store path of `fetch`'s package, which holds `fetch` alone.
+pub(crate) fn fetch_store() -> R<String> {
+    store_path_for_all(&["fetch"], "fetch", "0.1.0")
 }
 
 /// The store path of `ripgrep`'s package, which holds `rg` alone.
@@ -499,9 +516,12 @@ pub(crate) fn package_bytes(bins: &[&str], elf: &dyn Fn(&str) -> R<Vec<u8>>) -> 
             bytes.extend_from_slice(display.as_bytes());
         }
     }
-    // The manual travels with `man`.
+    // The manual travels with `man`, and the gate's test authority with `boot-probe`.
     if bins.contains(&"man") {
         bytes.extend(manual_bytes()?);
+    }
+    if bins.contains(&"boot-probe") {
+        bytes.extend(fs::read(crate::tls_peers::certificates()?.join(crate::tls_peers::AUTHORITY))?);
     }
     for b in bins {
         bytes.extend(elf(b)?);

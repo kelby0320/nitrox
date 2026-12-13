@@ -42,6 +42,7 @@ mod file_io;
 mod filelib;
 mod files;
 mod gates;
+mod https;
 mod joins;
 mod mapping;
 mod net;
@@ -120,6 +121,9 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
     // SAFETY: the four registers as the kernel set them at entry, wrapped here and nowhere else.
     let mut start = unsafe { Start::from_registers(notif, root_ns, control, arg0) };
     log::write(b"boot-probe: up\n");
+    // Held to the end, as its closing tells `service-mgr` this probe is gone.
+    let control: Option<Handle<Channel, Only>> = start.take_handle0();
+    let handed = https::Handed::receive(control.as_ref());
     let notify = start.notify.take();
     let Some(root) = start.root.take() else {
         log::write(b"boot-probe: no root namespace FAIL\n");
@@ -228,7 +232,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & registry_test(root)
         & past_two_tib_test(root)
         & devices_test(root)
-        & net::net_test(root, notify.as_ref())
+        & net::net_test(root, notify.as_ref(), &handed)
         & storage_test(root)
         & storage_mount_test(root)
         & io_counters_test(root)

@@ -52,8 +52,8 @@ Every dependency must clear all of:
   every build a fresh roll of the dice.
 - **A crate we must patch is vendored**, in `third_party/<crate>/`, exactly as crates.io published
   it, with each change a commit of its own on top, listed in `third_party/<crate>/PATCHES.md` with
-  the test that holds it; `[patch.crates-io]` in `userspace/Cargo.toml` points at it (decision log, 2026-12-09).
-  smoltcp is the first.
+  the test that holds it; `[patch.crates-io]` in `userspace/Cargo.toml` points at it (decision log, 2026-12-09),
+  or in `ports/Cargo.toml` for a port's. smoltcp is the first; `getrandom` and `ureq`, the ports', follow.
 - **The whole transitive tree clears the same bar.** Count it before agreeing to it — one
   crate can bring six.
 

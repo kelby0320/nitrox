@@ -1,0 +1,161 @@
+//! **`fetch` over HTTPS**, from the host's `openssl s_server`s (xtask's `tls_peers.rs`), in a
+//! namespace binding `/system/tls` as a session's does, and in one `libsession` builds.
+
+use super::std_programs::{Given, Ran, failed, run_given};
+use super::*;
+use libkern::abi::EXIT_NORMAL;
+use libos::{Channel, Notify};
+use libsession::{Members, build_namespace};
+use libstream::wire::Record;
+
+type Endpoint = Handle<Channel, Only>;
+
+const OVER_TLS13: &str = "https://https.nitrox.test:47443/page.txt";
+const OVER_TLS12: &str = "https://https.nitrox.test:47444/page.txt";
+const BY_ADDRESS: &str = "https://10.0.2.2:47444/page.txt";
+const UNTRUSTED: &str = "https://https.nitrox.test:47445/page.txt";
+const WRITTEN: &str = "/system/fetched-page";
+
+/// What `service-mgr` hands boot-probe after its log endpoint, as its declaration's `profile` and
+/// `routes` ask: the profile server's endpoint, and a route to `netstack`.
+pub(super) struct Handed {
+    profile: Option<Endpoint>,
+    net: Option<Endpoint>,
+}
+
+impl Handed {
+    pub(super) fn receive(control: Option<&Endpoint>) -> Handed {
+        let next = || control.and_then(receive);
+        let _log = next();
+        let profile = next();
+        Handed { profile, net: next() }
+    }
+}
+
+/// The next handle `control` brings, read positionally: an empty message is `None`.
+fn receive(control: &Endpoint) -> Option<Endpoint> {
+    let mut set = WaitSet::<1>::new();
+    let came = set.add(control).and_then(|_| set.wait(Deadline::at(clock_ns() + 5_000 * MS)));
+    came.ok().filter(|s| !s.is_empty())?;
+    control.recv(&mut Msg::new()).ok()?.take(0)
+}
+
+pub(super) fn https_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>, handed: &Handed) -> bool {
+    const WHAT: &[u8] = b"fetch: over TLS 1.3 and 1.2, trusting the authority /system/tls adds";
+    let (Some(notify), Some(profile)) = (notify, handed.profile.as_ref()) else {
+        return words::verdict_line(WHAT, Some(b"no notifications, or no profile server's endpoint handed"));
+    };
+    // The root's, with `/system/tls` bound as a session binds it: `/system` stays the root's, so
+    // `-o` has somewhere to write.
+    let Some(ns) = root.copy().ok().filter(|ns| ns.bind_server("/system/tls", profile.as_ref(), "/tls").is_ok()) else {
+        return words::verdict_line(WHAT, Some(b"no copy of the root with /system/tls bound"));
+    };
+    let given = Given { namespace: Some(&ns), ..Given::default() };
+    let fetch = |args: &[&str], code: i32| fetch(root, notify, &given, args, code);
+    let Some(page) = fetch(&["fetch", OVER_TLS13], 0) else { return words::verdict_line(WHAT, Some(b"not started")) };
+    if !page.ours || !page.err.is_empty() || page.out.is_empty() {
+        return failed(WHAT, b"the page over TLS 1.3 was not fetched whole", &page);
+    }
+    let mut ok = words::verdict_line(WHAT, None);
+    ok &= written_over_tls12(&fetch, root, &page.out);
+    ok &= refused(&fetch, root, &page.out);
+    ok &= from_a_session(root, notify, profile, handed.net.as_ref(), &page.out);
+    if ok {
+        let hash =
+            page.out.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+        let line = alloc::format!("boot-probe: fetch: the gate's page, {} bytes, FNV-1a {hash:016x}\n", page.out.len());
+        log::write(line.as_bytes());
+    }
+    ok
+}
+
+/// `fetch` with `args`, which must end `code`.
+fn fetch(root: Root<'_>, notify: &Handle<Notify, Only>, given: &Given<'_>, args: &[&str], code: i32) -> Option<Ran> {
+    let ours = move |kind, ended| (kind, ended) == (EXIT_NORMAL, code);
+    run_given(root, notify, ("/bin/fetch", args, &Record::default()), given, None, ours)
+}
+
+/// **Over TLS 1.2, with `-o`**: the file read back is the page, and nothing is left beside it.
+fn written_over_tls12(fetch: &dyn Fn(&[&str], i32) -> Option<Ran>, root: Root<'_>, page: &[u8]) -> bool {
+    const WHAT: &[u8] = b"fetch: over TLS 1.2, written with -o and read back";
+    let Some(ran) = fetch(&["fetch", "-o", WRITTEN, OVER_TLS12], 0) else {
+        return words::verdict_line(WHAT, Some(b"not started"));
+    };
+    let read = libfs::read(root, WRITTEN).unwrap_or_default();
+    let beside = libfs::file_len(root, &alloc::format!("{WRITTEN}.fetching"));
+    match () {
+        _ if !ran.ours || !ran.err.is_empty() => failed(WHAT, b"it did not end 0, quietly", &ran),
+        _ if read != page => failed(WHAT, b"the file is not the page", &ran),
+        _ if beside.is_some() => failed(WHAT, b"what it wrote beside the file is left", &ran),
+        _ => words::verdict_line(WHAT, None),
+    }
+}
+
+/// **Refused by name and by issuer**, each for its own reason, and the file `-o` named as it was.
+fn refused(fetch: &dyn Fn(&[&str], i32) -> Option<Ran>, root: Root<'_>, page: &[u8]) -> bool {
+    const BY_NAME: &[u8] =
+        b"fetch: by address, refused, the certificate naming no address, the file as it was, nothing beside it";
+    const BY_ISSUER: &[u8] = b"fetch: from a server whose authority no image trusts, refused UnknownIssuer";
+    let said = |ran: &Ran, reason: &[u8]| ran.ours && ran.err.windows(reason.len()).any(|w| w == reason);
+    let by_name = match fetch(&["fetch", "-o", WRITTEN, BY_ADDRESS], 1) {
+        None => words::verdict_line(BY_NAME, Some(b"not started")),
+        Some(ran) if !said(&ran, b"not valid for name") => failed(BY_NAME, b"not refused for its name", &ran),
+        Some(ran) if libfs::read(root, WRITTEN).ok().as_deref() != Some(page) => {
+            failed(BY_NAME, b"the file it was to replace changed", &ran)
+        }
+        Some(ran) if libfs::file_len(root, &alloc::format!("{WRITTEN}.fetching")).is_some() => {
+            failed(BY_NAME, b"what it wrote beside the file is left", &ran)
+        }
+        Some(_) => words::verdict_line(BY_NAME, None),
+    };
+    let by_issuer = match fetch(&["fetch", UNTRUSTED], 1) {
+        None => words::verdict_line(BY_ISSUER, Some(b"not started")),
+        Some(ran) if !said(&ran, b"UnknownIssuer") => failed(BY_ISSUER, b"not refused for its issuer", &ran),
+        Some(_) => words::verdict_line(BY_ISSUER, None),
+    };
+    let _ = libfs::remove_entry(root, WRITTEN);
+    by_name & by_issuer
+}
+
+/// **From a session's namespace**, as `libsession` builds one: the profile's projections and
+/// `netstack`, and nothing of the root's but `/dev/entropy` and `/proc/cpus`. Its `netstack` is the
+/// route `routes` hands boot-probe, not a session's endpoint, which only `service-mgr` may hold:
+/// `test-interactive` connects and resolves through that one, from a real session.
+fn from_a_session(
+    root: Root<'_>,
+    notify: &Handle<Notify, Only>,
+    profile: &Endpoint,
+    net: Option<&Endpoint>,
+    page: &[u8],
+) -> bool {
+    const WHAT: &[u8] = b"fetch: from a namespace libsession builds, as a session's";
+    let members = Members {
+        root_ns: Some(root),
+        fs_endpoint: None,
+        profile_endpoint: Some(profile.as_ref()),
+        tty_endpoint: None,
+        clipboard_endpoint: None,
+        home: "",
+        user: b"",
+        bind_fonts: false,
+        bind_manual: false,
+        bind_tls: true,
+        bind_console: false,
+        views_endpoint: None,
+        views_base: "",
+        devices_endpoint: None,
+        storage_endpoint: None,
+        services_endpoint: None,
+        net_endpoint: net.map(Handle::as_ref),
+        bind_applications: false,
+        draw_endpoint: None,
+        desktop_endpoint: None,
+    };
+    let Some(built) = build_namespace(&members) else { return words::verdict_line(WHAT, Some(b"not built")) };
+    let given = Given { namespace: Some(&built.ns), ..Given::default() };
+    match fetch(root, notify, &given, &["fetch", OVER_TLS13], 0) {
+        None => words::verdict_line(WHAT, Some(b"not started")),
+        Some(ran) if !ran.ours || ran.out != page => failed(WHAT, b"the page was not fetched whole", &ran),
+        Some(_) => words::verdict_line(WHAT, None),
+    }
+}

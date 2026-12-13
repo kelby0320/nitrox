@@ -18,7 +18,7 @@ pub mod projection {
     ///
     /// A fixed list, so a store package's contents never decide what appears in a namespace:
     /// a package is data, not policy.
-    pub const PROJECTED: [&str; 3] = ["bin", "applications", "manual"];
+    pub const PROJECTED: [&str; 4] = ["bin", "applications", "manual", "tls"];
 
     /// Split a resolve suffix into the projection it names and the entry within it, or `None` if it
     /// names no projection this server offers.
@@ -51,6 +51,8 @@ pub mod projection {
             assert_eq!(split_suffix("applications/nxterm.toml"), Some(("applications", "nxterm.toml")));
             assert_eq!(split_suffix("manual"), Some(("manual", "")));
             assert_eq!(split_suffix("manual/man.1.md"), Some(("manual", "man.1.md")));
+            assert_eq!(split_suffix("tls"), Some(("tls", "")));
+            assert_eq!(split_suffix("tls/nitrox-test.pem"), Some(("tls", "nitrox-test.pem")));
 
             // A program *called* `applications`.
             assert_eq!(split_suffix("bin/applications"), Some(("bin", "applications")));

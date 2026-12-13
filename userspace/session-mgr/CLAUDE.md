@@ -156,6 +156,9 @@ from the same `Members`, with `/applications` and the console off and `/dev/draw
   the profile server's projection of each package's `manual/`, at the base `/manual`, so no
   session can change a page; `man` reads it, from any shell, a terminal window's included
   (pre-Phase-7 Part G.1);
+- `/system/tls` — the authorities `fetch` trusts beside Mozilla's, in **both columns and every
+  application** (`bind_tls`): the profile server's projection of each package's `tls/`, at the base
+  `/tls`, so no session can add an authority every user trusts (`spec/tls-authorities.md`);
 - **never the machine's block devices.** From Phase 5 Part H.1 until administration Part G.3 an
   installer boot's session held every one; now a program reaches a disk only through the view
   broker's `disks` grant, as `with admin nxinstall` does.

@@ -535,7 +535,7 @@ struct Mgr {
     services: Services,
     held: Vec<Held>,
     terminal: Option<Endpoint>,
-    /// `init`'s endpoints for the login chain, until it takes them.
+    /// `init`'s endpoints for the login chain, the profile server's kept for `profile` declarers.
     fs_endpoint: Option<Endpoint>,
     profile_endpoint: Option<Endpoint>,
     /// `init`'s clock node, until the service that declares it takes it.
@@ -758,8 +758,7 @@ impl Mgr {
 
     fn start(&mut self, i: usize, bringup: bool) -> bool {
         let server = self.svcs[i].decl.endpoint.is_some();
-        let named = self.svcs[i].decl.routes.clone();
-        let routes = named.iter().map(|n| self.route_copy(n, None)).collect();
+        let routes = self.handed(i);
         let (h, ctrl) = spawn_service(&self.root, self.registry.as_ref(), &self.svcs[i].decl, &mut self.clock, routes);
         let s = &mut self.svcs[i];
         if h.is_some() {
@@ -1569,7 +1568,7 @@ impl Mgr {
     fn start_login_chain(&mut self) {
         let chain = ChainEndpoints {
             fs: self.fs_endpoint.take(),
-            profile: self.profile_endpoint.take(),
+            profile: dup_endpoint(self.profile_endpoint.as_ref()),
             services: dup_endpoint(self.services.session_client.as_ref()),
             ..ChainEndpoints::routes(|name, through| self.route_copy(name, through))
         };

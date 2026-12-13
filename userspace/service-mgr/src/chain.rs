@@ -122,3 +122,17 @@ fn bring_up_desktop_session(root: &Handle<Namespace, NsReadOnly>, mut set: Chain
     }
     Some((h, ctrl))
 }
+
+impl Mgr {
+    /// What service `i` is handed after its clock node: a copy of the profile server's endpoint if
+    /// it declares `profile`, then a route to each server its `routes` names.
+    pub(crate) fn handed(&mut self, i: usize) -> Vec<Option<Endpoint>> {
+        let named = self.svcs[i].decl.routes.clone();
+        let mut handed = Vec::new();
+        if self.svcs[i].decl.profile {
+            handed.push(dup_endpoint(self.profile_endpoint.as_ref()));
+        }
+        handed.extend(named.iter().map(|n| self.route_copy(n, None)));
+        handed
+    }
+}

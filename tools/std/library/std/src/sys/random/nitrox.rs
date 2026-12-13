@@ -1,17 +1,18 @@
 //! Random bytes from the kernel's generator, read through the `/dev/entropy` the program's
 //! namespace binds (`libos::entropy`).
 
-use crate::sys::pal::names::root;
+use crate::io;
+use crate::sys::pal::names::{error, root};
 
-fn fill(bytes: &mut [u8]) -> Result<(), libos::Error> {
-    let ns = root().map_err(|_| libos::Error::from(libkern::KError::NotFound))?;
-    libos::entropy::Source::open(ns)?.fill(bytes)
+/// The generator's bytes, waiting while it is unseeded; `NotFound` with no generator.
+pub fn fill(bytes: &mut [u8]) -> io::Result<()> {
+    libos::entropy::Source::open(root()?).map_err(error)?.fill(bytes).map_err(error)
 }
 
 /// A namespace with no generator has no random bytes to give, and a guess would be worse than none.
 pub fn fill_bytes(bytes: &mut [u8]) {
     if let Err(e) = fill(bytes) {
-        panic!("no random bytes: this program's /dev/entropy answered {e:?}");
+        panic!("no random bytes: this program's /dev/entropy answered {e}");
     }
 }
 

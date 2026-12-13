@@ -40538,3 +40538,106 @@ calls, three of them made again after the detail's review:
   authority and its leaves. A server in xtask on rustls was the other: with graviola, it would be
   the client's own crypto checking itself; with ring, it would build C on the host; and making the
   certificates would take rcgen.
+
+## 2026-12-13 — Phase 8 Part E.1 built: `getrandom`, and random bytes asked for
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *E.1*.
+- **`getrandom` 0.4.4 is vendored** at `third_party/getrandom/`, its SHA-256 the one crates.io's
+  API and index give, with an arm for Nitrox calling `std::os::nitrox::random::fill`. The ports'
+  manifest names it in a `[patch]`, so a port builds with no flag of ours.
+- **`std::os::nitrox::random::fill`**, new in our `std` (patch `0017`), marked stable so a crate
+  needs no `#![feature]`, is `sys::random`'s fallible `fill` over `libos::entropy::Source`, which
+  now says why it gives nothing rather than only panicking.
+- **getrandom gives Nitrox's codes back as they came**, negative, beside Solid's: our `std` takes a
+  kernel's code as it is, and the code negated, as upstream gives every other system's, named
+  another error. Not planned; found writing the arm, and held by the refusal's check.
+- **`std-random` holds the arm**: two buffers through `getrandom`, which must differ from each
+  other and from the other run's, neither all zeros; and, in a namespace with no generator, a
+  refusal read back as `std` reads it, `NotFound`. Each controlled against an arm filling zeros,
+  one constant, the same bytes each run, a refusal turned to zeros, and the code negated.
+- **What the ports link from outside their workspace is held** to `ports::CRATES` by `cargo tree`,
+  as `rg`'s is, and the image's licence check takes that list: `cfg-if` and `getrandom`.
+- **rustls, `rustls-graviola` and `webpki-root-certs`, and the CPU check, come with `fetch`** in
+  E.2: the licence check refuses a licence for a crate no program takes.
+
+## 2026-12-13 — Phase 8 Part E.2 built: `fetch`
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *E.2*;
+[`toolchain.md`](architecture/toolchain.md) § *fetch*.
+- **`fetch`, a port of our own**: `ureq` 3.6.0 over `std::net`, rustls 0.23.49 with `tls12` and
+  `rustls-graviola` 0.4.6, and Mozilla's roots as `webpki-root-certs` 1.0.12 beside `/system/tls`'s
+  authorities. 2,241,984 bytes at the workspace's new `release-small` profile, staged in every image
+  as the store package `fetch-0.1.0`.
+- **`ureq` 3.6.0 is vendored**, a body the connection's close ends refused when a reset, an abort or
+  a TLS close with no `close_notify` ends it. The change keys on the body's mode, so a chunked body
+  whose last chunk came before a reset is still taken, as `ureq` takes it.
+- **`getrandom` names Nitrox in its `check-cfg`**: a host's compiler, building it for `fetch`'s host
+  tests, does not know the OS, and warned.
+- **`/system/tls` is profile-server's fourth projection**, bound by `libsession`'s new `bind_tls`
+  wherever `bind_manual` is set: both columns and every application. A missing `tls/` in a package is
+  empty, as a missing `manual/` is.
+- **An authorities file is counted by its `-----BEGIN` lines**: the PEM parse passes over a block of
+  a kind it does not name, without a word, so a file is refused whole when it read fewer blocks
+  than it holds, beside one of another kind or a certificate that is no trust anchor.
+- **`graviola` and `rustls-graviola` publish no licence file**, though both declare Apache-2.0, ISC or
+  MIT-0: the texts are their repository's `LICENSE` at the commit each crate names.
+- **Held by host tests**, `cargo test -p fetch` in `cargo xtask test`, against plain and TLS servers
+  of their own (a leaf for `127.0.0.1` and its key, the authority's key not kept). Each is controlled
+  against its mutation: `ureq`'s change reverted, the block count or the anchor check dropped, the
+  files' authorities in place of Mozilla's, `-o` written in place, BMI2 left off, an eleventh
+  redirect followed, a 404 taken, the deadline dropped. Miri leaves it out: graviola's assembly.
+- **Not yet booted over HTTPS**: E.3's gate.
+
+## 2026-12-13 — Phase 8 Part E.3 built: the HTTPS gate
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *E.3*.
+- **The root namespace binds no `/system/tls`**, the maintainer's call. `init` binds what booting
+  needs, the mounts `init.toml` names and `/bin`, which it spawns `service-mgr` from and every
+  declaration names its executable in; `/system/manual` and `/applications` are the sessions' alone,
+  and `/system/tls` with them. `service-mgr` binds in the root only at a declaration's `endpoint`.
+  Binding it in `init` was offered and withdrawn as a one-off; handing boot-probe what a session
+  supervisor gets was chosen.
+- **A declaration's `profile = true` hands a service the profile server's endpoint**, a copy of the
+  one `service-mgr` carries from `init`, which it now keeps beside the login supervisors' copies,
+  after the clock node and before its `routes`. A test image's `boot-probe` declares it with
+  `routes = ["netstack"]`. A service sees the machine's authorities only if it asks.
+- **boot-probe runs `fetch` on `test-qemu`'s machine alone**, after `std::net`'s checks, as only that
+  gate serves the host's side; every gate booting a test image runs boot-probe. It runs it
+  **in a copy of the root with `/system/tls` bound** as a session binds it,
+  so `-o` has `/system` to write in, and once in a namespace `libsession` builds from those two
+  endpoints. Over TLS 1.3 and 1.2 from three `openssl s_server`s on the host, refused by address,
+  `not valid for name`, and by an authority no image trusts, `UnknownIssuer`, each reason matched;
+  `-o` read back, and left as it was by the refusal.
+- **The certificate set** is made by a test image's build, in `tools/build-cache/tls/`, beside the
+  last and renamed in with a stamp written last, checked as a set at each use; valid from when made,
+  as OpenSSL 3.0's `x509` takes no start date. A port taken before a server starts is refused, as
+  `s_server` that cannot bind ends `0`; each server must answer before the boot.
+- **The page's length and FNV-1a are held to the served file's** by `test-qemu`: the expected answer
+  is the file, not a second rule for it.
+- **`test-interactive`'s session lists `/system/tls`**, empty on the release image.
+- Each check is controlled against its mutation: `/system/tls` not read, not bound in a session's
+  namespace, TLS 1.3 alone offered, verification off, the by-address fetch refused for another
+  reason, `-o` written in place, and the body read in part. **`tls12` taken off `fetch`'s manifest is
+  no control**: `rustls-graviola` and `ureq` turn rustls's `tls12` on themselves, and the gate passed
+  with it gone; the versions `ureq` offers, cut to TLS 1.3, is the one that bites.
+
+## 2026-12-13 — Phase 8 Part E, after its review: authorities that say so, `-o` on the disk
+
+[`tls-authorities.md`](spec/tls-authorities.md), [`fetch(1)`](manual/1/fetch.md),
+`third_party/ureq/PATCHES.md`.
+- **An added authority must say it is one**: its basic constraints a CA, and its key usage, where it
+  has one, signing certificates. rustls takes any certificate as a trust anchor, so a server's own
+  leaf in `/system/tls` was taken, and its key could sign for every name; the file holding it is now
+  refused whole, as a key is. `fetch` reads the two extensions itself, as rustls does not.
+- **`fetch -o` writes its body back before the rename**: the rename reached the disk and the bytes
+  did not, so a machine stopped after `fetch` ended 0 had the file as zeros at its new length, the
+  old one gone. A boot killed after `fetch -o` over a synced file, its disk read on the host, showed
+  64 KiB of zeros; with the sync, the page. **`FILE.fetching` is made new**: one already there is
+  someone's, and was truncated, then removed on a failure.
+- **No proxy is taken from the environment**: ureq's default read `ALL_PROXY`, `HTTPS_PROXY` and
+  `HTTP_PROXY`, and sent the request there.
+- **A redirect's body, thrown away, ends at any close**: the vendored change that cuts a body at a
+  reset reached it too, and failed a fetch upstream follows.
+- A namespace with no network stack is said in `std`'s words, not as a name with no address; a
+  directory of authorities that cannot be listed is said so; a carriage return starts a PEM line for
+  the block count, as for the parse.

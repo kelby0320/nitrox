@@ -96,7 +96,8 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `alloc` | `alloc/nitrox.rs` | `libheap::Heap`, the engine every program's heap is |
 | `io::error` | `io/error/nitrox.rs`: a code is a `KError`'s wire value | its kind is `libos::Error::kind()`'s |
 | `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | a spawned thread's run ends with them |
-| `random` | `random/nitrox.rs` | `libos::entropy`, the `/dev/entropy` the namespace binds; with none, `fill_bytes` panics and `HashMap`'s keys are addresses, as `unsupported`'s are |
+| `random` | `random/nitrox.rs` | `libos::entropy`, the `/dev/entropy` the namespace binds, waiting while the generator is unseeded; with none, `fill_bytes` panics and `HashMap`'s keys are addresses, as `unsupported`'s are |
+| `os` | `os/nitrox/`: `std::os::nitrox::random::fill`, the generator's bytes or why there are none (`NotFound` with no generator), marked stable, so a crate asks for it with no `#![feature]`. It is what `getrandom`'s arm for Nitrox calls (`third_party/getrandom`): `std::fs` cannot read the generator, a device node, and would take its empty answer while unseeded for an end of file | `random`'s `fill` |
 | `args`, `env` | `args/nitrox.rs`, `env/nitrox.rs` | the setup message's `argv` and environment, as strings (`libstream::setup::environment_strings`); `set_var` changes this copy |
 | `stdio` | `stdio/nitrox.rs`: raw bytes; stdin a message at a time from the channel the stage is fed, else a line at a time from its terminal (`ReadLine`, its newline put back, `Ctrl-D` its end, and a read `Ctrl-C` cut short read again, the stop being the shell's to ask); stdout and stderr a message a write | the stage's channels, as `pipe::Stream`s; a panic's message on stderr; one request at a time on the terminal |
 | `pipe` | `pipe/nitrox.rs`: a pipe is one end of an IPC channel, raw bytes a message a write, an empty message read past and the stream ended by its last message or its close; `io::pipe` a channel's two ends | `libstream`'s `IpcPort` |
@@ -141,8 +142,9 @@ its output as lines at its own ends of a pipeline ([`pipeline-stdio.md`](../spec
 ## Ports
 
 `ports/` is a workspace of programs that use `std`, each a directory holding one program of its
-name. **It carries no build configuration of ours**, as a crate from crates.io would not: `cargo
-xtask ports` builds it with our toolchain by its path, `-Z build-std=std,panic_abort` and the target
+name. **It carries no build flags of ours**, as a crate from crates.io would not. What its manifest
+adds is a `[patch]` for each crate vendored with an arm for Nitrox, `getrandom`'s
+(`third_party/getrandom/PATCHES.md`). `cargo xtask ports` builds it with our toolchain by its path, `-Z build-std=std,panic_abort` and the target
 spec, then reads each binary and requires it to link as a Nitrox program must: `ET_EXEC` for
 x86_64 with no interpreter; segments the kernel's loader maps, each page-congruent with its offset,
 within the user half and clear of its stack, sharing no page, claiming 16 MiB at most in an image a
@@ -154,6 +156,10 @@ the toolchain step; from a clean target it takes about twenty seconds.
 
 It also requires the `stdio: bytes` note of each. **Without an entry, lld keeps nothing**: a `std`
 program with no `_start` linked to an empty image, `std` and its crates collected away.
+
+**What the ports link from outside their workspace is held**: `cargo tree -e normal` for our target
+to `ports::CRATES`, as `rg`'s is to its list, and the image's licence check takes that list. Their
+lockfile names more, for other systems, which nothing builds.
 
 **The test ports**, `std-hello`, `std-panic`, `std-overflow`, `std-stop`, `std-threads`, `std-files`,
 `std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process` and `std-net`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
@@ -178,7 +184,9 @@ short by `Ctrl-C`, until `Ctrl-D`, a thread asking meanwhile whether stdin is a 
 which of its streams is a terminal. `std-env` prints its arguments and environment and
 moves through the working directory. `std-clock` sleeps 30 ms on an `Instant` and prints the wall
 clock, held within 5 s of boot-probe's. `std-random` runs twice, and must hash one string
-differently each time.
+differently each time; it fills two buffers through `getrandom`, which must differ from each other
+and from the other run's, neither all zeros. Run in a namespace with no generator, `getrandom` must
+refuse it, `NotFound`, read back as `std` reads the code.
 
 `std-process` starts `std-child` by name through `PATH` and by path, reads its output, feeds its
 stdin and reads its stdout and stderr, passes it an environment and a directory, lets it inherit
@@ -204,7 +212,7 @@ loopback, a connected socket's stray dropped; and is refused IPv6.
 **`rg` is ripgrep 16.0.0 built from its published package**, the phase's proof
 (`tools/xtask/src/ports/ripgrep.rs`), **with one change of ours**, `ports/ripgrep/ignore.diff`.
 `cargo xtask ports` builds it after the workspace, and an image built without the test ports builds
-it alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the target spec.
+it and `fetch` alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the target spec.
 
 - **The change is to `ignore` 0.4.35**, which ripgrep walks directories with: on a system neither
   Unix nor Windows its parallel walk's two constructors of an entry were stubs that failed, so
@@ -232,3 +240,35 @@ it alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the
 - **A current build costs well under a second; from nothing, about 70 seconds.**
 - **The image stages it as the store package `ripgrep-16.0.0`**, which the system profile names
   beside `coreutils`, so `/bin/rg` is in every session. `rg(1)` says what it cannot do yet here.
+
+### fetch
+
+**`fetch` is a port of our own** (`ports/fetch`, [`fetch(1)`](../manual/1/fetch.md)), a member of the
+workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with `rustls-graviola`
+0.4.6's crypto, and Mozilla's roots as `webpki-root-certs`' certificates, beside the authorities in
+`/system/tls` ([`tls-authorities.md`](../spec/tls-authorities.md)).
+- **Two crates it stands on are vendored**, as smoltcp is, a `[patch]` of the workspace's naming each:
+  `getrandom` 0.4.4, with an arm for Nitrox over `std::os::nitrox::random::fill`, which graviola
+  draws its bytes through; and `ureq` 3.6.0, where a body the connection's close ends is not ended
+  by a reset, an abort or a TLS close with no `close_notify`, each of which may cut it short
+  (`third_party/<crate>/PATCHES.md`).
+- **Its profile is the workspace's `release-small`**: opt-level `"s"`, LTO, one codegen unit,
+  stripped, 2.2 MB. At `release` it is 3.9 MB of the 4 MiB a spawn takes; graviola's work is in its
+  assembly, which the level does not touch. `cargo xtask ports` builds the other members at
+  `release` and it here (`ports::SMALL`).
+- **It asks for graviola's CPU features first**, AES, PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2, and
+  names those missing, rather than meet graviola's panic or an invalid opcode: graviola asserts six,
+  and its P-256 code runs BMI2's `mulx` without asking.
+- **What it links is in `ports::CRATES`**, 22 crates with `getrandom`'s `cfg-if`, held by `cargo tree`.
+- **Host-tested**, `cargo test -p fetch` in `cargo xtask test`, against servers of its own, plain and
+  TLS: every framing of a body cut short, redirects, a refusal's status, the deadline, the trust
+  list's refusals, the CPU check and `-o`.
+- **The image stages it as the store package `fetch-0.1.0`**, beside `ripgrep`, so `/bin/fetch` is
+  in every session.
+- **`test-qemu` fetches with it** from three `openssl s_server`s on the host, xtask's
+  (`tls_peers.rs`): TLS 1.3, TLS 1.2, and a leaf from an authority no image trusts, for
+  `https.nitrox.test`, which the gate's DNS server answers. The test package carries the gate's
+  authority as `tls/nitrox-test.pem`. boot-probe runs it in a copy of the root with `/system/tls`
+  bound, as a session binds it, and in a namespace `libsession` builds, from the profile server's
+  endpoint and `netstack`'s route its declaration's `profile` and `routes` hand it.
+

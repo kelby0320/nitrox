@@ -209,7 +209,10 @@ waits, and `test-qemu` finds the one after its restart held; the other two are `
 
 **A declaration's `routes` are handed on too**: the view broker names `netstack`, and is handed the
 route to it after the clock node, for its `net-listen` grant
-([`service-toml-schema.md`](../spec/service-toml-schema.md) § `routes`).
+([`service-toml-schema.md`](../spec/service-toml-schema.md) § `routes`). **And `profile`**, a copy of
+the profile server's endpoint, which `service-mgr` keeps beside the copies it gives the login
+supervisors: a test image's `boot-probe` declares it, with `routes = ["netstack"]`, to build a
+session's namespace as `fetch` meets one.
 
 **Declarations start in file order, each server's `Ready` awaited before the next**, which keeps
 the orders `init` relied on: the broker after the log it audits to, the device manager before the

@@ -99,7 +99,8 @@ fn echo_back(mut conn: TcpStream) {
 
 /// **The gate's names**, the same over UDP and TCP but one: `gate.nitrox.test` is `10.0.2.99`;
 /// `alias.nitrox.test` an alias of it; `many.nitrox.test` three addresses, too many for UDP, so its
-/// answer there is cut short and asked again over TCP; any other, no such name.
+/// answer there is cut short and asked again over TCP; `https.nitrox.test` the host, where the TLS
+/// servers are (`tls_peers.rs`); any other, no such name.
 fn dns_answer(query: &[u8], over_tcp: bool) -> Option<Vec<u8>> {
     let mut at = 12;
     let mut labels = Vec::new();
@@ -113,6 +114,7 @@ fn dns_answer(query: &[u8], over_tcp: bool) -> Option<Vec<u8>> {
     let a = |ip: [u8; 4]| [&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4][..], &ip].concat();
     let (rcode, truncated, records): (u16, bool, Vec<Vec<u8>>) = match name.as_str() {
         "gate.nitrox.test" => (0, false, vec![a([10, 0, 2, 99])]),
+        crate::tls_peers::NAME => (0, false, vec![a([10, 0, 2, 2])]),
         "alias.nitrox.test" => {
             let target = [&[4][..], b"gate", &[0xC0, 18]].concat();
             let cname = [&[0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, target.len() as u8][..], &target].concat();
@@ -228,6 +230,9 @@ mod tests {
         assert_eq!(said("alias.nitrox.test", false), (0x8180, 2));
         assert_eq!(said("many.nitrox.test", false), (0x8380, 0), "cut short over UDP");
         assert_eq!(said("many.nitrox.test", true), (0x8180, 3));
+        assert_eq!(said("https.nitrox.test", false), (0x8180, 1));
+        let answer = dns_answer(&query("https.nitrox.test"), false).unwrap();
+        assert!(answer.ends_with(&[10, 0, 2, 2]), "the host");
         assert_eq!(said("none.nitrox.test", false), (0x8183, 0), "no such name");
         assert_eq!(dns_answer(&query("gate.nitrox.test")[..20], false), None, "a query cut short");
     }

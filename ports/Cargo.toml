@@ -1,9 +1,11 @@
 # Programs that use `std`, built by `cargo xtask ports` with our toolchain, `nitrox`, named by its
-# path, for `x86_64-unknown-nitrox`. As a port from crates.io would, they carry no build
-# configuration of ours: the target spec carries the link.
+# path, for `x86_64-unknown-nitrox`. As a port from crates.io would, they carry no build flags of
+# ours: the target spec carries the link. What this manifest adds is a `[patch]` for each crate we
+# vendor with a change of ours, in `third_party/`, and `fetch`'s profile.
 [workspace]
 resolver = "3"
 members = [
+    "fetch",
     "std-child",
     "std-clock",
     "std-env",
@@ -19,3 +21,18 @@ members = [
     "std-stop",
     "std-threads",
 ]
+
+# `fetch`'s, which `cargo xtask ports` builds it at: a TLS client is 3.9 MB at `release`, of the
+# 4 MiB a spawn takes, and 2.2 MB here.
+[profile.release-small]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[patch.crates-io]
+# An arm for Nitrox, filling from `std::os::nitrox::random` (`third_party/getrandom/PATCHES.md`).
+getrandom = { path = "../third_party/getrandom" }
+# A body cut short is an error (`third_party/ureq/PATCHES.md`).
+ureq = { path = "../third_party/ureq" }

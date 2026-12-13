@@ -142,14 +142,23 @@ control channel right after the spawn — after the log endpoint, for a non-serv
 once**: the service holds the node and `service-mgr` does not. Only the view broker declares it
 (with `syscaps = ["BIND_NAMESPACE"]`, and a restart policy of `never`, so there is one move).
 
+### `profile` (optional, boolean; default `false`)
+
+**Since Phase 8 Part E.3** (2026-12-13). A service that says `profile = true` is **handed the
+profile server's endpoint**, a copy of the one `service-mgr` carries from `init` to the login
+supervisors: a message on its control channel after the clock node. It serves the store's
+read-only projections, `/bin`, `/applications`, `/system/manual` and `/system/tls`, so a service
+holding it can build a session's namespace, as only `boot-probe` does, in a test image.
+
 ### `routes` (optional, array of strings; default `[]`)
 
 **Since Phase 8 Part C.3** (2026-12-11). A service that names servers here is **handed a route to
 each**, `service-mgr`'s own endpoint that continues every resolve into whichever instance of that
-server runs: one message apiece on its control channel, after the clock node, in the order named,
+server runs: one message apiece on its control channel, after the profile server's, in the order named,
 and an empty message for a server this boot does not declare. A route to a server not up yet answers
-`NotFound` until it is. Only the view broker declares it, `routes = ["netstack"]`, which its
-`net-listen` grant binds at `/dev/net` in a view ([`views-toml-schema.md`](views-toml-schema.md)).
+`NotFound` until it is. The view broker declares `routes = ["netstack"]`, which its `net-listen`
+grant binds at `/dev/net` in a view ([`views-toml-schema.md`](views-toml-schema.md)), and so does a
+test image's `boot-probe`, binding it in a session's namespace it builds.
 A route reaches one server, the whole of it, so naming one is granting the service what it serves.
 
 ### `stop_timeout` (optional, duration string; default: the service manager's)

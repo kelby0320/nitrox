@@ -5,7 +5,8 @@ our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP
 (Parts B.2 and B.3, 2026-12-10), sockets, a channel each, with `libnet` (Part C.1, 2026-12-11),
 names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `net-listen` grant and
 four commands (C.3, 2026-12-11), and the loopback, a listener's address and named DNS servers (D.1,
-2026-12-12), and `std::net` over it all (D.2 and D.3, 2026-12-12); HTTPS (E) is not built.** What exists is a
+2026-12-12), and `std::net` over it all (D.2 and D.3, 2026-12-12), and `fetch`, HTTPS over `std::net`
+(Part E, 2026-12-13), which `test-qemu` holds against servers on the host.** What exists is a
 machine that takes an address on every network it is plugged into, and whose sessions resolve
 names, connect, send datagrams and ping over one, and listen through a grant. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
@@ -225,6 +226,10 @@ honours nonblocking and its timeout too. A count of what they were told keeps a
 follower from missing one between looking and waiting. So a read waiting with no timeout never holds
 back a write the peer is waiting for, nor a second write that needs the first's count.
 
+**HTTPS is `fetch`'s**, a port over `std::net` ([`fetch(1)`](../manual/1/fetch.md),
+[`toolchain.md`](toolchain.md) § *fetch*): `ureq`, rustls with `rustls-graviola`'s crypto, and
+Mozilla's roots beside the authorities `/system/tls` adds ([`tls-authorities.md`](../spec/tls-authorities.md)).
+
 ## 8. What holds it
 
 - **`netstack`'s host tests**: a read walked into state and frames, a stage filled to its write;
@@ -266,13 +271,16 @@ back a write the peer is waiting for, nor a second write that needs the first's 
 - **`test-interactive`**, in a session on the release image, against the same host servers: `net`
   shows its NIC leased; `lookup --server` resolves the host's name; a line crosses `connect` to the
   echo server and back; `connect --listen` is refused for the grant, and served under
-  `with admin`; and after `service --restart netstack`, `net` answers again.
+  `with admin`; and after `service --restart netstack`, `net` answers again; and `/system/tls` lists.
+- **`fetch`'s host tests**, and **`test-qemu`'s HTTPS**: `fetch` from three `openssl s_server`s on
+  the host, over TLS 1.3 and 1.2, refused by name and by an issuer no image trusts, `-o` read back,
+  and once from a namespace `libsession` builds; the page's length and hash held to the served
+  file's ([`toolchain.md`](toolchain.md) § *fetch*).
 - **Every other gate's machine has QEMU's default NIC**, which the release image's server leases;
   none checks it.
 
 ## 9. Not built
 
-- **TLS** (E) is not there.
 - **IPv6**, and `std`'s `ttl`, `linger`, `keepalive` and multicast, are `Unsupported`.
 - **A NIC's own address is not looped back**: a connection to it from the machine leaves by the
   NIC, which no peer answers for it.

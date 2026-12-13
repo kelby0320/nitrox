@@ -116,6 +116,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
     gate_nics(&mut cmd)?;
     test_qemu_usb_args(&mut cmd)?;
     let mut peers = Peers::start()?;
+    let _tls = crate::tls_peers::TlsPeers::start()?;
 
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
@@ -227,6 +228,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
             check_hot_plug(&transcript, &hot)?;
             check_link_flaps(&flaps)?;
             check_peers(&mut peers)?;
+            crate::tls_peers::check_page(&transcript)?;
             check_usb_listed(&transcript)?;
             check_past_two_tib()?;
             println!("\nxtask: integration tests PASSED (qemu exit {code})");
