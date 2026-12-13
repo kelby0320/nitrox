@@ -684,6 +684,10 @@ impl BodyHandler {
             let made_progress = match connection.maybe_await_input(timeout) {
                 Ok(v) => v,
                 Err(Error::Io(e)) => match e.kind() {
+                    // Changed for Nitrox: a body the connection's close ends is not ended by a
+                    // reset, an abort, or a TLS close with no close_notify, which rustls reads as
+                    // UnexpectedEof: any of them may cut it short. Only a clean close ends it.
+                    _ if call.body_mode() == BodyMode::CloseDelimited => return Err(Error::Io(e)),
                     io::ErrorKind::UnexpectedEof
                     | io::ErrorKind::ConnectionAborted
                     | io::ErrorKind::ConnectionReset => {
