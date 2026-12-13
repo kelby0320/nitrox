@@ -212,7 +212,7 @@ loopback, a connected socket's stray dropped; and is refused IPv6.
 **`rg` is ripgrep 16.0.0 built from its published package**, the phase's proof
 (`tools/xtask/src/ports/ripgrep.rs`), **with one change of ours**, `ports/ripgrep/ignore.diff`.
 `cargo xtask ports` builds it after the workspace, and an image built without the test ports builds
-it alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the target spec.
+it and `fetch` alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the target spec.
 
 - **The change is to `ignore` 0.4.35**, which ripgrep walks directories with: on a system neither
   Unix nor Windows its parallel walk's two constructors of an entry were stubs that failed, so
@@ -240,3 +240,29 @@ it alone, with our toolchain by its path, `-Z build-std=std,panic_abort` and the
 - **A current build costs well under a second; from nothing, about 70 seconds.**
 - **The image stages it as the store package `ripgrep-16.0.0`**, which the system profile names
   beside `coreutils`, so `/bin/rg` is in every session. `rg(1)` says what it cannot do yet here.
+
+### fetch
+
+**`fetch` is a port of our own** (`ports/fetch`, [`fetch(1)`](../manual/1/fetch.md)), a member of the
+workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with `rustls-graviola`
+0.4.6's crypto, and Mozilla's roots as `webpki-root-certs`' certificates, beside the authorities in
+`/system/tls` ([`tls-authorities.md`](../spec/tls-authorities.md)).
+- **Two crates it stands on are vendored**, as smoltcp is, a `[patch]` of the workspace's naming each:
+  `getrandom` 0.4.4, with an arm for Nitrox over `std::os::nitrox::random::fill`, which graviola
+  draws its bytes through; and `ureq` 3.6.0, where a body the connection's close ends is not ended
+  by a reset, an abort or a TLS close with no `close_notify`, each of which may cut it short
+  (`third_party/<crate>/PATCHES.md`).
+- **Its profile is the workspace's `release-small`**: opt-level `"s"`, LTO, one codegen unit,
+  stripped, 2.2 MB. At `release` it is 3.9 MB of the 4 MiB a spawn takes; graviola's work is in its
+  assembly, which the level does not touch. `cargo xtask ports` builds the other members at
+  `release` and it here (`ports::SMALL`).
+- **It asks for graviola's CPU features first**, AES, PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2, and
+  names those missing, rather than meet graviola's panic or an invalid opcode: graviola asserts six,
+  and its P-256 code runs BMI2's `mulx` without asking.
+- **What it links is in `ports::CRATES`**, 22 crates with `getrandom`'s `cfg-if`, held by `cargo tree`.
+- **Host-tested**, `cargo test -p fetch` in `cargo xtask test`, against servers of its own, plain and
+  TLS: every framing of a body cut short, redirects, a refusal's status, the deadline, the trust
+  list's refusals, the CPU check and `-o`.
+- **The image stages it as the store package `fetch-0.1.0`**, beside `ripgrep`, so `/bin/fetch` is
+  in every session.
+

@@ -38,6 +38,9 @@ pub struct Members<'a> {
     /// server's projection of each package's `manual/`, **read-only by that server**, which hands
     /// out no write right and refuses every change.
     pub bind_manual: bool,
+    /// Bind `/system/tls`, the authorities `fetch` trusts beside Mozilla's: the profile server's
+    /// projection of each package's `tls/`, read-only, so no session adds one every user trusts.
+    pub bind_tls: bool,
     /// Bind `/dev/console`. **False for a graphical session** (`graphical-session.md`, governing
     /// decision 3); the serial column binds it as its terminal.
     pub bind_console: bool,
@@ -124,6 +127,7 @@ pub fn build_namespace(members: &Members<'_>) -> Option<Constructed> {
         user,
         bind_fonts,
         bind_manual,
+        bind_tls,
         bind_console,
         views_endpoint,
         views_base,
@@ -265,6 +269,12 @@ pub fn build_namespace(members: &Members<'_>) -> Option<Constructed> {
         && ns.bind_server("/system/manual", profile, "/manual").is_err()
     {
         log::write(b"libsession: /system/manual bind FAIL (man finds no pages)\n");
+    }
+    if bind_tls
+        && let Some(profile) = profile_endpoint
+        && ns.bind_server("/system/tls", profile, "/tls").is_err()
+    {
+        log::write(b"libsession: /system/tls bind FAIL (fetch trusts no authority added here)\n");
     }
 
     // `/dev/console` → a direct-handle bind, resolved from our own namespace. **Skipped for a

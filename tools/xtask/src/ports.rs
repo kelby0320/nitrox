@@ -30,28 +30,92 @@ const MAX_IMAGE_BYTES: u64 = 4_190_208;
 
 /// **The crates the ports link from outside their workspace**, for our target, as `cargo tree -e
 /// normal` must say: each has its licences in `assets/licenses`.
-pub(crate) const CRATES: [(&str, &str); 2] = [("cfg-if", "1.0.5"), ("getrandom", "0.4.4")];
+pub(crate) const CRATES: [(&str, &str); 22] = [
+    ("base64", "0.23.1"),
+    ("bytes", "1.12.2"),
+    ("cfg-if", "1.0.5"),
+    ("getrandom", "0.4.4"),
+    ("graviola", "0.4.6"),
+    ("http", "1.6.0"),
+    ("httparse", "1.10.1"),
+    ("itoa", "1.0.19"),
+    ("log", "0.4.35"),
+    ("once_cell", "1.21.4"),
+    ("percent-encoding", "2.3.2"),
+    ("rustls", "0.23.49"),
+    ("rustls-graviola", "0.4.6"),
+    ("rustls-pki-types", "1.16.0"),
+    ("rustls-webpki", "0.103.17"),
+    ("subtle", "2.6.1"),
+    ("untrusted", "0.9.0"),
+    ("ureq", "3.6.0"),
+    ("ureq-proto", "0.7.2"),
+    ("utf8-zero", "0.8.1"),
+    ("webpki-root-certs", "1.0.12"),
+    ("zeroize", "1.9.2"),
+];
 
 /// Build every port and ripgrep, then check each one's link.
 pub(crate) fn cmd_ports() -> R<()> {
     crate::toolchain::cmd_toolchain()?;
-    let root = repo_root();
-    let ports = root.join("ports");
-    let mut cargo = userspace_cargo();
-    cargo.arg(format!("+{}", build_cache().join("toolchain").display()));
-    cargo.args(["build", "--release", "--locked", "-Z", "build-std=std,panic_abort", "-Z", "json-target-spec"]);
-    run(cargo.arg("--target").arg(target()).current_dir(&ports))?;
+    let ports = repo_root().join("ports");
+    let mut cargo = port_cargo("build");
+    cargo.args(["--release", "--workspace"]);
+    for small in SMALL {
+        cargo.args(["--exclude", small]);
+    }
+    run(cargo.current_dir(&ports))?;
     let members = ports_in(&ports)?;
-    for name in &members {
+    for name in members.iter().filter(|name| !SMALL.contains(&name.as_str())) {
         let elf = read_program(&release_dir(), name)?;
         said_linked(&format!("ports/{name}"), &elf)?;
     }
+    build_small()?;
     let linked = linked_by_ports(&ports, &members)?;
-    if let Some(why) = differs("the ports", "ports::CRATES", &linked, &CRATES) {
+    if let Some(why) = differs("the ports link", "ports::CRATES", &linked, &CRATES) {
         return Err(why.into());
     }
     println!("xtask: the ports link {} crates from outside their workspace, as listed ✓", CRATES.len());
     build_ripgrep()
+}
+
+/// Build what every image ships from crates.io, `fetch` and ripgrep, as an image without the test
+/// ports needs.
+pub(crate) fn cmd_shipped() -> R<()> {
+    crate::toolchain::cmd_toolchain()?;
+    build_small()?;
+    build_ripgrep()
+}
+
+/// **The ports built at `release-small`**, the workspace's profile for a program that must shrink:
+/// `fetch`, a TLS client, is 3.9 MB at `release`, of the 4 MiB a spawn takes.
+pub(crate) const SMALL: [&str; 1] = ["fetch"];
+
+/// Where [`SMALL`]'s programs are built.
+pub(crate) fn small_dir() -> PathBuf {
+    repo_root().join("ports/target/x86_64-unknown-nitrox/release-small")
+}
+
+fn build_small() -> R<()> {
+    let mut cargo = port_cargo("build");
+    cargo.args(["--profile", "release-small"]);
+    for small in SMALL {
+        cargo.args(["-p", small]);
+    }
+    run(cargo.current_dir(repo_root().join("ports")))?;
+    for name in SMALL {
+        let elf = read_program(&small_dir(), name)?;
+        said_linked(&format!("ports/{name} at release-small ({} bytes)", elf.len()), &elf)?;
+    }
+    Ok(())
+}
+
+/// `cargo <sub>` by our toolchain for the ports, `--locked`, for our target.
+fn port_cargo(sub: &str) -> std::process::Command {
+    let mut cargo = userspace_cargo();
+    cargo.arg(format!("+{}", build_cache().join("toolchain").display())).arg(sub);
+    cargo.args(["--locked", "-Z", "build-std=std,panic_abort", "-Z", "json-target-spec", "--target"]).arg(target());
+    cargo
 }
 
 /// The crates the workspace at `ports` links for our target, its own `members` left out.
@@ -80,20 +144,14 @@ fn listed(tree: &str) -> Vec<(String, String)> {
     crates
 }
 
-/// How the crates `what` links differ from `expected`, the list named `list`, if they do.
+/// How the crates `what` (`rg links`) differ from `expected`, the list named `list`, if they do.
 fn differs(what: &str, list: &str, linked: &[(String, String)], expected: &[(&str, &str)]) -> Option<String> {
     let expected: Vec<(String, String)> = expected.iter().map(|&(n, v)| (n.to_string(), v.to_string())).collect();
     let say = |c: &(String, String)| format!("{} {}", c.0, c.1);
     let extra: Vec<String> = linked.iter().filter(|c| !expected.contains(c)).map(say).collect();
     let missing: Vec<String> = expected.iter().filter(|c| !linked.contains(c)).map(say).collect();
     (!extra.is_empty() || !missing.is_empty())
-        .then(|| format!("{what} links {extra:?} past `{list}`, and not {missing:?} of it"))
-}
-
-/// Build ripgrep alone, as an image without the test ports needs.
-pub(crate) fn cmd_ripgrep() -> R<()> {
-    crate::toolchain::cmd_toolchain()?;
-    build_ripgrep()
+        .then(|| format!("{what} {extra:?} past `{list}`, and not {missing:?} of it"))
 }
 
 fn build_ripgrep() -> R<()> {

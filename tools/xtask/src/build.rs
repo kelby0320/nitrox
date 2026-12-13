@@ -124,7 +124,7 @@ pub(crate) fn cmd_build(mode: BuildMode) -> R<()> {
         }
         crate::ports::cmd_ports()?;
     } else {
-        crate::ports::cmd_ripgrep()?;
+        crate::ports::cmd_shipped()?;
     }
     // `None` in every mode: a feature flag nothing reads would still make the two builds' bytes
     // differ.

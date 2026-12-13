@@ -105,7 +105,7 @@ pub(crate) fn build(toolchain: &Path, target: &Path) -> R<()> {
     if !out.status.success() {
         return Err(format!("cargo tree of ripgrep failed: {}", String::from_utf8_lossy(&out.stderr)).into());
     }
-    match differs("rg", "ripgrep::CRATES", &listed(&String::from_utf8_lossy(&out.stdout)), &CRATES) {
+    match differs("rg links", "ripgrep::CRATES", &listed(&String::from_utf8_lossy(&out.stdout)), &CRATES) {
         Some(why) => Err(why.into()),
         None => Ok(()),
     }
@@ -215,11 +215,11 @@ mod tests {
     #[test]
     fn a_crate_linked_past_the_list_or_missing_from_it_is_said() {
         let all: Vec<(String, String)> = CRATES.iter().map(|&(n, v)| (n.into(), v.into())).collect();
-        assert_eq!(differs("rg", "ripgrep::CRATES", &all, &CRATES), None);
+        assert_eq!(differs("rg links", "ripgrep::CRATES", &all, &CRATES), None);
         let mut other = all.clone();
         other[0].1 = "1.1.6".into();
         other.push(("libc".into(), "0.2.191".into()));
-        let said = differs("rg", "ripgrep::CRATES", &other, &CRATES).unwrap();
+        let said = differs("rg links", "ripgrep::CRATES", &other, &CRATES).unwrap();
         assert!(said.contains("[\"aho-corasick 1.1.6\", \"libc 0.2.191\"]"), "{said}");
         assert!(said.contains("not [\"aho-corasick 1.1.5\"]"), "{said}");
     }

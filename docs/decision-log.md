@@ -40559,3 +40559,31 @@ calls, three of them made again after the detail's review:
   as `rg`'s is, and the image's licence check takes that list: `cfg-if` and `getrandom`.
 - **rustls, `rustls-graviola` and `webpki-root-certs`, and the CPU check, come with `fetch`** in
   E.2: the licence check refuses a licence for a crate no program takes.
+
+## 2026-12-13 — Phase 8 Part E.2 built: `fetch`
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *E.2*;
+[`toolchain.md`](architecture/toolchain.md) § *fetch*.
+- **`fetch`, a port of our own**: `ureq` 3.6.0 over `std::net`, rustls 0.23.49 with `tls12` and
+  `rustls-graviola` 0.4.6, and Mozilla's roots as `webpki-root-certs` 1.0.12 beside `/system/tls`'s
+  authorities. 2,241,984 bytes at the workspace's new `release-small` profile, staged in every image
+  as the store package `fetch-0.1.0`.
+- **`ureq` 3.6.0 is vendored**, a body the connection's close ends refused when a reset, an abort or
+  a TLS close with no `close_notify` ends it. The change keys on the body's mode, so a chunked body
+  whose last chunk came before a reset is still taken, as `ureq` takes it.
+- **`getrandom` names Nitrox in its `check-cfg`**: a host's compiler, building it for `fetch`'s host
+  tests, does not know the OS, and warned.
+- **`/system/tls` is profile-server's fourth projection**, bound by `libsession`'s new `bind_tls`
+  wherever `bind_manual` is set: both columns and every application. A missing `tls/` in a package is
+  empty, as a missing `manual/` is.
+- **An authorities file is counted by its `-----BEGIN` lines**: the PEM parse passes over a block of
+  a kind it does not name, without a word, so a file is refused whole when it read fewer blocks
+  than it holds, beside one of another kind or a certificate that is no trust anchor.
+- **`graviola` and `rustls-graviola` publish no licence file**, though both declare Apache-2.0, ISC or
+  MIT-0: the texts are their repository's `LICENSE` at the commit each crate names.
+- **Held by host tests**, `cargo test -p fetch` in `cargo xtask test`, against plain and TLS servers
+  of their own (a leaf for `127.0.0.1` and its key, the authority's key not kept). Each is controlled
+  against its mutation: `ureq`'s change reverted, the block count or the anchor check dropped, the
+  files' authorities in place of Mozilla's, `-o` written in place, BMI2 left off, an eleventh
+  redirect followed, a 404 taken, the deadline dropped. Miri leaves it out: graviola's assembly.
+- **Not yet booted over HTTPS**: E.3's gate.

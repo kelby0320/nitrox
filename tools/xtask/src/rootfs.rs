@@ -127,6 +127,13 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     fs::copy(userspace_bin_path("rg"), rg_bin.join("rg")).map_err(|e| format!("stage rg into the store: {e}"))?;
     println!("xtask: store package {rg_store}/bin/rg");
 
+    let fetch_store = fetch_store()?;
+    let fetch_bin = staging.join(fetch_store.trim_start_matches('/')).join("bin");
+    fs::create_dir_all(&fetch_bin)?;
+    fs::copy(userspace_bin_path("fetch"), fetch_bin.join("fetch"))
+        .map_err(|e| format!("stage fetch into the store: {e}"))?;
+    println!("xtask: store package {fetch_store}/bin/fetch");
+
     if mode.stages_test_data() {
         let programs = test_package();
         let test_store = store_path_for_all(&programs, "test", "0.1.0")?;

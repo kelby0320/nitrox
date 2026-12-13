@@ -253,9 +253,15 @@ pub(crate) fn system_profile(mode: BuildMode) -> R<String> {
          [[package]]\n\
          name = \"ripgrep\"\n\
          version = \"{}\"\n\
+         path = \"{}\"\n\
+         \n\
+         [[package]]\n\
+         name = \"fetch\"\n\
+         version = \"0.1.0\"\n\
          path = \"{}\"\n",
         crate::ports::ripgrep::VERSION,
         ripgrep_store()?,
+        fetch_store()?,
     );
     if mode.stages_test_data() {
         // Past a page, with the test package after it: a server reading the manifest's first page
@@ -457,6 +463,8 @@ fn cpio_entry(out: &mut Vec<u8>, ino: u32, name: &str, data: &[u8]) {
 pub(crate) fn userspace_bin_path(name: &str) -> PathBuf {
     if name == "rg" {
         crate::ports::ripgrep::program()
+    } else if crate::ports::SMALL.contains(&name) {
+        crate::ports::small_dir().join(name)
     } else if crate::build::TEST_PORTS.contains(&name) {
         crate::ports::release_dir().join(name)
     } else {
@@ -473,6 +481,11 @@ fn store_hash(bytes: &[u8]) -> String {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h:016x}")[..12].to_string()
+}
+
+/// The store path of `fetch`'s package, which holds `fetch` alone.
+pub(crate) fn fetch_store() -> R<String> {
+    store_path_for_all(&["fetch"], "fetch", "0.1.0")
 }
 
 /// The store path of `ripgrep`'s package, which holds `rg` alone.

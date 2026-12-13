@@ -14,7 +14,10 @@ Status: **implemented, slice 1** (Phase 3), and **projecting a second directory 
 2026-09-04** (M14 Part H): the same server also projects each package's `applications/` at
 `/applications`, which is where [desktop entries](../spec/desktop-entry.md) live, and **a third
 since 2026-11-17** (pre-Phase-7 Part G.1): each package's `manual/` at `/system/manual`, the pages
-`man` reads ([`manual-page.md`](../spec/manual-page.md)), bound with base `/manual`. Its manifest
+`man` reads ([`manual-page.md`](../spec/manual-page.md)), bound with base `/manual`, and **a fourth
+since 2026-12-13** (Phase 8 Part E.2): each package's `tls/` at `/system/tls`, the authorities
+`fetch` trusts beside Mozilla's ([`tls-authorities.md`](../spec/tls-authorities.md)), bound with base
+`/tls`, read-only so no session adds an authority every user trusts. Its manifest
 has been read from the root since administration Part E.1c (2026-09-28; § *Manifest schema*).
 
 **Every bind of the endpoint is scoped, and the first component of the suffix names the

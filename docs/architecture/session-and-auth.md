@@ -216,6 +216,7 @@ session should have (`sys_ns_bind`, each with attenuated rights):
 | `/home` | the fs-server endpoint, **scoped to the user's home subtree** | LOOKUP · READ · WRITE · MAP_READ · MAP_WRITE |
 | `/bin` | the system profile endpoint | read-only (program names resolve) |
 | `/system/manual` | the system profile endpoint, **scoped to `/manual`** | read-only: the pages `man` reads, each package's `manual/` |
+| `/system/tls` | the system profile endpoint, **scoped to `/tls`** | read-only: the authorities `fetch` trusts beside Mozilla's, each package's `tls/` |
 | `/system/fonts` | the fs-server endpoint, scoped to `/system/fonts`, **a graphical session only** | writable, as the root's one mount is (`TODO(writable-fonts)`) |
 | `/dev/views` | the view broker's forwarding endpoint, **scoped to `/s/<session>`** | the session's identity to the broker — see below |
 | `/dev/devices` | an **info-only** endpoint of the device manager's, scoped to `/info` | the machine's devices as typed tables, and nothing to take one with — see below |

@@ -53,6 +53,7 @@ fn full<'a>(e: &'a Eps, root: Option<Ref<'a, Namespace, NsReadOnly>>) -> Members
         user: b"alice",
         bind_fonts: true,
         bind_manual: true,
+        bind_tls: true,
         bind_console: true,
         views_endpoint: Some(e.views.as_ref()),
         views_base: "/s/3",
@@ -78,6 +79,7 @@ fn bare<'a>() -> Members<'a> {
         user: b"",
         bind_fonts: false,
         bind_manual: false,
+        bind_tls: false,
         bind_console: false,
         views_endpoint: None,
         views_base: "",
@@ -141,6 +143,7 @@ fn a_session_binds_each_member_to_its_own_endpoint() {
             "/dev/net",
             "/system/fonts",
             "/system/manual",
+            "/system/tls",
             "/dev/console",
             "/dev/entropy",
             "/proc/cpus",
@@ -152,6 +155,7 @@ fn a_session_binds_each_member_to_its_own_endpoint() {
         ("/home", 41, "/home/alice"),
         ("/system/fonts", 41, "/system/fonts"),
         ("/system/manual", 42, "/manual"),
+        ("/system/tls", 42, "/tls"),
         ("/bin", 42, "/bin"),
         ("/applications", 42, "/applications"),
         ("/dev/tty", 43, ""),
@@ -198,17 +202,26 @@ fn a_member_not_asked_for_is_not_bound() {
     mock::reset();
     let e = eps();
     let root = root_with_console();
-    let profile = |bind_manual| Members { profile_endpoint: Some(e.profile.as_ref()), bind_manual, ..bare() };
-    let unasked = build_namespace(&profile(false)).unwrap();
+    let profile =
+        |bind_manual, bind_tls| Members { profile_endpoint: Some(e.profile.as_ref()), bind_manual, bind_tls, ..bare() };
+    let unasked = build_namespace(&profile(false, false)).unwrap();
     assert_eq!(paths(&entries(unasked.ns.as_ref())), ["/bin"], "the manual, unasked, beside the server it is on");
-    let asked = build_namespace(&profile(true)).unwrap();
+    let asked = build_namespace(&profile(true, false)).unwrap();
     assert_eq!(paths(&entries(asked.ns.as_ref())), ["/bin", "/system/manual"]);
+    let asked = build_namespace(&profile(false, true)).unwrap();
+    assert_eq!(paths(&entries(asked.ns.as_ref())), ["/bin", "/system/tls"]);
     let only_home = Members { home: "/home/alice", fs_endpoint: Some(e.fs.as_ref()), ..bare() };
     let built = build_namespace(&only_home).unwrap();
     assert_eq!(paths(&entries(built.ns.as_ref())), ["/home"]);
     assert_eq!(built.bound, Bound::default());
-    let none =
-        build_namespace(&Members { bind_fonts: true, bind_manual: true, bind_applications: true, ..bare() }).unwrap();
+    let none = build_namespace(&Members {
+        bind_fonts: true,
+        bind_manual: true,
+        bind_tls: true,
+        bind_applications: true,
+        ..bare()
+    })
+    .unwrap();
     assert!(
         entries(none.ns.as_ref()).is_empty(),
         "fonts need the fs endpoint, the manual and applications the profile's"
@@ -309,6 +322,7 @@ fn an_optional_member_that_will_not_bind_is_skipped() {
     for (path, said) in [
         ("/system/fonts", &b"libsession: /system/fonts bind FAIL (clients cannot render text)\n"[..]),
         ("/system/manual", &b"libsession: /system/manual bind FAIL (man finds no pages)\n"[..]),
+        ("/system/tls", &b"libsession: /system/tls bind FAIL (fetch trusts no authority added here)\n"[..]),
     ] {
         mock::reset();
         let e = eps();
