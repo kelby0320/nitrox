@@ -10,9 +10,10 @@ use libkern::error::KError;
 use librsproto::net::{
     ECHO_HEADER_LEN, ENDPOINT_LEN, NET_BYTES_MAX, NET_DATAGRAM_MAX, NET_ECHO_MAX, NET_ERR_ADDR_IN_USE,
     NET_ERR_MALFORMED, NET_ERR_OUTSTANDING, NET_ERR_REFUSED, NET_ERR_RESET, NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY,
-    NET_ERR_UNREACHABLE, NET_STATE_OPEN, NetEndpoint, OP_NET_ACCEPT, OP_NET_CLONE, OP_NET_ECHO, OP_NET_INFO,
-    OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO, OP_NET_SET_OPTION,
-    OP_NET_SHUTDOWN, OP_NET_WRITE, build_addresses, build_info, parse_count, parse_datagram, parse_echo, parse_option,
+    NET_ERR_UNREACHABLE, NET_STATE_OPEN, NetEndpoint, OP_NET_ACCEPT, OP_NET_CANCEL, OP_NET_CLONE, OP_NET_ECHO,
+    OP_NET_INFO, OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO,
+    OP_NET_SET_OPTION, OP_NET_SHUTDOWN, OP_NET_WRITE, build_addresses, build_info, parse_cancel, parse_count,
+    parse_datagram, parse_echo, parse_option,
 };
 use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp;
@@ -22,7 +23,7 @@ use smoltcp::wire::{IpAddress, IpEndpoint};
 use crate::dns::{Answered, Resolver};
 use crate::nic::Nic;
 use crate::path::Asked;
-use crate::route::Ports;
+use crate::route::{self, Ports};
 
 mod ping;
 mod tcp_conn;
@@ -33,12 +34,49 @@ mod tests;
 #[cfg(test)]
 mod tests_dgram;
 #[cfg(test)]
+mod tests_loop;
+#[cfg(test)]
 mod tests_names;
 #[cfg(test)]
 mod wire;
 
 /// The NICs, by slot: what every socket's smoltcp sockets live in.
 pub type Nics<'a, 'n> = &'a mut [Option<&'n mut Nic>];
+
+/// **The interfaces a listener or a bound UDP socket is on**: all, or the one holding its address
+/// when it was asked for, and there on that address alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct On {
+    /// The address asked for, `None` for every interface's.
+    pub(crate) addr: Option<core::net::Ipv4Addr>,
+    /// The interface holding it.
+    pub(crate) nic: Option<usize>,
+}
+
+impl On {
+    const EVERY: On = On { addr: None, nic: None };
+
+    /// Whether it is on interface `i`.
+    pub(crate) fn has(&self, i: usize) -> bool {
+        self.nic.is_none_or(|n| n == i)
+    }
+
+    /// Whether it and `other` share an address: every interface's meets every address.
+    fn meets(&self, other: &On) -> bool {
+        self.addr.is_none() || other.addr.is_none() || self.addr == other.addr
+    }
+
+    /// Where a smoltcp socket listens or binds: its address alone, so a lease that moves away
+    /// leaves it, and every address on every interface.
+    pub(crate) fn endpoint(&self, port: u16) -> smoltcp::wire::IpListenEndpoint {
+        smoltcp::wire::IpListenEndpoint { addr: self.addr.map(IpAddress::Ipv4), port }
+    }
+
+    /// Its end, with `port`: `0.0.0.0` on every interface.
+    fn local(&self, port: u16) -> NetEndpoint {
+        NetEndpoint { addr: self.addr.map_or([0; 4], |a| a.octets()), port }
+    }
+}
 
 /// A closed connection is given this long to send what it queued and its FIN, then aborted.
 const LINGER: Duration = Duration::from_secs(10);
@@ -71,6 +109,7 @@ impl Refusal {
     pub(crate) const UNSUPPORTED: Refusal = Refusal::of(KError::Unsupported, 0);
     pub(crate) const TOO_LARGE: Refusal = Refusal::of(KError::TooLarge, 0);
     pub(crate) const NOT_YET: Refusal = Refusal::of(KError::InvalidArgument, 0);
+    pub(crate) const NOT_HELD: Refusal = Refusal::of(KError::NotFound, 0);
 }
 
 /// A message for a socket's channel.
@@ -208,16 +247,17 @@ fn addresses(local: NetEndpoint, peer: NetEndpoint) -> Vec<u8> {
     body
 }
 
-fn unspecified(port: u16) -> NetEndpoint {
-    NetEndpoint { addr: [0; 4], port }
-}
-
 impl Sockets {
     /// Room for `cap` channels, ports drawn from `seed`.
     pub fn new(cap: usize, seed: u64) -> Sockets {
         let chans = (0..cap).map(|_| None).collect();
         let (socks, closing, names) = (Vec::new(), Vec::new(), Resolver::default());
         Sockets { chans, socks, closing, ports: Ports::new(seed), names, retry: None }
+    }
+
+    /// **The name servers the machine names**, asked before every lease's.
+    pub fn name_servers(&mut self, servers: Vec<IpEndpoint>) {
+        self.names.name(servers);
     }
 
     /// Stir `seed` into the ports' generator.
@@ -234,28 +274,44 @@ impl Sockets {
     /// [`progress`](Self::progress). A refusal is the outcome the client's channel says at once.
     pub fn open(&mut self, asked: Asked<'_>, nics: Nics<'_, '_>, now: Instant) -> Result<usize, Refusal> {
         let chan = self.chans.iter().position(Option::is_none).ok_or(Refusal::TOO_MANY)?;
-        let in_use = |s: &Sockets, port: u16, listen: bool| {
+        let in_use = |s: &Sockets, port: u16, listen: bool, on: On| {
             let lookups = !listen && s.names.ports().any(|p| p == port);
             lookups
                 || s.socks.iter().flatten().any(|s| match &s.kind {
-                    Kind::Listen(l) => listen && l.port == port,
-                    Kind::Udp(u) => !listen && u.port == port,
+                    Kind::Listen(l) => listen && l.port == port && l.on.meets(&on),
+                    Kind::Udp(u) => !listen && u.port == port && u.on.meets(&on),
                     _ => false,
                 })
+        };
+        let on = |addr: Option<core::net::Ipv4Addr>, nics: Nics<'_, '_>| match addr {
+            None => Ok(On::EVERY),
+            Some(a) => route::holding(nics, a).map(|i| On { addr, nic: Some(i) }).ok_or(Refusal::UNREACHABLE),
         };
         let kind = match asked {
             Asked::Interfaces | Asked::Dns(_) | Asked::DnsVia(..) | Asked::SessionEndpoint => {
                 return Err(Refusal::UNSUPPORTED);
             }
             Asked::Tcp(addr, port) => Kind::Tcp(tcp_conn::Conn::connect(self.ephemeral()?, (addr, port), nics, now)?),
-            Asked::TcpListen(port) if in_use(self, port, true) => return Err(Refusal::ADDR_IN_USE),
-            Asked::TcpListen(port) => Kind::Listen(tcp_conn::Listen::new(port)),
+            Asked::TcpListen(addr, port) => {
+                let on = on(addr, nics)?;
+                let port = if port == 0 { self.ephemeral()? } else { port };
+                if in_use(self, port, true, on) {
+                    return Err(Refusal::ADDR_IN_USE);
+                }
+                Kind::Listen(tcp_conn::Listen::new(port, on))
+            }
             Asked::Udp(peer) => {
                 let peer = peer.map(|(a, p)| IpEndpoint::new(IpAddress::Ipv4(a), p));
-                Kind::Udp(udp::Udp::new(self.ephemeral()?, peer))
+                Kind::Udp(udp::Udp::new(self.ephemeral()?, peer, On::EVERY))
             }
-            Asked::UdpBind(port) if in_use(self, port, false) => return Err(Refusal::ADDR_IN_USE),
-            Asked::UdpBind(port) => Kind::Udp(udp::Udp::new(port, None)),
+            Asked::UdpBind(addr, port) => {
+                let on = on(addr, nics)?;
+                let port = if port == 0 { self.ephemeral()? } else { port };
+                if in_use(self, port, false, on) {
+                    return Err(Refusal::ADDR_IN_USE);
+                }
+                Kind::Udp(udp::Udp::new(port, None, on))
+            }
             Asked::Ping(addr) => Kind::Ping(ping::Ping::new(self.ports.draw() as u16, addr, nics)?),
         };
         self.chans[chan] = Some(Chan::new(self.insert(kind), false));
@@ -332,6 +388,18 @@ impl Sockets {
         };
         let answered = match (op, &mut sock.kind) {
             (OP_NET_INFO, k) => now(info(k, nics)),
+            (OP_NET_CANCEL, _) => match parse_cancel(body) {
+                Some(held) => {
+                    match [&mut c.read, &mut c.write].into_iter().find(|s| s.as_ref().is_some_and(|h| h.id == held)) {
+                        Some(slot) => {
+                            *slot = None;
+                            now(Vec::new())
+                        }
+                        None => Err(Refusal::NOT_HELD),
+                    }
+                }
+                None => Err(Refusal::MALFORMED),
+            },
             (OP_NET_CLONE, _) if c.clone.is_some() => Err(Refusal::OUTSTANDING),
             (OP_NET_CLONE, _) => {
                 c.clone = Some(id);
@@ -587,8 +655,8 @@ impl Sockets {
 fn outcome(kind: &Kind, nics: Nics<'_, '_>) -> Option<Result<Vec<u8>, Refusal>> {
     match kind {
         Kind::Tcp(t) => t.outcome(nics),
-        Kind::Listen(l) => Some(Ok(addresses(unspecified(l.port), NetEndpoint::default()))),
-        Kind::Udp(u) => Some(Ok(addresses(unspecified(u.port), endpoint(u.peer)))),
+        Kind::Listen(l) => Some(Ok(addresses(l.on.local(l.port), NetEndpoint::default()))),
+        Kind::Udp(u) => Some(Ok(addresses(u.on.local(u.port), endpoint(u.peer)))),
         Kind::Ping(p) => Some(p.outcome()),
     }
 }
@@ -596,8 +664,8 @@ fn outcome(kind: &Kind, nics: Nics<'_, '_>) -> Option<Result<Vec<u8>, Refusal>> 
 fn info(kind: &Kind, nics: Nics<'_, '_>) -> Vec<u8> {
     let (local, peer, state) = match kind {
         Kind::Tcp(t) => t.info(nics),
-        Kind::Listen(l) => (unspecified(l.port), NetEndpoint::default(), NET_STATE_OPEN),
-        Kind::Udp(u) => (unspecified(u.port), endpoint(u.peer), NET_STATE_OPEN),
+        Kind::Listen(l) => (l.on.local(l.port), NetEndpoint::default(), NET_STATE_OPEN),
+        Kind::Udp(u) => (u.on.local(u.port), endpoint(u.peer), NET_STATE_OPEN),
         Kind::Ping(p) => (NetEndpoint::default(), p.peer(), NET_STATE_OPEN),
     };
     let mut body = alloc::vec![0; librsproto::net::INFO_LEN];

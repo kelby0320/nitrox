@@ -32,6 +32,8 @@ const TRY: Duration = Duration::from_secs(2);
 const TRIES: usize = 3;
 /// A lookup's whole time: three tries.
 pub const WHOLE: Duration = Duration::from_secs(6);
+/// The seconds `localhost` is said to be good for: it is the loopback's for good (RFC 6761 §6.3).
+const LOCALHOST_TTL: u32 = 86_400;
 /// A TCP answer's most bytes.
 const TCP_MAX: usize = 65_537;
 
@@ -75,6 +77,9 @@ struct Ask {
     /// `dns-via`: neither read from nor written to the cache.
     direct: bool,
     failures: usize,
+    /// Whose turn it is among `servers`: each try's end moves it on, and so does a server no
+    /// interface reaches, passed over without a try.
+    turn: usize,
     /// The last try ended in a server's failure rather than its silence.
     failed: bool,
     over_tcp: bool,
@@ -90,17 +95,19 @@ struct Ask {
 pub struct Resolver {
     asks: Vec<Ask>,
     cache: Vec<Cached>,
+    /// The servers the machine names, asked before any lease's.
+    named: Vec<IpEndpoint>,
 }
 
 fn set<'a>(nics: &'a mut [Option<&mut Nic>], i: usize) -> Option<&'a mut SocketSet<'static>> {
     Some(nics.get_mut(i)?.as_deref_mut()?.parts().1)
 }
 
-/// The DNS servers of every lease, in the NICs' order, each once.
-fn servers(nics: &[Option<&mut Nic>]) -> Vec<IpEndpoint> {
+/// The servers `named`, then the DNS servers of every lease, in the NICs' order, each once.
+fn servers(named: &[IpEndpoint], nics: &[Option<&mut Nic>]) -> Vec<IpEndpoint> {
+    let leased = nics.iter().flatten().filter_map(|n| n.lease()).flat_map(|l| l.dns.iter());
     let mut out: Vec<IpEndpoint> = Vec::new();
-    for dns in nics.iter().flatten().filter_map(|n| n.lease()).flat_map(|l| l.dns.iter()) {
-        let e = IpEndpoint::new(IpAddress::Ipv4(*dns), 53);
+    for e in named.iter().copied().chain(leased.map(|dns| IpEndpoint::new(IpAddress::Ipv4(*dns), 53))) {
         if !out.contains(&e) {
             out.push(e);
         }
@@ -113,6 +120,11 @@ fn rows(name: &str, addresses: &[Ipv4Addr], ttl: u32) -> Vec<u8> {
 }
 
 impl Resolver {
+    /// **The servers the machine names**, asked before every lease's.
+    pub fn name(&mut self, servers: Vec<IpEndpoint>) {
+        self.named = servers;
+    }
+
     /// The ports its sockets hold.
     pub fn ports(&self) -> impl Iterator<Item = u16> + '_ {
         self.asks.iter().filter_map(|a| a.via.as_ref().map(Via::port))
@@ -132,6 +144,9 @@ impl Resolver {
             return Err(KError::InvalidArgument);
         }
         let asked = name.to_ascii_lowercase();
+        if asked == "localhost" || asked.ends_with(".localhost") {
+            return Ok(Some(rows(&asked, &[Ipv4Addr::LOCALHOST], LOCALHOST_TTL)));
+        }
         self.cache.retain(|c| c.until > now);
         if server.is_none()
             && let Some(c) = self.cache.iter().find(|c| c.name == asked)
@@ -142,7 +157,7 @@ impl Resolver {
         if self.asks.len() >= HELD_MAX {
             return Err(KError::WouldBlock);
         }
-        let servers = server.map_or_else(|| servers(nics), |s| vec![s]);
+        let servers = server.map_or_else(|| servers(&self.named, nics), |s| vec![s]);
         if servers.is_empty() {
             return Err(KError::NotFound);
         }
@@ -155,6 +170,7 @@ impl Resolver {
             servers,
             direct: server.is_some(),
             failures: 0,
+            turn: 0,
             failed: false,
             over_tcp: false,
             id: 0,
@@ -287,6 +303,7 @@ impl Ask {
     /// server, at the try's end.
     fn give_up(&mut self, failed: bool) {
         self.failures += 1;
+        self.turn += 1;
         self.failed = failed;
         self.over_tcp = false;
     }
@@ -298,7 +315,7 @@ impl Ask {
 
     /// The server this try asks: each in turn, a failure moving to the next.
     fn server(&self) -> IpEndpoint {
-        self.servers[self.failures % self.servers.len()]
+        self.servers[self.turn % self.servers.len()]
     }
 
     /// **A try**: the next server, on a socket of its own from a port of its own.
@@ -313,9 +330,16 @@ impl Ask {
         if let Some(via) = self.via.take() {
             via.remove(nics);
         }
-        let server = self.server();
-        let IpAddress::Ipv4(addr) = server.addr;
-        let Some(nic) = route::choose(nics, addr) else { return false };
+        let mut reached = None;
+        for _ in 0..self.servers.len() {
+            let IpAddress::Ipv4(addr) = self.server().addr;
+            reached = route::choose(nics, addr);
+            if reached.is_some() {
+                break;
+            }
+            self.turn += 1;
+        }
+        let (Some(nic), server) = (reached, self.server()) else { return false };
         let Some(port) = rand.pick(|p| taken.contains(&p) || held.contains(&p)) else { return false };
         let Some(n) = nics[nic].as_deref_mut() else { return false };
         let (iface, sockets) = n.parts();

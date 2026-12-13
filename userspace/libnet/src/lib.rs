@@ -5,7 +5,12 @@
 //! that one's reply rather than asking again, and a reply that comes while another is awaited is
 //! kept for it: a `Read`'s bytes are taken from the connection once its reply is sent. **One of
 //! another kind in the same slot** (an `Echo` of another number, or `Recv` after `RecvFrom`) waits
-//! the held one's reply out and drops it, as the server holds one request a slot.
+//! the held one's reply out and drops it, as the server holds one request a slot; **but a `Write`
+//! is asked again only by bytes beginning with its own**, and others refused, as no count could
+//! then say what was sent.
+//!
+//! **A socket two threads share** is handed between them on a doorbell ([`Socket::set_bell`]): a
+//! wait for a request the server may hold ends when it rings, the request still held.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(missing_docs)]
@@ -22,10 +27,10 @@ use libos::{
 use librsproto::error::parse_error;
 use librsproto::net::{
     NET_BYTES_MAX, NET_ERR_ADDR_IN_USE, NET_ERR_MALFORMED, NET_ERR_OUTSTANDING, NET_ERR_REFUSED, NET_ERR_RESET,
-    NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY, NET_ERR_UNREACHABLE, OP_NET_ACCEPT, OP_NET_CLONE, OP_NET_ECHO, OP_NET_INFO,
-    OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO, OP_NET_SET_OPTION,
-    OP_NET_SHUTDOWN, OP_NET_WRITE, build_count, build_datagram, build_echo, build_option, parse_addresses, parse_count,
-    parse_datagram, parse_info, parse_round_trip,
+    NET_ERR_SHUT_DOWN, NET_ERR_TOO_MANY, NET_ERR_UNREACHABLE, OP_NET_ACCEPT, OP_NET_CANCEL, OP_NET_CLONE, OP_NET_ECHO,
+    OP_NET_INFO, OP_NET_OUTCOME, OP_NET_READ, OP_NET_RECV, OP_NET_RECV_FROM, OP_NET_SEND, OP_NET_SEND_TO,
+    OP_NET_SET_OPTION, OP_NET_SHUTDOWN, OP_NET_WRITE, build_cancel, build_count, build_datagram, build_echo,
+    build_option, parse_addresses, parse_count, parse_datagram, parse_info, parse_round_trip,
 };
 use librsproto::{RS_MAX_BODY, decode, encode};
 use libstream::wire::{Table, Value};
@@ -51,6 +56,15 @@ pub struct Error {
 }
 
 impl Error {
+    /// **A wait the doorbell ended**, the request still held: not the server's, and no `NET_ERR_*`.
+    pub const RUNG: Error = Error { kerror: KError::WouldBlock, code: u32::MAX };
+    /// **A wait a reply for another held request ended**, kept for it, this request still held.
+    pub const KEPT: Error = Error { kerror: KError::WouldBlock, code: u32::MAX - 2 };
+    /// **A wait a deadline ended**, the request still held: `TimedOut`, as the server's own refusal
+    /// is, but told apart from it.
+    pub const LATE: Error = Error { kerror: KError::TimedOut, code: u32::MAX - 1 };
+    const OUTSTANDING: Error = Error { kerror: KError::WouldBlock, code: NET_ERR_OUTSTANDING };
+
     fn kernel(kerror: KError) -> Error {
         Error { kerror, code: 0 }
     }
@@ -66,6 +80,8 @@ impl Error {
             (NET_ERR_OUTSTANDING, _) => "another request is outstanding",
             (NET_ERR_SHUT_DOWN, _) => "the socket's writing half is shut down",
             (NET_ERR_MALFORMED, _) => "a malformed request",
+            (u32::MAX, _) => "handed to another thread",
+            (c, _) if c == Error::KEPT.code => "a reply kept for another thread",
             (_, KError::TimedOut) => "timed out",
             (_, KError::NotFound) => "not found",
             (_, KError::PeerClosed) => "the socket has closed",
@@ -93,6 +109,10 @@ enum Waited {
     Answered(Vec<u8>, Option<Handle<Channel, Only>>),
     Refused(Error),
     Late,
+    /// The doorbell rang.
+    Rung,
+    /// A reply for another held request was kept.
+    Kept,
 }
 
 impl Waited {
@@ -100,8 +120,15 @@ impl Waited {
         match self {
             Waited::Answered(body, handle) => Ok((body, handle)),
             Waited::Refused(e) => Err(e),
-            Waited::Late => Err(Error::kernel(KError::TimedOut)),
+            Waited::Late => Err(Error::LATE),
+            Waited::Rung => Err(Error::RUNG),
+            Waited::Kept => Err(Error::KEPT),
         }
+    }
+
+    /// Whether the request is still held at the server.
+    fn held(&self) -> bool {
+        matches!(self, Waited::Late | Waited::Rung | Waited::Kept)
     }
 }
 
@@ -114,10 +141,15 @@ struct Pending {
 }
 
 impl Pending {
-    /// Whether asking `op` with `body` is asking this again: a `Read` and a `Write` whatever their
-    /// counts and bytes, which a caller asks again with the same, any other only with its own body.
+    /// Whether asking `op` with `body` is asking this again: a `Read` whatever its count, a
+    /// `Write` with bytes beginning with its own, any other only with its own body.
     fn asks(&self, op: u16, body: &[u8]) -> bool {
-        self.op == op && (matches!(op, OP_NET_READ | OP_NET_WRITE) || self.body == body)
+        self.op == op
+            && match op {
+                OP_NET_READ => true,
+                OP_NET_WRITE => body.starts_with(&self.body),
+                _ => self.body == body,
+            }
     }
 }
 
@@ -131,7 +163,12 @@ pub struct Socket {
     ch: Handle<Channel, Only>,
     next: u64,
     pending: [Option<Pending>; 2],
+    /// Bytes read and not yet taken.
     spill: Vec<u8>,
+    /// A `RecvFrom`'s reply peeked and not yet taken.
+    kept: Option<Vec<u8>>,
+    bell: Option<Handle<Channel, Only>>,
+    addresses: Option<Addresses>,
 }
 
 fn rights() -> Rights {
@@ -198,14 +235,28 @@ impl Socket {
     ) -> Result<(Socket, Addresses), Error> {
         let ch = block_on(ns.into().lookup(path, rights())).map_err(|e| Error::kernel(e.code()))?;
         let mut s = Socket::from_channel(ch);
-        let (body, _) = s.answer(OP_NET_OUTCOME, 0, deadline).into_result()?;
+        let (body, _) = s.answer(OP_NET_OUTCOME, 0, deadline, false).into_result()?;
         let (local, peer) = parse_addresses(&body).ok_or(Error::kernel(KError::InvalidArgument))?;
+        s.addresses = Some(Addresses { local, peer });
         Ok((s, Addresses { local, peer }))
     }
 
     /// A socket on a channel that is ready: one an `Accept` or a `Clone` answered with.
     pub fn from_channel(ch: Handle<Channel, Only>) -> Socket {
-        Socket { ch, next: 1, pending: [None, None], spill: Vec::new() }
+        Socket { ch, next: 1, pending: [None, None], spill: Vec::new(), kept: None, bell: None, addresses: None }
+    }
+
+    /// Its addresses, as its outcome or its `Accept` said them; `None` for a `Clone`'s.
+    pub fn addresses(&self) -> Option<Addresses> {
+        self.addresses
+    }
+
+    /// **The doorbell**: the receiving end of a channel another thread sends on when it wants
+    /// this socket. A wait for a request the server may hold then ends at a ring, or when a reply
+    /// for another held request is kept, [`Error::KEPT`], the request still held; a request
+    /// answered at once is never cut short.
+    pub fn set_bell(&mut self, bell: Handle<Channel, Only>) {
+        self.bell = Some(bell);
     }
 
     /// Its channel, to wait on beside others.
@@ -224,8 +275,10 @@ impl Socket {
     }
 
     /// **The reply to `id`**: one to the request a deadline left held is kept for it, any other
-    /// skipped.
-    fn answer(&mut self, op: u16, id: u64, deadline: Deadline) -> Waited {
+    /// skipped. `ringable` with a bell set, a ring ends the wait once no reply waits, and so does a
+    /// reply kept for another held request, so the thread that asked it can be told.
+    fn answer(&mut self, op: u16, id: u64, deadline: Deadline, ringable: bool) -> Waited {
+        let (mut rung, mut kept) = (false, false);
         loop {
             let mut msg = Msg::new();
             match self.ch.recv(&mut msg) {
@@ -245,20 +298,44 @@ impl Socket {
                     }
                     if let Some(p) = self.pending.iter_mut().flatten().find(|p| (p.op, p.id) == (m.op, m.request_id)) {
                         p.reply = Some(waited);
+                        kept |= ringable && self.bell.is_some();
                     }
                     continue;
                 }
                 Err(e) if e.code() == KError::PeerClosed => return Waited::Refused(Error::kernel(KError::PeerClosed)),
                 Err(_) => {}
             }
-            let mut set = WaitSet::<1>::new();
-            if let Err(e) = set.add(&self.ch) {
+            if kept {
+                return Waited::Kept;
+            }
+            if rung {
+                return Waited::Rung;
+            }
+            let bell = self.bell.as_ref().filter(|_| ringable);
+            let mut set = WaitSet::<2>::new();
+            if let Err(e) = set.add(&self.ch).and_then(|_| bell.map_or(Ok(0), |b| set.add(b))) {
                 return Waited::Refused(Error::kernel(e.code()));
             }
             match set.wait(deadline) {
-                Ok(s) if !s.is_empty() => {}
-                Ok(_) => return Waited::Late,
+                Ok(s) if s.is_empty() => return Waited::Late,
+                Ok(s) => rung = s.iter().any(|(i, _)| i == 1) && self.drain_bell(),
                 Err(e) => return Waited::Refused(Error::kernel(e.code())),
+            }
+        }
+    }
+
+    /// Take every ring; whether there was one. A bell whose other end has closed is let go.
+    fn drain_bell(&mut self) -> bool {
+        let Some(bell) = &self.bell else { return false };
+        let mut rang = false;
+        loop {
+            match bell.recv(&mut Msg::new()) {
+                Ok(_) => rang = true,
+                Err(e) if e.code() == KError::PeerClosed => {
+                    self.bell = None;
+                    return rang;
+                }
+                Err(_) => return rang,
             }
         }
     }
@@ -266,39 +343,50 @@ impl Socket {
     /// A request answered at once.
     fn call(&mut self, op: u16, body: &[u8]) -> Result<Reply, Error> {
         let id = self.send(op, body)?;
-        self.answer(op, id, Deadline::NEVER).into_result()
+        self.answer(op, id, Deadline::NEVER, false).into_result()
     }
 
     /// **A request the server may hold**: the one a deadline left held is waited for again, not
-    /// asked anew; another in its slot is waited out first, its reply dropped.
+    /// asked anew; another in its slot is waited out first, its reply dropped, but for a `Write`,
+    /// whose other bytes are refused `OUTSTANDING`.
     fn held(&mut self, op: u16, body: &[u8], deadline: Deadline) -> Result<Reply, Error> {
         let at = slot(op);
         if let Some(p) = &self.pending[at]
             && !p.asks(op, body)
         {
             let (other, id, replied) = (p.op, p.id, p.reply.is_some());
-            if !replied && matches!(self.answer(other, id, deadline), Waited::Late) {
-                return Err(Error::kernel(KError::TimedOut));
+            if other == OP_NET_WRITE {
+                return Err(Error::OUTSTANDING);
+            }
+            if !replied {
+                let waited = self.answer(other, id, deadline, true);
+                if waited.held() {
+                    return waited.into_result();
+                }
             }
             self.pending[at] = None;
         }
-        let id = match &mut self.pending[at] {
-            Some(p) => match p.reply.take() {
-                Some(w) => {
-                    self.pending[at] = None;
-                    return w.into_result();
-                }
-                None => p.id,
-            },
-            None => self.send(op, body)?,
+        let (id, asked) = match self.pending[at].take() {
+            Some(Pending { reply: Some(w), .. }) => return w.into_result(),
+            Some(p) => (p.id, p.body),
+            None => (self.send(op, body)?, body.to_vec()),
         };
-        let waited = self.answer(op, id, deadline);
-        self.pending[at] = matches!(waited, Waited::Late).then(|| Pending { op, id, body: body.to_vec(), reply: None });
+        let waited = self.answer(op, id, deadline, true);
+        if waited.held() {
+            self.pending[at] = Some(Pending { op, id, body: asked, reply: None });
+        }
         waited.into_result()
     }
 
     /// **Up to `buf`'s length of bytes**, by `deadline`; 0 at the peer's end.
     pub fn read(&mut self, buf: &mut [u8], deadline: Deadline) -> Result<usize, Error> {
+        let n = self.peek(buf, deadline)?;
+        self.spill.drain(..n);
+        Ok(n)
+    }
+
+    /// **[`read`](Self::read), the bytes kept** for the next read.
+    pub fn peek(&mut self, buf: &mut [u8], deadline: Deadline) -> Result<usize, Error> {
         if buf.is_empty() {
             return Ok(0);
         }
@@ -309,14 +397,17 @@ impl Socket {
         }
         let n = self.spill.len().min(buf.len());
         buf[..n].copy_from_slice(&self.spill[..n]);
-        self.spill.drain(..n);
         Ok(n)
     }
 
     /// **Write what fits of `bytes`**, waiting while none does, until `deadline`; how many were
     /// taken. A write the deadline cut short stays held: **ask again with the same bytes**, as its
-    /// count, when it comes, is of the bytes first asked.
+    /// count, when it comes, is of the bytes first asked, or [`withdraw`](Self::withdraw) it. No
+    /// bytes are taken at once, and asked for nothing.
     pub fn write(&mut self, bytes: &[u8], deadline: Deadline) -> Result<usize, Error> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
         let (body, _) = self.held(OP_NET_WRITE, &bytes[..bytes.len().min(NET_BYTES_MAX)], deadline)?;
         parse_count(&body).map(|n| n as usize).ok_or(Error::kernel(KError::InvalidArgument))
     }
@@ -362,28 +453,70 @@ impl Socket {
         let (body, ch) = self.held(OP_NET_ACCEPT, &[], deadline)?;
         let (local, peer) = parse_addresses(&body).ok_or(Error::kernel(KError::InvalidArgument))?;
         let ch = ch.ok_or(Error::kernel(KError::InvalidArgument))?;
-        Ok((Socket::from_channel(ch), Addresses { local, peer }))
+        let mut accepted = Socket::from_channel(ch);
+        accepted.addresses = Some(Addresses { local, peer });
+        Ok((accepted, Addresses { local, peer }))
     }
 
-    /// A datagram to `to`.
-    pub fn send_to(&mut self, to: NetEndpoint, bytes: &[u8]) -> Result<(), Error> {
+    /// **A datagram to `to`**, held while it does not fit the interface's buffer, until `deadline`.
+    /// One the deadline cut short stays held, as a write does.
+    pub fn send_to(&mut self, to: NetEndpoint, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
         let mut body = [0u8; RS_MAX_BODY];
         let n = build_datagram(&mut body, to, bytes).ok_or(Error::kernel(KError::TooLarge))?;
-        self.call(OP_NET_SEND_TO, &body[..n]).map(|_| ())
+        self.held(OP_NET_SEND_TO, &body[..n], deadline).map(|_| ())
     }
 
-    /// The next datagram into `buf`, by `deadline`: its length, cut to `buf`'s, and its sender.
+    /// The next datagram into `buf`, by `deadline`: its length, cut to `buf`'s, and its sender. One
+    /// whose reply does not read is taken and refused, not kept.
     pub fn recv_from(&mut self, buf: &mut [u8], deadline: Deadline) -> Result<(usize, NetEndpoint), Error> {
-        let (body, _) = self.held(OP_NET_RECV_FROM, &[], deadline)?;
-        let (from, bytes) = parse_datagram(&body).ok_or(Error::kernel(KError::InvalidArgument))?;
+        let got = self.peek_from(buf, deadline)?;
+        self.kept = None;
+        Ok(got)
+    }
+
+    /// **[`recv_from`](Self::recv_from), the datagram kept** for the next.
+    pub fn peek_from(&mut self, buf: &mut [u8], deadline: Deadline) -> Result<(usize, NetEndpoint), Error> {
+        if self.kept.is_none() {
+            self.kept = Some(self.held(OP_NET_RECV_FROM, &[], deadline)?.0);
+        }
+        let body = self.kept.as_deref().unwrap_or_default();
+        let Some((from, bytes)) = parse_datagram(body) else {
+            self.kept = None;
+            return Err(Error::kernel(KError::InvalidArgument));
+        };
         let n = bytes.len().min(buf.len());
         buf[..n].copy_from_slice(&bytes[..n]);
         Ok((n, from))
     }
 
-    /// A datagram to the default peer.
-    pub fn send_datagram(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.call(OP_NET_SEND, bytes).map(|_| ())
+    /// A datagram to the default peer, as [`send_to`](Self::send_to).
+    pub fn send_datagram(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
+        self.held(OP_NET_SEND, bytes, deadline).map(|_| ())
+    }
+
+    /// **Withdraw the write, datagram or echo a deadline left held**: `Ok(None)` when the server
+    /// dropped it, nothing of it done; `Ok(Some(reply))` when the server had answered it first,
+    /// the reply's body; `Ok(None)` too when none is held. A write that is to end with an error
+    /// rather than be asked again ends here, so the error means nothing was sent.
+    pub fn withdraw(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        let Some(held) = self.pending[1].as_ref() else { return Ok(None) };
+        let (op, id, answered) = (held.op, held.id, held.reply.is_some());
+        if !answered {
+            let mut body = [0u8; 8];
+            let _ = build_cancel(&mut body, id);
+            match self.call(OP_NET_CANCEL, &body) {
+                Ok(_) => {
+                    self.pending[1] = None;
+                    return Ok(None);
+                }
+                Err(e) if e.kerror == KError::NotFound && e.code == 0 => {}
+                Err(e) => return Err(e),
+            }
+        }
+        match self.pending[1].take().and_then(|p| p.reply) {
+            Some(reply) => reply.into_result().map(|r| Some(r.0)),
+            None => self.answer(op, id, Deadline::NEVER, false).into_result().map(|r| Some(r.0)),
+        }
     }
 
     /// The next datagram from the default peer into `buf`, by `deadline`, cut to `buf`'s length.

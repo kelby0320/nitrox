@@ -7,7 +7,7 @@
 //! - [`nic`], an interface, its DHCP client and its lease;
 //! - [`table`], the table `/svc/net/interfaces.tsm` serves;
 //! - [`path`], what a lookup asks for; [`route`], the interface and port a socket takes;
-//! - [`dns`], names resolved, and cached;
+//! - [`dns`], names resolved, and cached; [`settings`], the name servers the machine names;
 //! - [`sockets`], every socket's channel, and what each request is answered.
 //!
 //! `carried`'s tests hold each fix carried in smoltcp at its public API.
@@ -24,11 +24,16 @@ pub mod path;
 pub mod port;
 pub mod records;
 pub mod route;
+pub mod settings;
 pub mod sockets;
 pub mod table;
 
 /// The NICs driven at once.
 pub const MAX_NICS: usize = 4;
+/// Every interface: the NICs', and the loopback's after them.
+pub const MAX_INTERFACES: usize = MAX_NICS + 1;
+/// The loopback interface's place among them.
+pub const LOOPBACK: usize = MAX_NICS;
 
 #[cfg(test)]
 mod carried;

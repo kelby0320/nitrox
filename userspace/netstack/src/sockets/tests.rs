@@ -2,7 +2,7 @@
 
 use super::wire::{OURS, PEER, Wire};
 use super::*;
-use librsproto::net::{NET_STATE_SHUT_DOWN, build_count, parse_addresses, parse_count, parse_info};
+use librsproto::net::{NET_STATE_SHUT_DOWN, OP_NET_CANCEL, build_count, parse_addresses, parse_count, parse_info};
 use std::vec::Vec;
 
 fn peer_socket() -> tcp::Socket<'static> {
@@ -107,13 +107,13 @@ fn an_address_no_interface_reaches_is_unreachable_at_once() {
 #[test]
 fn the_cap_refuses_one_past_it_too_many_and_a_close_frees_a_slot() {
     let mut w = Wire::new(2);
-    let first = w.open(Asked::TcpListen(80)).unwrap();
-    w.open(Asked::TcpListen(81)).unwrap();
-    let past = w.open(Asked::TcpListen(82)).map(|_| ());
+    let first = w.open(Asked::TcpListen(None, 80)).unwrap();
+    w.open(Asked::TcpListen(None, 81)).unwrap();
+    let past = w.open(Asked::TcpListen(None, 82)).map(|_| ());
     assert_eq!(past, Err(Refusal { kerror: KError::WouldBlock, code: NET_ERR_TOO_MANY }));
     w.close(first);
-    assert!(w.open(Asked::TcpListen(82)).is_ok());
-    assert_eq!(w.open(Asked::TcpListen(81)).map(|_| ()), Err(Refusal::TOO_MANY), "the cap before the port");
+    assert!(w.open(Asked::TcpListen(None, 82)).is_ok());
+    assert_eq!(w.open(Asked::TcpListen(None, 81)).map(|_| ()), Err(Refusal::TOO_MANY), "the cap before the port");
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn a_clone_is_a_second_channel_to_the_same_connection() {
 #[test]
 fn a_listener_takes_more_connections_than_its_backlog_holds() {
     let mut w = Wire::new(8);
-    let listener = w.open(Asked::TcpListen(8080)).unwrap();
+    let listener = w.open(Asked::TcpListen(None, 8080)).unwrap();
     assert!(w.until(listener, OP_NET_OUTCOME, 1, 10).is_some());
     for k in 0..6u16 {
         let theirs = dial(&mut w, 8080, 40_000 + k);
@@ -241,7 +241,7 @@ fn a_listener_takes_more_connections_than_its_backlog_holds() {
 #[test]
 fn at_the_cap_an_accept_waits_for_a_slot() {
     let mut w = Wire::new(2);
-    let listener = w.open(Asked::TcpListen(8080)).unwrap();
+    let listener = w.open(Asked::TcpListen(None, 8080)).unwrap();
     dial(&mut w, 8080, 40_000);
     w.ask(listener, OP_NET_ACCEPT, 1, b"");
     let Answer::Channel { at, .. } = w.until(listener, OP_NET_ACCEPT, 20, 10).unwrap().answer else { panic!() };
@@ -299,9 +299,9 @@ fn a_write_past_its_bound_is_too_large_and_one_at_it_held() {
 #[test]
 fn a_second_listener_on_a_port_is_refused_in_use() {
     let mut w = Wire::new(4);
-    w.open(Asked::TcpListen(8080)).unwrap();
-    assert_eq!(w.open(Asked::TcpListen(8080)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
-    assert!(w.open(Asked::TcpListen(8081)).is_ok());
+    w.open(Asked::TcpListen(None, 8080)).unwrap();
+    assert_eq!(w.open(Asked::TcpListen(None, 8080)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
+    assert!(w.open(Asked::TcpListen(None, 8081)).is_ok());
 }
 
 #[test]
@@ -411,4 +411,55 @@ fn an_answer_that_could_not_be_sent_is_offered_again_in_10_ms_not_at_once() {
     assert_eq!(w.sockets.due(), Some(w.now + Duration::from_millis(10)), "a read is offered again");
     w.offered();
     assert_eq!(w.sockets.due(), None, "until it fails again");
+}
+
+/// A connection whose writes no longer fit, the last write held: its channel, the peer's socket, the
+/// held write's number, and the bytes queued before it.
+fn held_write(w: &mut Wire) -> (usize, SocketHandle, u64, usize) {
+    let (chan, theirs) = connected(w);
+    let block = [7u8; NET_BYTES_MAX];
+    let (mut id, mut queued) = (10, 0);
+    loop {
+        id += 1;
+        w.ask(chan, OP_NET_WRITE, id, &block);
+        let answered = (0..20).find_map(|_| {
+            w.step(10);
+            w.pass().into_iter().find(|o| o.op == OP_NET_WRITE)
+        });
+        let Some(o) = answered else { return (chan, theirs, id, queued) };
+        queued += parse_count(body(&o)).unwrap() as usize;
+    }
+}
+
+fn cancel(id: u64) -> [u8; 8] {
+    let mut b = [0u8; 8];
+    librsproto::net::build_cancel(&mut b, id).unwrap();
+    b
+}
+
+#[test]
+fn a_held_write_withdrawn_is_never_answered_and_none_of_it_is_sent() {
+    let mut w = Wire::new(4);
+    let (chan, theirs, id, queued) = held_write(&mut w);
+    let withdrawn = w.ask(chan, OP_NET_CANCEL, 99, &cancel(id));
+    assert_eq!(withdrawn[0].answer, Answer::Body(Vec::new()), "withdrawn");
+    let mut got = 0;
+    let mut sink = std::vec![0u8; 65_536];
+    for _ in 0..50 {
+        got += peer(&mut w, theirs).recv_slice(&mut sink).unwrap_or(0);
+        w.step(10);
+        assert!(!w.pass().iter().any(|o| o.op == OP_NET_WRITE), "never answered");
+    }
+    assert_eq!(got, queued, "the peer read what was queued before it, and nothing of it");
+    assert_eq!(w.ask(chan, OP_NET_CANCEL, 100, &cancel(id))[0].answer, Answer::Refused(Refusal::NOT_HELD));
+    assert_eq!(w.ask(chan, OP_NET_CANCEL, 101, &[1])[0].answer, Answer::Refused(Refusal::MALFORMED));
+}
+
+#[test]
+fn a_write_answered_before_its_withdrawal_is_not_held() {
+    let mut w = Wire::new(4);
+    let (chan, _) = connected(&mut w);
+    w.ask(chan, OP_NET_WRITE, 1, b"sent");
+    assert!(w.until(chan, OP_NET_WRITE, 5, 10).is_some(), "answered");
+    assert_eq!(w.ask(chan, OP_NET_CANCEL, 2, &cancel(1))[0].answer, Answer::Refused(Refusal::NOT_HELD));
 }

@@ -81,6 +81,21 @@ impl Port {
         self.stage.clear();
     }
 
+    /// **What is staged handed back as read**, after the frames not yet handed over: a loopback's
+    /// wire, which drops nothing.
+    pub fn loop_back(&mut self) {
+        let mut read = Vec::new();
+        for frame in &self.frames {
+            read.extend_from_slice(&self.read[frame.start - NET_HEADER_LEN..frame.end]);
+        }
+        read.extend_from_slice(self.stage.bytes());
+        self.stage.clear();
+        self.load(read.len(), |b| {
+            b.copy_from_slice(&read);
+            true
+        });
+    }
+
     /// **Whether the stage is full**: smoltcp is then refused both a frame to send and one to
     /// receive, which must come with a token to answer it.
     pub fn full(&self) -> bool {
@@ -133,6 +148,7 @@ impl Device for Port {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
     use libkern::net::{NET_FRAME_MAX, NET_IO_MAX, NET_KIND_FRAME};
 
     fn records(frames: &[&[u8]]) -> Vec<u8> {
@@ -160,6 +176,23 @@ mod tests {
         assert!(port.receive(Instant::ZERO).is_none() && port.drained());
         assert_eq!(port.stage().bytes()[..4], [20, 0, NET_KIND_FRAME as u8, 0], "the reply is staged");
         assert!(!port.load(8, |_| false) && port.drained(), "a copy that failed queues nothing");
+    }
+
+    #[test]
+    fn a_loop_back_reads_what_was_staged_after_what_was_not_yet_taken() {
+        let mut port = Port::new();
+        let read = records(&[&[1; 14], &[2; 14]]);
+        port.load(read.len(), |b| {
+            b.copy_from_slice(&read);
+            true
+        });
+        let (rx, tx) = port.receive(Instant::ZERO).unwrap();
+        assert_eq!(rx.consume(|f| f[0]), 1);
+        tx.consume(20, |f| f.fill(3));
+        port.loop_back();
+        let got: Vec<Vec<u8>> = port.pending().map(<[u8]>::to_vec).collect();
+        assert_eq!(got, [vec![2; 14], vec![3; 20]]);
+        assert!(port.stage().bytes().is_empty());
     }
 
     #[test]

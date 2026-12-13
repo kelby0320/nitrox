@@ -10,6 +10,7 @@ members = [
     "std-files",
     "std-filter",
     "std-hello",
+    "std-net",
     "std-panic",
     "std-process",
     "std-overflow",

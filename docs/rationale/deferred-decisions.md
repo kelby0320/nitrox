@@ -2489,6 +2489,12 @@ no listen backlog and buffers fixed at a socket's creation, and holds TIME-WAIT 
 closes PRs with LLM-written content, so its fixes are ours to carry. Triggers: Phase 9 measuring a
 limit smoltcp sets, a defect we cannot patch, or the patch set outgrowing the crate.
 
+**A NIC's own address looped back — `TODO(net-own-address-loopback)`.** Phase 8 Part D.1's loopback
+interface takes `127/8` alone: a connection from the machine to the address its NIC was leased,
+`10.0.2.15`, leaves by that NIC, where no peer answers for it, as smoltcp knows no address but an
+interface's own. Taking it would mean the loopback answering for every interface's address, kept
+as leases change. Trigger: a program that must reach its machine by its leased address.
+
 ### Runtime libraries
 
 **TypedRecord support for enums.** The `#[derive(TypedRecord)]` macro initially supports primitive scalars, `String`, `Vec<T>` of TypedRecord, nested structs, `Option<T>`, and `RawHandle`. Enums (tagged unions) are deferred; they require wire-format extensions and more complex derive code. Trigger: a concrete need; not foreseen as urgent.

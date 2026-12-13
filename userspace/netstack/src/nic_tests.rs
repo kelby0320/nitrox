@@ -80,6 +80,22 @@ fn dhcp_frame(
     mac: EthernetAddress,
     port: u16,
 ) -> Vec<u8> {
+    offering((kind, xid, router, lease, mac, port), LEASED, Ipv4Address::new(255, 255, 255, 0))
+}
+
+/// [`dhcp_frame`]'s answer, offering `your` with `mask`.
+fn offering(
+    (kind, xid, router, lease, mac, port): (
+        DhcpMessageType,
+        u32,
+        Option<Ipv4Address>,
+        Option<u32>,
+        EthernetAddress,
+        u16,
+    ),
+    your: Ipv4Address,
+    mask: Ipv4Address,
+) -> Vec<u8> {
     let dns = [DNS];
     let repr = DhcpRepr {
         message_type: kind,
@@ -87,10 +103,10 @@ fn dhcp_frame(
         secs: 0,
         client_hardware_address: mac,
         client_ip: Ipv4Address::UNSPECIFIED,
-        your_ip: LEASED,
+        your_ip: your,
         server_ip: Ipv4Address::UNSPECIFIED,
         router,
-        subnet_mask: Some(Ipv4Address::new(255, 255, 255, 0)),
+        subnet_mask: Some(mask),
         relay_agent_ip: Ipv4Address::UNSPECIFIED,
         broadcast: false,
         requested_ip: None,
@@ -352,4 +368,63 @@ fn only_an_acknowledgement_of_its_own_request_moves_a_leases_end() {
     ];
     read(&mut nic, None, &two, 61_005);
     assert_eq!(ends(&nic), Some(Instant::from_millis(61_005) + Duration::from_secs(300)), "the last read");
+}
+
+#[test]
+fn the_loopback_is_leased_127_0_0_1_slash_8_and_asks_to_be_polled_while_frames_wait() {
+    let now = Instant::from_secs(1);
+    let mut lo = Nic::loopback(5, now);
+    let lease = lo.lease().cloned().unwrap();
+    assert_eq!(
+        (lease.address, lease.router, lease.dns.len()),
+        (Ipv4Cidr::new(Ipv4Address::new(127, 0, 0, 1), 8), None, 0)
+    );
+    assert_eq!(lo.poll_at(now), None, "nothing to send");
+    let mut stage = Stage::new();
+    stage.push(60, |f| f.fill(0));
+    let bytes = stage.bytes().to_vec();
+    lo.port.load(bytes.len(), |b| {
+        b.copy_from_slice(&bytes);
+        true
+    });
+    assert_eq!(lo.poll_at(now), Some(now), "a frame not yet read");
+    lo.poll(now, &mut Vec::new());
+    assert!(lo.port.drained());
+}
+
+#[test]
+fn a_lease_in_127_slash_8_is_refused_and_loopback_stays_the_loopbacks() {
+    let mut nic = Nic::new(link(true, 0), 1, Instant::ZERO);
+    read(&mut nic, None, &[], 1);
+    let (loopback, mask) = (Ipv4Address::new(127, 0, 0, 9), Ipv4Address::new(255, 0, 0, 0));
+    let at = |kind, xid| offering((kind, xid, None, Some(120), HOST_MAC, 68), loopback, mask);
+    let offer = at(DhcpMessageType::Offer, xid(&sent(&mut nic)));
+    read(&mut nic, None, &[offer], 10);
+    let ack = at(DhcpMessageType::Ack, xid(&sent(&mut nic)));
+    let news = read(&mut nic, None, &[ack], 20);
+    assert_eq!(news, [News::AddressRefused(loopback)]);
+    assert_eq!((nic.lease(), nic.phase()), (None, Phase::Discovering), "no lease taken");
+    let mut lo = Nic::loopback(2, Instant::ZERO);
+    let nics = [Some(&mut nic), Some(&mut lo)];
+    assert_eq!(crate::route::choose(&nics, Ipv4Address::new(127, 0, 0, 1)), Some(1));
+    assert_eq!(crate::route::holding(&nics, Ipv4Address::new(127, 0, 0, 9)), None);
+}
+
+#[test]
+fn one_pass_of_the_loopback_carries_a_whole_handshake() {
+    use smoltcp::socket::tcp;
+    let now = Instant::from_secs(1);
+    let mut lo = Nic::loopback(4, now);
+    let socket =
+        || tcp::Socket::new(tcp::SocketBuffer::new(std::vec![0; 1024]), tcp::SocketBuffer::new(std::vec![0; 1024]));
+    let (iface, sockets) = lo.parts();
+    let mut server = socket();
+    server.listen(7000).unwrap();
+    let mut client = socket();
+    client.connect(iface.context(), (Ipv4Address::new(127, 0, 0, 1), 7000), 50_000).unwrap();
+    let (server, client) = (sockets.add(server), sockets.add(client));
+    lo.poll(now, &mut Vec::new());
+    let (_, sockets) = lo.parts();
+    let state = |h| sockets.get::<tcp::Socket>(h).state();
+    assert_eq!((state(client), state(server)), (tcp::State::Established, tcp::State::Established));
 }

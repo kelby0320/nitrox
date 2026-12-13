@@ -30,6 +30,8 @@ pub(crate) struct Link {
     pub(crate) rx: VecDeque<Vec<u8>>,
     pub(crate) tx: Vec<Vec<u8>>,
     pub(crate) room: usize,
+    /// The frame the peer may send: a NIC on a network of jumbo frames sends more than ours.
+    pub(crate) mtu: usize,
 }
 
 pub(crate) struct Rx(Vec<u8>);
@@ -66,14 +68,14 @@ impl Device for Link {
     fn capabilities(&self) -> DeviceCapabilities {
         let mut caps = DeviceCapabilities::default();
         caps.medium = Medium::Ethernet;
-        caps.max_transmission_unit = 1514;
+        caps.max_transmission_unit = self.mtu;
         caps
     }
 }
 
 impl Link {
     pub(crate) fn new() -> Link {
-        Link { rx: VecDeque::new(), tx: Vec::new(), room: 1000 }
+        Link { rx: VecDeque::new(), tx: Vec::new(), room: 1000, mtu: 1514 }
     }
 
     /// An ARP request from the peer, which is how the host learns the peer's address.

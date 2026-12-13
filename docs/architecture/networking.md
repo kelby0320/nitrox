@@ -4,7 +4,8 @@
 our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP lease on each
 (Parts B.2 and B.3, 2026-12-10), sockets, a channel each, with `libnet` (Part C.1, 2026-12-11),
 names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `net-listen` grant and
-four commands (C.3, 2026-12-11); `std::net` (D) and HTTPS (E) are not built.** What exists is a
+four commands (C.3, 2026-12-11), and the loopback, a listener's address and named DNS servers (D.1,
+2026-12-12), and `std::net` over it all (D.2 and D.3, 2026-12-12); HTTPS (E) is not built.** What exists is a
 machine that takes an address on every network it is plugged into, and whose sessions resolve
 names, connect, send datagrams and ping over one, and listen through a grant. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
@@ -158,9 +159,19 @@ answer, host-tested against a peer's smoltcp interface; the binary moves the byt
   socket one bound on each.
 - **A closed connection** sends its FIN after what it queued, and is aborted after 10 s; a NIC that
   departs resets what was on it.
+- **The loopback is an interface too**, at `127.0.0.1/8`, the sockets' fifth after the four NICs':
+  a `Nic` with no node and no DHCP client, whose port hands back each frame smoltcp sends
+  (`Port::loop_back`), polled each pass. `127/8` is its alone, never a NIC's, by a subnet or a
+  default route, and only `127.0.0.1` answers, another loopback address `UNREACHABLE` at once; a
+  lease offering a NIC a loopback address is refused. A listener or a bound UDP socket may name an
+  address, `tcp-listen/127.0.0.1:0`, and is then on the interface holding it, listening on that
+  address alone, which a lease moving away leaves behind; port 0 is a port the server picks. A
+  session listens on loopback no more than anywhere, as its ports are every session's.
 
 **A name is a path too**: `dns/<name>.tsm` is a TSM1 table of its addresses, held while
-`netstack::dns` resolves it, by the lease's servers in turn, three tries a try every 2 s and at
+`netstack::dns` resolves it, by the servers `/system/network.toml` names
+([`network-toml-schema.md`](../spec/network-toml-schema.md)) and then the leases', in turn, one
+no interface reaches passed over, `localhost` the loopback's at once, three tries a try every 2 s and at
 most 6 s, a server that fails at once asked no sooner than one that is silent, over TCP when an
 answer is cut short, its aliases followed, and kept in a cache of 64 by TTL; `dns-via/…` asks one
 server, past the cache. Its queries are built here and parsed by smoltcp's DNS wire types
@@ -185,10 +196,34 @@ comes back written as lines, or `connect --listen PORT` with the grant.
 outcome, and each request waits for its reply by id. **A request a deadline cut short stays held at
 the server**, so the next of its kind waits for that reply rather than asking again, and a reply
 that comes while another is awaited is kept for it; one of another kind in its slot, an echo of
-another number, waits it out and drops it. A `Write` takes a deadline, so `connect` notices Ctrl-C
-while a peer does not read. `lookup` reads a name's table, refusing a name
+another number, waits it out and drops it, but **a `Write` is asked again only by bytes beginning
+with its own**, others refused `OUTSTANDING`, as no count could say what was sent, **or withdrawn**
+(`Socket::withdraw`, the protocol's `Cancel`): nothing of it sent, or its count if the server
+answered first. A `Write`, a `SendTo` and a `Send` take a deadline, so `connect` notices Ctrl-C
+while a peer does not read. **A doorbell**
+(`Socket::set_bell`), the receiving end of a channel another thread rings, ends a wait for a
+request the server may hold, `Error::RUNG`, the request still held; so does a reply kept for
+another held request, `Error::KEPT`, so the thread that asked it can be told: how `std` hands one
+socket between threads. A deadline that ends a wait is `Error::LATE`, told apart from a `TimedOut`
+the server sends, which ends its request. A request answered at once is never cut short, so none is sent twice. `peek` and
+`peek_from` keep what they read for the next read, and a socket keeps the addresses its outcome or
+its `Accept` said. **It is the seventh crate `std` stands on**, with a `rustc-dep-of-std` feature. `lookup` reads a name's table, refusing a name
 past what the kernel passes a server, `TooLarge`, rather than leave the kernel to refuse it without
-saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::net`.
+saying why. It stands on `libkern`, `libos`, `librsproto` and `libstream` alone, for `std::net`.
+
+**`std::net` is built on it** (`tools/std/library/std/src/sys/net/connection/nitrox.rs`,
+[`toolchain.md`](toolchain.md)'s `net` row): a `std` socket holds a `libnet::Socket`, and **one two
+threads share is handed between them on a doorbell**. One thread waits on the channel, the leader,
+and the others on a condition variable; a thread with a request to ask rings, asks without waiting,
+and follows, and the leader, keeping the lead, wakes the others when it keeps a reply for one of
+theirs, and when it is done; **only then**, as a woken follower rings the leader, and a leader that
+woke them at each ring would hand the socket to and fro. **A write or a datagram whose wait is cut
+short is withdrawn**, by its deadline or by nonblocking, so the error `std` returns means nothing
+was sent; a nonblocking request waits 5 ms for the stack's answer, which comes a pass after it is
+asked, so one that fits is taken rather than withdrawn every time. A thread waiting its turn
+honours nonblocking and its timeout too. A count of what they were told keeps a
+follower from missing one between looking and waiting. So a read waiting with no timeout never holds
+back a write the peer is waiting for, nor a second write that needs the first's count.
 
 ## 8. What holds it
 
@@ -237,5 +272,8 @@ saying why. It stands on `libos`, `librsproto` and `libstream` alone, for `std::
 
 ## 9. Not built
 
-- **`std::net`** (D) answers `Unsupported`, and **TLS** (E) is not there.
+- **TLS** (E) is not there.
+- **IPv6**, and `std`'s `ttl`, `linger`, `keepalive` and multicast, are `Unsupported`.
+- **A NIC's own address is not looped back**: a connection to it from the machine leaves by the
+  NIC, which no peer answers for it.
 - **More than four NICs**: a fifth is said and not driven.

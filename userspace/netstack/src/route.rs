@@ -7,14 +7,25 @@ use crate::nic::{Lease, Nic};
 /// The first ephemeral port.
 pub const EPHEMERAL: u16 = 49_152;
 
-/// The first leased interface whose subnet holds `dst`, else the first with a default route.
+/// The first leased interface whose subnet holds `dst`, else the first with a default route; **for
+/// `127/8`, the loopback alone, and only to the address it holds**, `127.0.0.1`: no NIC may send it,
+/// and no other loopback address answers. A NIC's own address is not looped back
+/// (`TODO(net-own-address-loopback)`).
 pub fn choose(nics: &[Option<&mut Nic>], dst: Ipv4Addr) -> Option<usize> {
     choose_by(nics.iter().map(|n| n.as_ref().and_then(|n| n.lease())), dst)
 }
 
 fn choose_by<'a>(leases: impl Iterator<Item = Option<&'a Lease>> + Clone, dst: Ipv4Addr) -> Option<usize> {
     let on = |f: &dyn Fn(&Lease) -> bool| leases.clone().position(|l| l.is_some_and(f));
+    if dst.is_loopback() {
+        return on(&|l| l.address.address().is_loopback() && l.address.address() == dst);
+    }
     on(&|l| l.address.contains_addr(&dst)).or_else(|| on(&|l| l.router.is_some()))
+}
+
+/// The leased interface whose address is `addr`.
+pub fn holding(nics: &[Option<&mut Nic>], addr: Ipv4Addr) -> Option<usize> {
+    nics.iter().position(|n| n.as_ref().and_then(|n| n.lease()).is_some_and(|l| l.address.address() == addr))
 }
 
 /// The server's own generator: an xorshift, seeded from `/dev/entropy` and stirred by each NIC's
@@ -77,6 +88,19 @@ mod tests {
         assert_eq!(choose_by(no_route.iter().copied(), Ipv4Addr::new(8, 8, 8, 8)), None);
         let both = [Some(&second), Some(&first)];
         assert_eq!(choose_by(both.iter().copied(), Ipv4Addr::new(8, 8, 8, 8)), Some(1), "the first with a route");
+    }
+
+    #[test]
+    fn loopback_is_the_loopbacks_alone_and_never_a_default_routes() {
+        let nic = lease([10, 0, 2, 15], 24, Some([10, 0, 2, 2]));
+        let lo = lease([127, 0, 0, 1], 8, None);
+        let by = |leases: &[Option<&Lease>], a: [u8; 4]| choose_by(leases.iter().copied(), Ipv4Addr::from(a));
+        assert_eq!(by(&[Some(&nic), Some(&lo)], [127, 0, 0, 1]), Some(1));
+        assert_eq!(by(&[Some(&nic), Some(&lo)], [127, 9, 9, 9]), None, "no other loopback address answers");
+        assert_eq!(by(&[Some(&nic), None], [127, 0, 0, 1]), None, "not by the NIC's default route");
+        let wide = lease([0, 0, 0, 0], 0, Some([10, 0, 2, 2]));
+        assert_eq!(by(&[Some(&wide)], [127, 0, 0, 1]), None, "not by a NIC whose subnet holds it");
+        assert_eq!(by(&[Some(&nic), Some(&lo)], [8, 8, 8, 8]), Some(0), "the loopback routes nothing else");
     }
 
     #[test]

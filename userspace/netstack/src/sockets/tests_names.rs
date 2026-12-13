@@ -481,11 +481,54 @@ fn a_port_a_lookup_holds_is_not_bound() {
     w.resolve(1, ASKED).unwrap();
     run(&mut w, dns, 1, |_| None);
     let held = w.sockets.names.ports().next().unwrap();
-    assert_eq!(w.open(Asked::UdpBind(held)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
-    assert!(w.open(Asked::UdpBind(held ^ 1)).is_ok());
+    assert_eq!(w.open(Asked::UdpBind(None, held)).map(|_| ()), Err(Refusal::ADDR_IN_USE));
+    assert!(w.open(Asked::UdpBind(None, held ^ 1)).is_ok());
     w.sockets.ports = crate::route::Ports::new(7);
     let chan = w.open(Asked::Udp(None)).unwrap();
     let Answer::Body(b) = w.until(chan, OP_NET_OUTCOME, 1, 10).unwrap().answer else { panic!() };
     let port = librsproto::net::parse_addresses(&b).unwrap().0.port;
     assert_ne!(port, held, "an ephemeral port passes over a lookup's");
+}
+
+#[test]
+fn a_server_the_machine_names_is_asked_before_the_leases() {
+    let mut w = Wire::new(2);
+    let dns = server(&mut w);
+    w.sockets.name_servers(std::vec![IpEndpoint::new(IpAddress::Ipv4(PEER_TOO), 53)]);
+    w.resolve(1, ASKED).unwrap();
+    let (asked, _) = run(&mut w, dns, 5, |_| None);
+    let to: Vec<IpAddress> = asked.iter().map(|a| a.1).collect();
+    assert_eq!(to, [PEER_TOO, PEER, PEER_TOO].map(IpAddress::Ipv4), "the named, then the lease's, in turn");
+}
+
+#[test]
+fn a_server_no_interface_reaches_gives_way_to_the_next_at_once() {
+    let mut w = Wire::new(2);
+    let dns = server(&mut w);
+    let lease = smoltcp::wire::Ipv4Cidr::new(super::wire::OURS, 24);
+    w.nic.lease_for_test(lease, None, &[PEER]);
+    let unreached = IpEndpoint::new(IpAddress::Ipv4(core::net::Ipv4Addr::new(192, 168, 1, 1)), 53);
+    w.sockets.name_servers(std::vec![unreached]);
+    w.resolve(1, ASKED).unwrap();
+    let (asked, end) = run(&mut w, dns, 1, |q| Some(respond(q, 0, &[[10, 0, 2, 99]], None)));
+    assert_eq!(asked.iter().map(|a| a.1).collect::<Vec<_>>(), [IpAddress::Ipv4(PEER)], "the lease's, at once");
+    assert!(end.expect("answered").1.is_ok());
+    w.nic.lease_for_test(lease, None, &[]);
+    w.resolve(2, Asked::Dns("other.nitrox.test")).unwrap();
+    let (asked, end) = run(&mut w, dns, 7, |_| None);
+    assert!(asked.is_empty());
+    assert_eq!(end.map(|e| e.1), Some(Err(KError::NotFound)), "none reachable: no server to ask");
+}
+
+#[test]
+fn localhost_is_the_loopback_at_once_and_no_server_is_asked() {
+    let mut w = Wire::new(2);
+    let dns = server(&mut w);
+    for name in ["localhost", "LocalHost", "app.localhost"] {
+        let table = w.resolve(1, Asked::Dns(name)).unwrap().unwrap_or_else(|| panic!("{name} at once"));
+        assert_eq!(rows(&table)[0].1, "127.0.0.1", "{name}");
+    }
+    assert_eq!(w.resolve(2, Asked::Dns("localhost.example")), Ok(None), "a name that only begins so is asked");
+    let (asked, _) = run(&mut w, dns, 1, |_| None);
+    assert_eq!(asked.len(), 1);
 }

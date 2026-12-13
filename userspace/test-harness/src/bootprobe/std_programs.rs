@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
 use libkern::KError;
 use libkern::abi::{CRASH_ABORTED, EXIT_CRASHED, EXIT_NORMAL, KIND_SEG_FAULT};
-use libos::{Carried, Notice, Notify, Spawn};
+use libos::{Carried, Namespace, Notice, Notify, NsMutable, Spawn};
 use librsproto::error::error_body;
 use librsproto::{
     OP_TTY_INTERRUPT, OP_TTY_OPEN_SIBLING, OP_TTY_READ, OP_TTY_READ_LINE, OP_TTY_SET_MODE, OP_TTY_WRITE, RS_FLAG_ERROR,
@@ -55,6 +55,8 @@ pub(super) struct Given<'a> {
     pub(super) stale: bool,
     /// Its stderr is handed without `DUPLICATE`.
     pub(super) bare_stderr: bool,
+    /// Its root is a namespace of its own, empty.
+    pub(super) bare_root: bool,
     /// What the terminal answers its raw reads with, a read each, then `Ctrl-D`.
     pub(super) keys: Option<&'a [&'a [u8]]>,
     /// Each sends an `Interrupt` before the reply to the write that puts it on the screen.
@@ -120,7 +122,11 @@ pub(super) fn run_given(
         Some(_) => open_pipe(4).ok().map(|(ours, end)| (Some(ours), Some(end)))?,
         None => (None, None),
     };
+    let empty = if given.bare_root { Some(Handle::<Namespace, NsMutable>::create().ok()?) } else { None };
     let mut spawn = block_on(Spawn::path(root, path)).ok()?;
+    if let Some(ns) = &empty {
+        spawn.namespace(ns);
+    }
     spawn.arg0(bootstrap_arg0(true));
     spawn.grant(theirs, exits::ALL).ok()?;
     let child = spawn.spawn().ok()?;

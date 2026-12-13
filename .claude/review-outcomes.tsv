@@ -1363,3 +1363,21 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-12	498	965f7549	23	rules-and-docs	optional	demonstrated	fixed	ff4e975d	future tense gone; libnet in the layering
 2026-12-12	498	965f7549	24	architecture	optional	demonstrated	fixed	ff4e975d	LOOKUP_SUFFIX_MAX in kernel libkern/resolve_op.rs and libkern::abi, held by abi-sync-check (missing and drifted each fail)
 2026-12-12	498	965f7549	25	architecture	optional	demonstrated	fixed	ff4e975d	spec: version stays 1 until stabilisation; the rules apply after
+2026-12-12	500	7ed4c1a1	1	logic	worth-fixing	demonstrated	fixed	fcc1e967	a lease in 127/8 or not a host's is refused (News::AddressRefused); a_lease_in_127_slash_8_is_refused fails without the guard
+2026-12-12	500	7ed4c1a1	2	logic+architecture	worth-fixing	demonstrated	fixed	fcc1e967	listen/bind on IpListenEndpoint{addr,port}; TCP and UDP lease-move tests each fail on the slot-only listen/bind
+2026-12-12	500	7ed4c1a1	3	logic+error-paths	worth-fixing	demonstrated	fixed	fcc1e967	a server no interface reaches is passed over at once; fails if begin stops at it
+2026-12-12	500	7ed4c1a1	4	logic+error-paths+architecture	worth-fixing	demonstrated	fixed	fcc1e967	maintainer: a Cancel op (0x120D); libnet withdraw(); std withdraws a cut write, a nonblocking request waits 5 ms; host and boot controls
+2026-12-12	500	7ed4c1a1	5	error-paths+architecture+logic	worth-fixing	demonstrated	fixed	fcc1e967	libnet send_to/send held with a deadline; std runs them as writes and withdraws; std-net to an unanswered host WouldBlock/TimedOut, hangs in cut_datagrams without
+2026-12-12	500	7ed4c1a1	6	error-paths	worth-fixing	demonstrated	fixed	fcc1e967	netstack cuts a datagram to 1,472, not an empty body; libnet clears kept on a body that does not parse; a control each
+2026-12-12	500	7ed4c1a1	7	tests	worth-fixing	demonstrated	fixed	fcc1e967	new test whose reply comes after the ring; fails with the ringable filter removed
+2026-12-12	500	7ed4c1a1	8	tests	worth-fixing	demonstrated	fixed	fcc1e967	meets compares addresses; same address and port refused, two addresses meet not; UdpBind port 0 picked twice; three mutations fail
+2026-12-12	500	7ed4c1a1	9	logic+architecture	optional	demonstrated	fixed	fcc1e967	localhost and *.localhost are 127.0.0.1 in netstack::dns, no server asked; host test and std-net
+2026-12-12	500	7ed4c1a1	10	logic+architecture	optional	unverified	fixed	fcc1e967	open keeps base()'s own error; std-net in an empty namespace: NotFound, PermissionDenied under the old mapping
+2026-12-12	500	7ed4c1a1	11	error-paths	optional	demonstrated	fixed	fcc1e967	an empty write asks nothing; fails without the guard
+2026-12-12	500	7ed4c1a1	12	error-paths	optional	unverified	fixed	fcc1e967	settings::from_read: a read that fails but NotFound is Unread, logged; fails when errors are taken for none
+2026-12-12	500	7ed4c1a1	13	architecture	optional	unverified	fixed	fcc1e967	turns a flag under a condvar, waited until the deadline, not at all nonblocking; std-net second acceptor WouldBlock
+2026-12-12	500	7ed4c1a1	14	tests	optional	demonstrated	fixed	fcc1e967	one_pass_of_the_loopback_carries_a_whole_handshake fails at LOOP_ROUNDS = 1
+2026-12-12	500	7ed4c1a1	15	architecture	optional	demonstrated	fixed	fcc1e967	only 127.0.0.1 answers; other 127/8 UNREACHABLE at once; fails with contains_addr
+2026-12-12	500	7ed4c1a1	16	tests	optional	unverified	fixed	fcc1e967	std-net: write timeout and nonblocking, UDP timeouts, connect_timeout, peek, shutdown(Read), second acceptor, try_clone, AddrInUse, 256 KiB; KEPT untold hangs two_threads
+2026-12-12	500	7ed4c1a1	17	tests	optional	unverified	fixed	fcc1e967	name_servers' read is settings::from_read, host-tested; the loopback's poll_at dropped stalls std-net in two_threads
+2026-12-12	500	7ed4c1a1	18	rules-and-docs	optional	demonstrated	fixed	fcc1e967	libkern named in userspace/CLAUDE.md, networking.md and libnet's manifest

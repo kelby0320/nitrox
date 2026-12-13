@@ -330,6 +330,8 @@ dependencies = [
  "libos",
  "librsproto",
  "libstream",
+ "rustc-std-workspace-alloc",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]
@@ -465,7 +467,9 @@ dependencies = [
 name = "netstack"
 version = "0.1.0"
 dependencies = [
+ "libfs",
  "libheap",
+ "libinittoml",
  "libkern",
  "libos",
  "librsproto",

@@ -15,6 +15,7 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     // with the test package they are the only files a test root may differ in
     // (`ROOT_DIVERGENCE_ALLOWED`).
     fs::write(staging.join("system").join("services.toml"), services_toml(mode))?;
+    fs::write(staging.join("system").join("network.toml"), network_toml(mode))?;
     fs::create_dir_all(staging.join("system").join("profiles"))?;
     fs::write(staging.join("system").join("profiles").join("system.toml"), system_profile(mode)?)?;
     // `system/large.bin`: **position-sensitive** content, byte `i` being `((i >> 12) ^ i) as u8`,

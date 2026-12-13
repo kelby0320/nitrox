@@ -96,7 +96,7 @@ it too. `with`, `account` and `desktop-shell` use it. It owns no wire format —
 `librsproto::views` — and it asks no person anything.
 
 `libnet` is netstack's client: a socket a channel, looked up by path, and a name's table. It is
-built on `libos`, `librsproto` and `libstream` alone, and takes no external crate, to join the
+built on `libkern`, `libos`, `librsproto` and `libstream` alone, and takes no external crate, to join the
 crates `std` depends on for `std::net`. It owns no wire format — the codec is `librsproto::net`.
 `connect`, `lookup`, `ping` and `boot-probe` use it.
 
@@ -132,15 +132,15 @@ There is **no `librt` crate** — the Go-style fiber scheduler and a standalone 
 
 ## What `std` stands on
 
-**`libkern`, `libheap`, `libos`, `librsproto`, `libfs` and `libstream` are dependencies of `std`**
-on Nitrox: `cargo xtask toolchain` copies the six into our toolchain's library, where `std`'s patched manifest
+**`libkern`, `libheap`, `libos`, `librsproto`, `libfs`, `libstream` and `libnet` are dependencies of
+`std`** on Nitrox: `cargo xtask toolchain` copies the seven into our toolchain's library, where `std`'s patched manifest
 names them, each with its `rustc-dep-of-std` feature. That feature takes `core` and `alloc` as
 `std`'s workspace provides them, under the names `rustc-std-workspace-core` and `-alloc`; here, where
 nothing builds `std`, `std-workspace/` stands in for both through the workspace's `[patch.crates-io]`.
-So, of the six:
+So, of the seven:
 
 - **None takes an external crate**: `std` builds offline, from the crates its source vendors.
-- **None depends on a crate outside the six**: only the six are copied. Another is added to
+- **None depends on a crate outside the seven**: only the seven are copied. Another is added to
   `CRATES` in `tools/xtask/src/toolchain.rs` and to the patch's manifest together.
 - **`cargo xtask ports` is the proof** that they still build as `std`'s: it builds `std`, and a
   program with it, on every run of CI.

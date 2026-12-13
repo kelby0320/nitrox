@@ -27,6 +27,10 @@ name = "std-hello"
 version = "0.1.0"
 
 [[package]]
+name = "std-net"
+version = "0.1.0"
+
+[[package]]
 name = "std-overflow"
 version = "0.1.0"
 

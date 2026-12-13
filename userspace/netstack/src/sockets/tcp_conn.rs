@@ -13,7 +13,7 @@ use smoltcp::time::{Duration, Instant};
 use smoltcp::wire::IpAddress;
 
 use super::{Answer, Nics, Refusal, Slot, Then, addresses, endpoint, set};
-use crate::MAX_NICS;
+use crate::MAX_INTERFACES;
 use crate::route;
 
 /// Each way, under the 65,535 bytes a receive buffer must stay at for smoltcp #1227.
@@ -220,21 +220,22 @@ impl Conn {
     }
 }
 
-/// A listener: [`BACKLOG`] listening sockets on every interface.
+/// A listener: [`BACKLOG`] listening sockets on every interface, or on the one holding its address.
 pub(super) struct Listen {
     pub(super) port: u16,
-    backlog: [Vec<SocketHandle>; MAX_NICS],
+    pub(super) on: super::On,
+    backlog: [Vec<SocketHandle>; MAX_INTERFACES],
 }
 
 impl Listen {
-    pub(super) fn new(port: u16) -> Listen {
-        Listen { port, backlog: Default::default() }
+    pub(super) fn new(port: u16, on: super::On) -> Listen {
+        Listen { port, on, backlog: Default::default() }
     }
 
     /// Drop what a reset closed, and listen again until each interface has its [`BACKLOG`].
     pub(super) fn upkeep(&mut self, nics: Nics<'_, '_>) {
         for (i, backlog) in self.backlog.iter_mut().enumerate() {
-            let Some(sockets) = set(nics, i) else { continue };
+            let Some(sockets) = set(nics, i).filter(|_| self.on.has(i)) else { continue };
             backlog.retain(|&h| {
                 let closed = sockets.get_mut::<tcp::Socket>(h).state() == State::Closed;
                 if closed {
@@ -244,7 +245,7 @@ impl Listen {
             });
             while backlog.len() < BACKLOG {
                 let mut s = socket();
-                if s.listen(self.port).is_err() {
+                if s.listen(self.on.endpoint(self.port)).is_err() {
                     break;
                 }
                 backlog.push(sockets.add(s));

@@ -9,6 +9,9 @@ libheap = { path = "../libheap" }
 libos = { path = "../libos" }
 librsproto = { path = "../librsproto", features = ["io"] }
 libstream = { path = "../libstream" }
+# `/system/network.toml` read and parsed.
+libfs = { path = "../libfs" }
+libinittoml = { path = "../libinittoml" }
 # Vendored in `third_party/smoltcp/` with our fixes, through the workspace's `[patch.crates-io]`.
 # No `std` and no `log`; pings answered by the interface, and Reno, as nothing else controls
 # congestion without `std`. `proto-dns` for its wire types alone: the resolver is ours.

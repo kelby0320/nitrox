@@ -391,6 +391,15 @@ pub(crate) fn cmd_test() -> R<()> {
         .arg("--target")
         .arg(&host)
         .current_dir(&userspace_dir))?;
+    // Its client, against libos's model of the kernel.
+    run(Command::new("cargo")
+        .arg("test")
+        .arg("-p")
+        .arg("libnet")
+        .arg("--lib")
+        .arg("--target")
+        .arg(&host)
+        .current_dir(&userspace_dir))?;
     // The server: its records, its interfaces and their leases, and the fixes carried in
     // `third_party/smoltcp/`, each at smoltcp's public API.
     run(Command::new("cargo")

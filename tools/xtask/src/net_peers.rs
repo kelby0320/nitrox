@@ -15,7 +15,7 @@ use std::time::Duration;
 
 const ECHO_PORT: u16 = 47_007;
 /// The DNS server's, over UDP and TCP.
-const DNS_PORT: u16 = 47_053;
+pub(crate) const DNS_PORT: u16 = 47_053;
 const CLOSED_PORT: u16 = 47_009;
 /// The host's port QEMU forwards to the guest's [`GUEST_LISTEN`].
 const FORWARD_PORT: u16 = 47_080;

@@ -42,14 +42,16 @@ use librsproto::namespace::parse_resolve_request;
 use librsproto::net::OP_NET_OUTCOME;
 use librsproto::server;
 use librsproto::{OP_NS_RESOLVE, RS_FLAG_ERROR, RS_FLAG_REPLY, decode};
-use netstack::MAX_NICS;
 use netstack::devices::{Notice, notice};
 use netstack::nic::{News, Nic};
 use netstack::path::{self, Asked, Unasked};
 use netstack::records::State;
+use netstack::settings;
 use netstack::sockets::{Answer, Out, Refusal, Sockets};
 use netstack::table;
+use netstack::{LOOPBACK, MAX_INTERFACES, MAX_NICS};
 use smoltcp::time::Instant;
+use smoltcp::wire::IpEndpoint;
 
 #[global_allocator]
 static ALLOC: libheap::Heap = libheap::Heap;
@@ -249,6 +251,8 @@ enum Waited {
 
 struct Server {
     slots: [Option<Slot>; MAX_NICS],
+    /// The loopback, an interface no node backs.
+    lo: Nic,
     subscription: Option<Endpoint>,
     control: Option<Endpoint>,
     entropy: Option<Source>,
@@ -262,9 +266,41 @@ struct Server {
     session: Option<Endpoint>,
 }
 
-/// Each NIC's interface, by slot.
-fn nics(slots: &mut [Option<Slot>; MAX_NICS]) -> [Option<&mut Nic>; MAX_NICS] {
-    slots.each_mut().map(|s| s.as_mut().map(|s| &mut s.nic))
+/// Each NIC's interface, by slot, and the loopback's after them.
+fn nics<'a>(slots: &'a mut [Option<Slot>; MAX_NICS], lo: &'a mut Nic) -> [Option<&'a mut Nic>; MAX_INTERFACES] {
+    let mut all = [const { None }; MAX_INTERFACES];
+    for (i, slot) in slots.iter_mut().enumerate() {
+        all[i] = slot.as_mut().map(|s| &mut s.nic);
+    }
+    all[LOOPBACK] = Some(lo);
+    all
+}
+
+/// **The name servers `/system/network.toml` names**: none without the file, and none, said, for
+/// one this server cannot read.
+fn name_servers(root: Option<&Handle<Namespace, NsReadOnly>>) -> Vec<IpEndpoint> {
+    let read = root.map_or(Err(libfs::FileError::NotFound), |r| libfs::read(r, settings::PATH));
+    match settings::from_read(read) {
+        Ok(servers) => {
+            if !servers.is_empty() {
+                Line::new()
+                    .s(b"netstack: ")
+                    .u(servers.len() as u64)
+                    .s(b" name server(s) from ")
+                    .s(settings::PATH.as_bytes())
+                    .end();
+            }
+            servers
+        }
+        _ => {
+            Line::new()
+                .s(b"netstack: ")
+                .s(settings::PATH.as_bytes())
+                .s(b" does not read; no name server from it")
+                .end();
+            Vec::new()
+        }
+    }
 }
 
 /// A socket's channel: the client's end, which cannot be duplicated, and the server's.
@@ -481,7 +517,7 @@ impl Server {
     /// **A name's lookup**: answered from the cache or refused at once, or held under `key` until
     /// [`Sockets::resolved`] ends it.
     fn resolve(&mut self, endpoint: &Endpoint, id: u64, key: u64, asked: Asked<'_>) -> bool {
-        match self.sockets.resolve(key, asked, &mut nics(&mut self.slots), instant(now_ns())) {
+        match self.sockets.resolve(key, asked, &mut nics(&mut self.slots, &mut self.lo), instant(now_ns())) {
             Ok(Some(table)) => server::reply_object(endpoint, id, &table),
             Ok(None) => true,
             Err(err) => server::reply_error(endpoint, OP_NS_RESOLVE, id, err, b""),
@@ -492,10 +528,10 @@ impl Server {
     /// outcome, its server end closed.
     fn open(&mut self, endpoint: &Endpoint, id: u64, asked: Asked<'_>) -> bool {
         let now = instant(now_ns());
-        let opened = self.sockets.open(asked, &mut nics(&mut self.slots), now);
+        let opened = self.sockets.open(asked, &mut nics(&mut self.slots, &mut self.lo), now);
         let Some((client, ours)) = socket_pair() else {
             if let Ok(chan) = opened {
-                self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots), now);
+                self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots, &mut self.lo), now);
             }
             return server::reply_error(endpoint, OP_NS_RESOLVE, id, KError::OutOfMemory, b"");
         };
@@ -505,7 +541,7 @@ impl Server {
                 if answered {
                     self.chans[chan] = Some(ours);
                 } else {
-                    self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots), now);
+                    self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots, &mut self.lo), now);
                 }
                 answered
             }
@@ -524,11 +560,11 @@ impl Server {
             match ch.recv(&mut msg) {
                 Ok(_) => {
                     let Ok(m) = decode(msg.payload()) else { continue };
-                    self.sockets.request(i, m.op, m.request_id, m.body, &mut nics(&mut self.slots), out);
+                    self.sockets.request(i, m.op, m.request_id, m.body, &mut nics(&mut self.slots, &mut self.lo), out);
                 }
                 Err(e) if e.code() == KError::PeerClosed => {
                     self.chans[i] = None;
-                    self.sockets.closed(i, out, &mut nics(&mut self.slots), instant(now_ns()));
+                    self.sockets.closed(i, out, &mut nics(&mut self.slots, &mut self.lo), instant(now_ns()));
                 }
                 Err(_) => return,
             }
@@ -555,7 +591,7 @@ impl Server {
             if let (Answer::Channel { at, .. }, Some(ours)) = (&o.answer, made) {
                 self.chans[*at] = Some(ours);
             }
-            self.sockets.sent(o, &mut nics(&mut self.slots), now);
+            self.sockets.sent(o, &mut nics(&mut self.slots, &mut self.lo), now);
         }
         for (i, ch) in self.chans.iter_mut().enumerate() {
             if ch.is_some() && !self.sockets.has(i) {
@@ -613,6 +649,7 @@ fn tell(slot: &Slot, news: &[News]) {
             }
             News::Lost => slot.say("lost its lease"),
             News::RouterRefused(r) => slot.say(&format!("was offered router {r}, off its subnet; no default route")),
+            News::AddressRefused(a) => slot.say(&format!("was offered {a}, which no NIC may hold; not taken")),
         }
     }
 }
@@ -641,7 +678,8 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
         for slot in srv.slots.iter_mut().flatten() {
             slot.arm();
         }
-        let sockets_due = srv.sockets.due().map(|t| (t.total_micros().max(0) as u64).saturating_mul(1000));
+        let ns = |t: Instant| (t.total_micros().max(0) as u64).saturating_mul(1000);
+        let sockets_due = srv.sockets.due().map(ns).into_iter().chain(srv.lo.poll_at(instant(now)).map(ns));
         let due =
             srv.slots.iter_mut().flatten().filter_map(|s| s.due(now)).chain(srv.retry_at).chain(sockets_due).min();
         let mut names = [Waited::Endpoint; MAX_WAIT_HANDLES];
@@ -740,9 +778,10 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
             slot.nic.poll(instant(now), &mut news);
             tell(slot, &news);
         }
-        srv.sockets.progress(&mut nics(&mut srv.slots), instant(now), &mut outs);
+        srv.lo.poll(instant(now), &mut news);
+        srv.sockets.progress(&mut nics(&mut srv.slots, &mut srv.lo), instant(now), &mut outs);
         srv.send(&outs);
-        srv.sockets.resolved(&mut nics(&mut srv.slots), instant(now), &mut resolved);
+        srv.sockets.resolved(&mut nics(&mut srv.slots, &mut srv.lo), instant(now), &mut resolved);
         for (key, answer) in resolved.drain(..) {
             let (to, id) = match key & ON_SESSION {
                 0 => (Some(endpoint), key),
@@ -786,6 +825,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
     }
     let mut srv = Server {
         slots: [const { None }; MAX_NICS],
+        lo: Nic::loopback(u64::from_le_bytes(seed).rotate_left(29), instant(now_ns())),
         subscription: None,
         control,
         entropy,
@@ -795,6 +835,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
         chans: [const { None }; MAX_SOCKETS],
         session: None,
     };
+    srv.sockets.name_servers(name_servers(root));
     srv.mint_first(&endpoint);
     srv.subscription = root.and_then(subscribe);
     // Exited, for the policy to start it again: a server that drives no NIC serves nothing.

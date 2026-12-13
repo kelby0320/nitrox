@@ -9,7 +9,7 @@ use super::*;
 use alloc::string::String;
 use libkern::net::{NET_HEADER_LEN, NET_KIND_STATE, NET_STATE_LEN, NET_STATE_RECORD_LEN};
 use libkern::{IO_OPCODE_QUERY, IoOp};
-use libos::Op;
+use libos::{Notify, Op};
 use libstream::wire::{Table, Value};
 
 /// The addresses `test-qemu` gives its NICs: their leases are checked, as that gate's network is
@@ -33,8 +33,9 @@ const QUIET_MS: u64 = 500;
 const LINK_ASK: &[u8] = b" asks for its link ";
 
 /// **Every NIC answers a query; `test-qemu`'s two are leased, leased again after a restart of the
-/// server, and, past its retries, have their links read down and back up.**
-pub(super) fn net_test(root: Root<'_>) -> bool {
+/// server, and, past its retries, have their links read down and back up.** On that machine alone,
+/// whose host serves what they reach, the sockets' checks and `std::net`'s follow.
+pub(super) fn net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
     let fail = |what: &[u8]| {
         Line::new().s(b"boot-probe: net: ").s(what).s(b" FAIL").end();
         false
@@ -85,7 +86,7 @@ pub(super) fn net_test(root: Root<'_>) -> bool {
             ok = false;
         }
     }
-    ok & super::sockets::sockets_test(root)
+    ok & super::sockets::sockets_test(root) & super::std_io::std_net_test(root, notify)
 }
 
 /// An interface's row in `/svc/net/interfaces.tsm`.

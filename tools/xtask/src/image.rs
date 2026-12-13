@@ -212,6 +212,23 @@ pub(crate) fn services_toml(mode: BuildMode) -> String {
     services
 }
 
+/// **`/system/network.toml` for `mode`** (`docs/spec/network-toml-schema.md`): a release names no
+/// name server, so its leases' are asked; a test image names the gate's on the host
+/// (`net_peers.rs`), so a name is looked up as any program looks one up.
+pub(crate) fn network_toml(mode: BuildMode) -> String {
+    let mut toml = String::from(
+        "# The machine's network settings (docs/spec/network-toml-schema.md). Each [[dns]] entry is a\n\
+         # name server asked before any lease's, in order: an address, and a port if not 53.\n",
+    );
+    if mode.stages_test_data() {
+        let port = crate::net_peers::DNS_PORT;
+        toml.push_str(&format!(
+            "\n# The gates' DNS server, on the host.\n[[dns]]\naddress = \"10.0.2.2\"\nport = {port}\n"
+        ));
+    }
+    toml
+}
+
 /// The system profile manifest for `mode`, staged at `/system/profiles/system.toml`. Generated
 /// because it names content-derived store paths.
 pub(crate) fn system_profile(mode: BuildMode) -> R<String> {
@@ -821,6 +838,15 @@ mod tests {
             assert_eq!(named(mode, RootDevice::Installed), label(ROOT_PARTLABEL), "what the stick installs");
             assert_eq!(named(mode, RootDevice::Live), label(LIVE_ROOT_PARTLABEL));
         }
+    }
+
+    /// **A test image names the gates' DNS server, and a release image none**, so its leases' are
+    /// asked.
+    #[test]
+    fn a_test_image_names_the_gates_dns_server_and_a_release_image_none() {
+        assert!(!network_toml(BuildMode::Normal).lines().any(|l| l == "[[dns]]"), "an entry, not the comment");
+        let test = network_toml(BuildMode::TestHarness);
+        assert!(test.contains("[[dns]]\naddress = \"10.0.2.2\"\nport = 47053\n"), "{test}");
     }
 
     /// **`service-mgr` has a route for every server an image declares**, and for each endpoint one

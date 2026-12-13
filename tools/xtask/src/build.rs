@@ -108,6 +108,7 @@ pub(crate) const TEST_PORTS: &[&str] = &[
     "std-child",
     "std-process",
     "std-filter",
+    "std-net",
 ];
 
 /// Everything in the `test` package: [`TEST_PROGRAMS`], [`TEST_CRATE_PROGRAMS`], then [`TEST_PORTS`].
