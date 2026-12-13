@@ -93,7 +93,8 @@ fn written_over_tls12(fetch: &dyn Fn(&[&str], i32) -> Option<Ran>, root: Root<'_
 
 /// **Refused by name and by issuer**, each for its own reason, and the file `-o` named as it was.
 fn refused(fetch: &dyn Fn(&[&str], i32) -> Option<Ran>, root: Root<'_>, page: &[u8]) -> bool {
-    const BY_NAME: &[u8] = b"fetch: by address, refused, the certificate naming no address, the file as it was";
+    const BY_NAME: &[u8] =
+        b"fetch: by address, refused, the certificate naming no address, the file as it was, nothing beside it";
     const BY_ISSUER: &[u8] = b"fetch: from a server whose authority no image trusts, refused UnknownIssuer";
     let said = |ran: &Ran, reason: &[u8]| ran.ours && ran.err.windows(reason.len()).any(|w| w == reason);
     let by_name = match fetch(&["fetch", "-o", WRITTEN, BY_ADDRESS], 1) {
@@ -101,6 +102,9 @@ fn refused(fetch: &dyn Fn(&[&str], i32) -> Option<Ran>, root: Root<'_>, page: &[
         Some(ran) if !said(&ran, b"not valid for name") => failed(BY_NAME, b"not refused for its name", &ran),
         Some(ran) if libfs::read(root, WRITTEN).ok().as_deref() != Some(page) => {
             failed(BY_NAME, b"the file it was to replace changed", &ran)
+        }
+        Some(ran) if libfs::file_len(root, &alloc::format!("{WRITTEN}.fetching")).is_some() => {
+            failed(BY_NAME, b"what it wrote beside the file is left", &ran)
         }
         Some(_) => words::verdict_line(BY_NAME, None),
     };
@@ -114,7 +118,9 @@ fn refused(fetch: &dyn Fn(&[&str], i32) -> Option<Ran>, root: Root<'_>, page: &[
 }
 
 /// **From a session's namespace**, as `libsession` builds one: the profile's projections and
-/// `netstack`, and nothing of the root's but `/dev/entropy` and `/proc/cpus`.
+/// `netstack`, and nothing of the root's but `/dev/entropy` and `/proc/cpus`. Its `netstack` is the
+/// route `routes` hands boot-probe, not a session's endpoint, which only `service-mgr` may hold:
+/// `test-interactive` connects and resolves through that one, from a real session.
 fn from_a_session(
     root: Root<'_>,
     notify: &Handle<Notify, Only>,

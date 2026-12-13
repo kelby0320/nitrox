@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -27,6 +28,23 @@ pub fn resetting(said: &'static [u8]) -> u16 {
         let _ = stream.read_exact(&mut [0u8; 4]);
         let _ = stream.write_all(said);
         thread::sleep(Duration::from_millis(200));
+    })
+}
+
+/// A plain server for two connections: the first answered as [`resetting`]'s, the second `then`,
+/// once its request's head is read whole.
+pub fn resetting_then(said: &'static [u8], then: &'static [u8]) -> u16 {
+    let first = AtomicBool::new(true);
+    serve(2, move |mut stream| {
+        if first.swap(false, Ordering::Relaxed) {
+            let _ = stream.read_exact(&mut [0u8; 4]);
+            let _ = stream.write_all(said);
+            thread::sleep(Duration::from_millis(200));
+        } else {
+            let mut reader = BufReader::new(stream);
+            head(&mut reader);
+            let _ = reader.into_inner().write_all(then);
+        }
     })
 }
 

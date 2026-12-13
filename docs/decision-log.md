@@ -40620,3 +40620,24 @@ calls, three of them made again after the detail's review:
   reason, `-o` written in place, and the body read in part. **`tls12` taken off `fetch`'s manifest is
   no control**: `rustls-graviola` and `ureq` turn rustls's `tls12` on themselves, and the gate passed
   with it gone; the versions `ureq` offers, cut to TLS 1.3, is the one that bites.
+
+## 2026-12-13 — Phase 8 Part E, after its review: authorities that say so, `-o` on the disk
+
+[`tls-authorities.md`](spec/tls-authorities.md), [`fetch(1)`](manual/1/fetch.md),
+`third_party/ureq/PATCHES.md`.
+- **An added authority must say it is one**: its basic constraints a CA, and its key usage, where it
+  has one, signing certificates. rustls takes any certificate as a trust anchor, so a server's own
+  leaf in `/system/tls` was taken, and its key could sign for every name; the file holding it is now
+  refused whole, as a key is. `fetch` reads the two extensions itself, as rustls does not.
+- **`fetch -o` writes its body back before the rename**: the rename reached the disk and the bytes
+  did not, so a machine stopped after `fetch` ended 0 had the file as zeros at its new length, the
+  old one gone. A boot killed after `fetch -o` over a synced file, its disk read on the host, showed
+  64 KiB of zeros; with the sync, the page. **`FILE.fetching` is made new**: one already there is
+  someone's, and was truncated, then removed on a failure.
+- **No proxy is taken from the environment**: ureq's default read `ALL_PROXY`, `HTTPS_PROXY` and
+  `HTTP_PROXY`, and sent the request there.
+- **A redirect's body, thrown away, ends at any close**: the vendored change that cuts a body at a
+  reset reached it too, and failed a fetch upstream follows.
+- A namespace with no network stack is said in `std`'s words, not as a name with no address; a
+  directory of authorities that cannot be listed is said so; a carriage return starts a PEM line for
+  the block count, as for the parse.

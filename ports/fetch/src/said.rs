@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::get::Failure;
 use crate::trust::Trust;
 
+/// `failure` as a person reads it; a certificate refused for its issuer says what was trusted.
 pub fn failure(failure: &Failure, trust: &Trust) -> String {
     match failure {
         Failure::Asked(e) => asked(e, trust),
@@ -39,7 +40,6 @@ fn io_error(e: &io::Error, trust: &Trust) -> String {
     match e.kind() {
         io::ErrorKind::ConnectionRefused => String::from("the connection was refused"),
         io::ErrorKind::TimedOut => String::from("timed out"),
-        io::ErrorKind::NotFound => String::from("no address for its name"),
         io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => {
             String::from("the connection ended before the body did")
         }

@@ -1,6 +1,9 @@
+mod authorities;
 mod servers;
+mod wording;
 
-use std::io::Write;
+use std::io::ErrorKind::{AlreadyExists, NotFound};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -41,6 +44,20 @@ fn the_arguments_are_a_url_and_perhaps_a_file() {
     }
 }
 
+/// Each name in `NEEDED` is detected as the host's kernel says it has the feature: a name mapped
+/// to another feature's test, or to none, is caught where the host's answer differs.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn each_feature_graviola_needs_is_detected_as_the_host_says() {
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap();
+    let flags = cpuinfo.lines().find_map(|line| line.strip_prefix("flags")).unwrap();
+    let flags: Vec<_> = flags.trim_start_matches([' ', '\t', ':']).split_whitespace().collect();
+    for feature in cpu::NEEDED {
+        assert_eq!(cpu::detected(feature), flags.contains(&feature), "{feature}");
+    }
+    assert!(!cpu::detected("a feature no CPU has"));
+}
+
 #[test]
 fn each_feature_graviola_needs_is_named_when_missing() {
     assert!(cpu::missing(|_| true).is_empty());
@@ -48,42 +65,6 @@ fn each_feature_graviola_needs_is_named_when_missing() {
         assert_eq!(cpu::missing(|f| f != feature), [feature]);
     }
     assert!(cpu::NEEDED.contains(&"bmi2"), "graviola's P-256 code runs mulx without asking");
-}
-
-#[test]
-fn trust_is_mozillas_and_every_authority_file_beside_them() {
-    let none = trust::read(&scratch("none").join("absent"));
-    assert_eq!((none.added, none.certificates.len(), none.refused.len()), (None, none.mozilla, 0));
-    assert!(none.mozilla > 100, "{}", none.mozilla);
-    let dir = scratch("two");
-    std::fs::write(dir.join("a.pem"), include_bytes!("data/authority.pem")).unwrap();
-    std::fs::write(dir.join("b.pem"), include_bytes!("data/leaf.pem")).unwrap();
-    std::fs::write(dir.join("ignored.txt"), b"not a .pem file").unwrap();
-    let two = trust::read(&dir);
-    assert_eq!((two.added, two.certificates.len()), (Some(2), two.mozilla + 2), "{:?}", two.refused);
-}
-
-#[test]
-fn an_authority_file_not_read_whole_is_refused_whole_and_named() {
-    let authority = include_str!("data/authority.pem");
-    let key = include_str!("data/leaf.key");
-    let junk = "-----BEGIN CERTIFICATE-----\nAAECAwQFBgcICQ==\n-----END CERTIFICATE-----\n";
-    let unnamed = "-----BEGIN NOTHING WE KNOW-----\nAAECAwQFBgcICQ==\n-----END NOTHING WE KNOW-----\n";
-    let cut = &authority[..authority.len() / 2];
-    for (name, text) in [
-        ("key", format!("{key}{authority}")),
-        ("junk", format!("{authority}{junk}")),
-        ("unnamed", format!("{authority}{unnamed}")),
-        ("cut", format!("{authority}{cut}")),
-        ("empty", String::new()),
-    ] {
-        let dir = scratch(name);
-        std::fs::write(dir.join("bad.pem"), text).unwrap();
-        let read = trust::read(&dir);
-        assert_eq!((read.added, read.certificates.len()), (Some(0), read.mozilla), "{name}");
-        assert_eq!(read.refused.len(), 1, "{name}");
-        assert!(read.refused[0].contains("bad.pem") && read.refused[0].ends_with("none of it is trusted"), "{name}");
-    }
 }
 
 #[test]
@@ -190,14 +171,128 @@ fn a_failed_fetch_leaves_its_file_and_a_whole_one_replaces_it() {
         let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     });
     assert!(matches!(get::fetch(&asked(port), &none, DEADLINE), Err(Failure::Asked(_))));
+    assert_eq!(left(&dir), ["page"], "nothing written beside it is left by a refusal");
     let port = servers::resetting(b"HTTP/1.0 200 OK\r\n\r\nthe first half");
     assert!(matches!(get::fetch(&asked(port), &none, DEADLINE), Err(Failure::Body(_))));
+    assert_eq!(left(&dir), ["page"], "nothing written beside it is left by a body cut short");
     assert_eq!(std::fs::read(&file).unwrap(), b"as it was");
     let port = servers::plain(1, |mut s, _| {
         let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\nthe whole page");
     });
     assert!(get::fetch(&asked(port), &none, DEADLINE).is_ok());
     assert_eq!(std::fs::read(&file).unwrap(), b"the whole page");
-    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(left, [std::ffi::OsString::from("page")], "nothing written beside it is left");
+    assert_eq!(left(&dir), ["page"], "nothing written beside it is left");
+}
+
+/// The names in `dir`, in order.
+fn left(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_file_already_beside_is_neither_written_nor_removed() {
+    let none = trust::read(Path::new("/nowhere"));
+    let dir = scratch("beside");
+    let (file, beside) = (dir.join("page"), dir.join("page.fetching"));
+    std::fs::write(&beside, b"a file of the user's").unwrap();
+    let port = servers::plain(1, |mut s, _| {
+        let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    });
+    let asked = Asked { url: format!("http://127.0.0.1:{port}/"), to: Some(file.display().to_string()) };
+    match get::fetch(&asked, &none, DEADLINE) {
+        Err(Failure::Written(to, e)) => assert_eq!((to, e.kind()), (beside.display().to_string(), AlreadyExists)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(std::fs::read(&beside).unwrap(), b"a file of the user's");
+    assert_eq!(left(&dir), ["page.fetching"]);
+    let asked = Asked { url: asked.url, to: Some(dir.join("absent/page").display().to_string()) };
+    match get::fetch(&asked, &none, DEADLINE) {
+        Err(Failure::Written(to, e)) => assert_eq!((to.ends_with("absent/page.fetching"), e.kind()), (true, NotFound)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_rename_refused_names_the_file_and_leaves_nothing_beside() {
+    let none = trust::read(Path::new("/nowhere"));
+    let dir = scratch("rename");
+    let file = dir.join("page");
+    std::fs::create_dir(&file).unwrap();
+    std::fs::write(file.join("inside"), b"a directory's").unwrap();
+    let port = servers::plain(1, |mut s, _| {
+        let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\nthe whole page");
+    });
+    let asked = Asked { url: format!("http://127.0.0.1:{port}/"), to: Some(file.display().to_string()) };
+    match get::fetch(&asked, &none, DEADLINE) {
+        Err(Failure::Written(to, _)) => assert_eq!(to, file.display().to_string()),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(left(&dir), ["page"]);
+}
+
+/// A sink that takes every write, or refuses each, and refuses its flush.
+struct Refusing {
+    writes: bool,
+}
+
+impl Write for Refusing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.writes { Ok(buf.len()) } else { Err(io::Error::other("no room")) }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::other("no room"))
+    }
+}
+
+#[test]
+fn a_write_or_a_flush_refused_is_said_with_where_it_went() {
+    let none = trust::read(Path::new("/nowhere"));
+    for writes in [true, false] {
+        let port = servers::plain(1, |mut s, _| {
+            let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\nthe whole page");
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let failed = get::fetch_into(&url, &none, DEADLINE, &mut Refusing { writes }, "the sink");
+        let said = failed.map_err(|f| said::failure(&f, &none));
+        assert_eq!(said, Err(String::from("could not write the sink: no room")), "writes {writes}");
+    }
+}
+
+#[test]
+fn a_redirect_whose_body_a_reset_cuts_is_followed() {
+    let none = trust::read(Path::new("/nowhere"));
+    let port = servers::resetting_then(
+        b"HTTP/1.0 302 Found\r\nLocation: /end\r\n\r\nmoved, and cut",
+        b"HTTP/1.0 200 OK\r\n\r\nend",
+    );
+    assert_eq!(fetched(&format!("http://127.0.0.1:{port}/"), &none), Ok(b"end".to_vec()));
+}
+
+/// Run again as a child of this test binary, with every variable ureq reads a proxy from naming a
+/// port nothing answers on.
+#[test]
+fn no_proxy_the_environment_names_is_used() {
+    const NAME: &str = "tests::no_proxy_the_environment_names_is_used";
+    if std::env::var_os("FETCH_TEST_PROXIES_NAMED").is_some() {
+        let none = trust::read(Path::new("/nowhere"));
+        let port = servers::plain(1, |mut s, _| {
+            let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+        assert_eq!(fetched(&format!("http://127.0.0.1:{port}/"), &none), Err(String::from("the server answered 404")));
+        let port = servers::tls(b"HTTP/1.0 200 OK\r\n\r\npage", true);
+        assert_eq!(fetched(&format!("https://127.0.0.1:{port}/"), &trusting_the_fixtures()), Ok(b"page".to_vec()));
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args([NAME, "--exact", "--test-threads=1"]).env("FETCH_TEST_PROXIES_NAMED", "1");
+    for var in ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+        child.env(var, "http://127.0.0.1:9");
+    }
+    let ran = child.env_remove("NO_PROXY").env_remove("no_proxy").output().unwrap();
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && out.contains(" 1 passed"), "{out}{}", String::from_utf8_lossy(&ran.stderr));
 }

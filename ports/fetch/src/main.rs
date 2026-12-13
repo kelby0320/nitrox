@@ -1,6 +1,7 @@
 //! `fetch [-o <file>] <url>`: a `GET` over HTTPS or HTTP, the body to stdout or to the file.
 
 mod args;
+mod authority;
 mod cpu;
 mod get;
 mod said;

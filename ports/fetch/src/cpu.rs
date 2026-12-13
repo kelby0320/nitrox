@@ -8,6 +8,7 @@ pub fn missing(has: impl Fn(&str) -> bool) -> Vec<&'static str> {
     NEEDED.into_iter().filter(|feature| !has(feature)).collect()
 }
 
+/// Whether this CPU has `feature`, one of [`NEEDED`]; any other name is not had.
 #[cfg(target_arch = "x86_64")]
 pub fn detected(feature: &str) -> bool {
     match feature {

@@ -21,7 +21,10 @@ They are added to Mozilla's root authorities, which `fetch` carries, never in th
 
 - **Every block is a PEM `CERTIFICATE`**, between `-----BEGIN CERTIFICATE-----` and
   `-----END CERTIFICATE-----` lines, its base64 a DER X.509 certificate.
-- **Every certificate is an authority**: one rustls can take as a trust anchor.
+- **Every certificate is an authority**: one rustls can take as a trust anchor, **whose basic
+  constraints say it is a CA**, and whose key usage, if it has one, includes signing certificates.
+  rustls takes any certificate as an anchor, and its key would then sign for every name: a server's
+  own certificate, added, is refused.
 - **Text outside the blocks** is passed over.
 
 **A file is read whole or not at all**: one holding a block of another kind (a key, say), a block
