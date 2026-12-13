@@ -40500,3 +40500,29 @@ The review of the PR building Part C ([`rsproto-net-ops.md`](spec/rsproto-net-op
 - **`libnet`'s host tests had never run in CI**: not in the host suite, and so not in Miri's list,
   which is held to that suite and to nothing else. A test now holds every userspace crate with a
   test in the host suite.
+
+## 2026-12-13 — Phase 8 Part E detailed: HTTPS
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *Part E*, measured with a throwaway
+client built for our target: `ureq` 3.6.0, rustls 0.23.49 and `rustls-graviola` 0.4.6, 22 crates,
+2,205,120 bytes at opt-level `"s"` with LTO, under the 4,190,208 a spawn takes. The maintainer's
+calls:
+- **`getrandom` 0.4.4 is vendored** in `third_party/`, as smoltcp is, with an arm for Nitrox that
+  fills from `/dev/entropy` through `std::fs`. It refuses to build for an OS it does not know, and
+  graviola draws its bytes through it. Its custom backend, and its `rdrand` one, which Motor OS's
+  arm upstream takes, were the others offered: each is a `--cfg` every port's build would carry,
+  and the custom one a symbol our `std` would define for a crate it does not link.
+- **The client is a port of our own, `fetch`**, on `ureq`, staged in every image as `rg` is. A
+  published program was the other way. tealdeer, the nearest on `ureq`, takes `ureq/rustls`, which
+  builds aws-lc-rs's C, so any of them would need its TLS provider patched, and fetching is not
+  what any of them is for.
+- **Authorities added to Mozilla's are read from `/system/tls/authorities.pem`**, which the test
+  image stages with its test authority and a release image does not. `ureq` trusts Mozilla's roots
+  or a list of certificates, never both, so `fetch` lists Mozilla's from `webpki-root-certs`, the
+  same set as certificates, and adds the file's. A flag naming a file was the other shape. The file
+  also lets a machine be given an authority of its own.
+- **The gate's server is `openssl s_server`**, an implementation independent of the client's,
+  forced to TLS 1.3 on one port and 1.2 on another. The `openssl` command line also makes the test
+  authority and its leaves. A server in xtask on rustls was the other: with graviola, it would be
+  the client's own crypto checking itself; with ring, it would build C on the host; and making the
+  certificates would take rcgen.
