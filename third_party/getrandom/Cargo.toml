@@ -164,4 +164,6 @@ check-cfg = [
     'cfg(target_os, values("cygwin"))',
     'cfg(target_os, values("motor"))',
     'cfg(target_os, values("qnx"))',
+    # Changed for Nitrox: the OS of its arm, which a host's compiler does not know.
+    'cfg(target_os, values("nitrox"))',
 ]
