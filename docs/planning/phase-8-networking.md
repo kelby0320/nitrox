@@ -8,7 +8,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 to A.4 built
 2026-12-09 — Part A built; Part B detailed 2026-12-09, B.1 built 2026-12-10, B.2, B.3 and their
 gate built 2026-12-10 — Part B built; Part C detailed 2026-12-11, C.1 to C.3 built 2026-12-11 —
-Part C built; Part D detailed 2026-12-12, D.1 to D.3 and the gate built 2026-12-12 — Part D built.**
+Part C built; Part D detailed 2026-12-12, D.1 to D.3 and the gate built 2026-12-12 — Part D
+built; Part E detailed 2026-12-13.**
 
 ---
 
@@ -52,13 +53,15 @@ in one plan would mean two half-finished things for longer.
    - **graviola is Rust with in-crate assembly**: its assembly, s2n-bignum's formally proven
      routines among it, is `asm!` in `.rs` files, with no build script. It supports x86_64 and
      aarch64, the two architectures Nitrox is designed for, and other platforms only in part.
-   - **It needs CPU features**: AES, SSSE3, AVX, AVX2, ADX, BMI2 and PCLMULQDQ on x86_64, which
-     the laptop's i5-7200U has; AES, SHA2, PMULL and NEON on aarch64.
+   - **It needs CPU features**: AES, PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2 on x86_64 (SSSE3
+     implied by AVX), which the laptop's i5-7200U has; AES, SHA2, PMULL and NEON on aarch64. Its
+     own assert names six, not BMI2, whose `mulx` its P-256 code runs without asking (Part E).
    - **`rustls-rustcrypto`** is plain Rust, "not for production" by its README: the fallback a
      program may choose where a CPU lacks them, as rustls takes its provider at run time.
    - **TLS 1.2 stays on**: about one site in eighteen of the busiest million offers nothing newer.
 5. **The roots are `webpki-roots`**, compiled in, under CDLA-Permissive-2.0: an update is a
-   rebuild, as every other part of an image's is. curl's `cacert.pem` is MPL-2.0.
+   rebuild, as every other part of an image's is. curl's `cacert.pem` is MPL-2.0. Part E takes
+   the same set as certificates, `webpki-root-certs`, which is what `ureq` can add an authority to.
 
 ### Where things stand
 
@@ -85,6 +88,7 @@ Measured on `main` at `0d6b6fe0`:
 - **The laptop's NIC** was never capability-walked, and the boot log prints no PCI revision.
 - **`getrandom` 0.4**, which graviola takes, fails to build for an OS it does not know, unless
   built with `--cfg getrandom_backend="custom"` and given a function that provides the bytes.
+  Part E vendors it instead, with an arm of ours (E.1).
 
 ---
 
@@ -825,15 +829,221 @@ Each check is controlled against its mutation:
 
 ## Part E — HTTPS
 
-- **E.1 TLS**: rustls 0.23 (`tls12`, no default features), `rustls-graviola`, `rustls-webpki` and
-  `webpki-roots`, with `getrandom`'s custom backend fed by our `std`'s entropy. Their licences are
-  staged. The gates' CPUs are checked for graviola's features.
-- **E.2 A client**: `ureq` 3 with `rustls-no-provider`, blocking, over `std::net`; reqwest and
-  hyper need mio, which knows no Nitrox. **This sub-part decides** whether the program is a
-  published one built from its source, as ripgrep was, or a small port of our own.
-- **E.3 The gate**: the client fetches a page over HTTPS from a server xtask runs on the host, its
-  certificate from a test authority only a test image trusts, and the body is matched. So CI holds
-  the whole path but the laptop's driver.
+**Detailed 2026-12-13**, on `main` at #500's merge (`8fcd68b1`). A program of our own, `fetch`,
+fetching over HTTPS: `ureq` 3 over `std::net`, rustls 0.23 with graviola's provider, and Mozilla's
+roots. **The maintainer's calls: `getrandom` vendored with an arm of ours, over a call our `std`
+gains; a port of our own, not a published program; added authorities projected from the store's
+packages; `ureq` vendored, so a body cut short is an error; `openssl s_server` the gate's server.**
+
+### Where E starts
+
+Measured on `main` at `8fcd68b1`, with a throwaway client built for our target: `ureq` 3.6.0 with
+`rustls-no-provider`, rustls 0.23.49 with `std` and `tls12`, and `rustls-graviola` 0.4.6.
+- **`getrandom` 0.4.4 does not build**, and graviola draws its bytes through it: a
+  `compile_error!` for an OS it does not know, unless a `--cfg getrandom_backend` names one of its
+  own. With its custom backend, everything else builds as published.
+- **22 crates from crates.io**, all permissive and pure Rust:
+  - **No native code.** graviola's assembly is `asm!` in `.rs` files, and three build scripts
+    (`getrandom`'s, `httparse`'s and rustls's) only read the compiler's configuration.
+  - **The lockfile names 41**: ring, `cc`, `libc` and the Windows crates are optional or for
+    other systems, and none is built.
+  - **The licences**: MIT or Apache-2.0, ISC (`rustls-webpki`, `untrusted`), BSD-3-Clause
+    (`subtle`), Apache-2.0 or ISC or MIT-0 (graviola, `rustls-graviola`) and CDLA-Permissive-2.0
+    (Mozilla's roots). `itoa`, `log` and `cfg-if` are staged already.
+- **Its size, against the 4,190,208 bytes a spawn takes**:
+  - 3,874,928 at the ports' `release`, opt-level 3 with symbols kept;
+  - 3,364,296 with LTO, stripped;
+  - 2,205,120 at opt-level `"s"` with LTO, stripped, and Mozilla's roots as certificates.
+  graviola's work is in its assembly, which the level does not touch.
+- **`ureq` builds rustls's configuration itself**, and trusts Mozilla's roots or a list of
+  certificates, never both. `RootCerts::WebPki` panics unless `rustls-webpki-roots` is on. To
+  trust Mozilla's and one more authority, the list must be `webpki-root-certs`, the same set as
+  certificates, with that authority added.
+- **On the host, that client fetches a page from `openssl s_server -WWW`**, which was forced to
+  TLS 1.3 and then to TLS 1.2. It trusts a test authority the `openssl` command line made, and
+  without it is refused `UnknownIssuer`. s_server answers HTTP/1.0, the body ended by the close,
+  and it is read whole.
+- **graviola asserts its CPU features at its first use**, by `is_x86_feature_detected!`, which
+  reads CPUID and `XCR0` on any OS. They are AES, PCLMULQDQ, BMI1, ADX, AVX and AVX2, and its
+  P-256 code runs BMI2's `mulx` without asking. The kernel enables AVX state by `XSAVE`, and its
+  `cpu:` line names `xsave` and `avx` alone. Every CPU in sight has all seven: CI's AMD EPYC 9V74
+  (Zen 4, under `-cpu host`), this machine's i7-10875H, TCG's `-cpu max`, and the laptop's
+  i5-7200U.
+- **What TLS and `ureq` stand on is there**:
+  - `/dev/entropy` in every namespace;
+  - `SystemTime` from the wall clock, which QEMU's clock gives as the host's UTC;
+  - Part D's `std::net`: `connect_timeout`, read and write timeouts, `set_nodelay` and
+    `shutdown`, and a thread for a timed lookup.
+- **xtask serves no TLS**: an echo server, a DNS server, a closed port and a forwarded one
+  (`net_peers.rs`). CI's ubuntu-24.04 has OpenSSL 3.0.13, as this machine does.
+- **The ports' lockfile names no crate from crates.io**, and the image's licence check reads
+  `userspace/Cargo.lock` and what `rg` links.
+- **Found by the detail's review**, each run:
+  - **`std::fs` cannot open `/dev/entropy`**: `File::open` takes a device node to `Unsupported`.
+    `std`'s own random bytes read it through `libos::entropy::Source`, which waits while the
+    generator is unseeded and reads again where the kernel has no place for a waiter.
+  - **`ureq` takes a body with no length, cut short, as whole**: a reset, an abort, or a TLS close
+    with no `close_notify` ends it (`run.rs`), and the client ends `0`; with a `Content-Length`
+    the same cut is refused. Run over TLS against a server closing mid-page.
+  - **An authorities file's other blocks pass without a word**: the PEM parse skips a key block,
+    and `ureq` drops a certificate it cannot parse, the rest trusted.
+  - **No session sees `/system`'s files** but `/system/fonts` and `/system/manual` (`libsession`),
+    and a subtree of the root's filesystem bound there would be written by every session.
+  - **`s_server` that cannot bind its port ends `0`**, so its status says nothing; run with a
+    server from an earlier run still holding the port.
+  - **`s_server -WWW` ends its answer with `close_notify`**, over TLS 1.3 and 1.2, so a client
+    refusing a close without one still reads its pages; a server closing with none, the control,
+    is told apart.
+  - **rustls says a name refused** as `certificate not valid for name "127.0.0.1"`, so the reason
+    can be matched.
+
+### E.1 TLS, and `getrandom`
+
+- **`getrandom` 0.4.4, vendored**: at `third_party/getrandom/` as crates.io published it, its
+  SHA-256 checked, our change a commit of its own, listed as smoltcp's are in
+  `third_party/smoltcp/PATCHES.md`.
+  - **The change**: an arm for `target_os = "nitrox"` that fills from
+    `std::os::nitrox::random::fill` (below). The crate is otherwise `no_std`; the arm alone names
+    `std`. A refusal is an error `getrandom` carries, never zeros.
+  - **The changed file says it was changed**, as Apache-2.0 §4(b) asks.
+  - **`[patch.crates-io]` in `ports/Cargo.toml` points at it**, so every port gets it with no
+    build flag.
+- **`std::os::nitrox::random::fill(&mut [u8]) -> io::Result<()>`**, new in our `std`, a patch of its
+  own and a row of `toolchain.md`'s table, marked stable as every `std::os::<os>` module is.
+  - **It reads the generator as `std`'s own random bytes do**, through `libos::entropy::Source`:
+    waiting while the generator is unseeded, 256 bytes a read, and reading again when the kernel
+    has no place for a waiter.
+  - **`std::fs` cannot read `/dev/entropy`**, and reading it there would not be enough: `File::open`
+    takes a device node to `Unsupported`, and a read the generator answers with nothing while
+    unseeded would be an end of file to `read_exact`.
+  - A namespace with no generator is `NotFound`, said, where `std`'s `HashMap` keys fall back to
+    addresses.
+- **`std-random` holds the arm**: it gains `getrandom`, through the ports' `[patch]`, and fills
+  two 32-byte buffers with `getrandom::fill`, printing both. boot-probe requires them to differ from
+  each other and from the other run's, and neither to be all zeros. A handshake cannot hold it: a
+  zero X25519 secret clamps to a valid scalar, and the peer agrees.
+- **rustls 0.23.49** with `std` and `tls12` and no default features, **`rustls-graviola` 0.4.6**
+  and **`webpki-root-certs` 1.0.12**, pinned. Their licences go in `assets/licenses/`, 19 crates new
+  there.
+- **A CPU without graviola's features is told so**: `fetch` checks seven before any TLS and names
+  those missing, rather than meet graviola's panic or an invalid opcode. They are the six graviola
+  asserts (AES, PCLMULQDQ, BMI1, ADX, AVX and AVX2) and BMI2, whose `mulx` its P-256 code runs
+  without asking. `rustls-rustcrypto`, the fallback the call names, is a pre-release (0.1.0-pre.0)
+  and stays unbuilt.
+
+### E.2 `fetch`
+
+`ports/fetch`, a member of the ports workspace, on `ureq` with `rustls-no-provider`, blocking,
+over `std::net`. reqwest and hyper need mio, which knows no Nitrox.
+- **`fetch [-o <file>] <url>`**: a `GET`, the body written to stdout as bytes, or to the file.
+  - **Redirects are followed**, at most ten, as `ureq` does.
+  - **A status of 400 or more is an error**, said with its code.
+  - **The whole fetch is held to 30 seconds.**
+  - **A failure is said on stderr by its kind**, and ends `1`: a name with no address, a refused
+    connection, a timeout, a body cut short, and a certificate refused, with rustls's reason
+    (`UnknownIssuer`, `NotValidForName`, `Expired`).
+  - **`-o` writes beside the file and renames over it** once the whole body is in, `std`'s rename
+    replacing it. A failed fetch removes what it wrote, and leaves the file as it was.
+  - `http://` is fetched too, with no TLS.
+- **`ureq` 3.6.0, vendored**, at `third_party/ureq/`, as `getrandom` is: **a body cut short is an
+  error.** A body with no length, neither `Content-Length` nor chunked, ends at its connection's
+  close; `ureq` took a reset, an abort, and a TLS connection closed with no `close_notify` for that
+  close too, so a page cut short ended `0`. With the change, those end such a body as an error, and
+  only a clean close, `close_notify` over TLS, ends it. One with a length was already refused short.
+- **Its trust**: Mozilla's roots, as `webpki-root-certs`' certificates, and every `.pem` file in
+  `/system/tls`.
+  - **`/system/tls` is the profile's**: `profile-server` projects it from the packages' `tls/`
+    files, read-only, as it does `/system/manual`. Every namespace that binds `/system/manual` binds
+    `/system/tls` too, every session's and application's among them. A subtree of the root's
+    filesystem would be written by every session (`TODO(mount-write-authority)`), and so would add
+    an authority every user trusts.
+    [`profiles-and-namespace-projection.md`](../architecture/profiles-and-namespace-projection.md)
+    and [`session-and-auth.md`](../architecture/session-and-auth.md) gain it.
+  - **A machine's own authority comes in a package.** The test package carries the gate's; a
+    release image's packages carry none, so its `/system/tls` is empty.
+  - **Each file is read whole before `ureq` sees it**: every PEM block must be a `CERTIFICATE`, and
+    every certificate must parse as a trust anchor. A file that does not is said on stderr, named,
+    and none of it trusted. The PEM parse alone skips other blocks, and `ureq` drops a certificate
+    it cannot parse, each without a word.
+  - **Refused `UnknownIssuer` with nothing added**, `fetch` says what it trusted: Mozilla's roots,
+    and the authorities `/system/tls` gave, or that this namespace has no `/system/tls`.
+  - The format is a spec of its own: PEM `CERTIFICATE` blocks, each an authority.
+- **Its profile, `release-small`, in the workspace's manifest**: opt-level `"s"`, LTO, one codegen
+  unit, stripped. `cargo xtask ports` builds `fetch` at it, and the other members at `release`.
+  Its link is checked as every port's is.
+- **The ports workspace carries build configuration of ours now**: the `[patch]`es naming
+  `third_party/`'s `getrandom` and `ureq`, and `fetch`'s profile. `ports/Cargo.toml`'s header and
+  `toolchain.md`'s *Ports* say so.
+- **What it links is held**: `cargo tree -e normal` for our target to a list of crates, as `rg`'s
+  is. The image's licence check takes that list, not the ports' lockfile, which names 41.
+- **Staged in every image as the store package `fetch-<version>`**, which the system profile names
+  beside `ripgrep`, so `/bin/fetch` is in every session, the release image's included.
+- **`fetch(1)`**, the manual's page.
+- **Host-tested**: `cargo test -p fetch` for the host, in `cargo xtask test`, each test against a
+  server it runs itself:
+  - the trust list: Mozilla's set and the files', a file holding a key block, one holding a
+    certificate block that is no certificate, and one cut off, each refused whole and named;
+  - a body with no length cut by a reset, and over TLS by a close with no `close_notify`, each an
+    error; the same body ended by a clean close and by `close_notify`, whole; a body with a length,
+    and a chunked one, cut short, each an error;
+  - a redirect followed, ten followed and the eleventh refused; a 404 an error with its code;
+  - the whole fetch's deadline, a parameter, one second in the test;
+  - the CPU check as a function of what a detector says, each of the seven missing named;
+  - `-o`: a refused fetch leaves an existing file as it was, and a whole one replaces it;
+  - the arguments.
+
+### E.3 The gate
+
+- **The certificates are made by the test image's build**, which stages the authority, so the
+  image has it before `test-qemu` starts the peers:
+  - a P-256 test authority, leaves for `https.nitrox.test` it signs, and a second authority no
+    image trusts, with a leaf of its own, by the `openssl` command line;
+  - **made whole**: in a directory beside the last set, renamed in, a stamp written last, as
+    `cargo xtask toolchain` makes its assembly; a set with no stamp is made again;
+  - **checked as a set at each use**: each leaf verified against its authority, and none within a
+    month of its end, or the set is made again;
+  - valid from a day before they are made, for ten years;
+  - in `tools/build-cache/tls/`. A test image's build without `openssl` is said so; a release
+    image's needs none.
+- **The test package carries the authority** as `tls/nitrox-test.pem`, so a test image's
+  `/system/tls` holds it, and `check-images` allows it as every file of the test package.
+- **xtask's TLS peers**, beside `net_peers.rs`'s and alive while `test-qemu` runs: three
+  `openssl s_server -WWW` on the host's loopback, each serving one page from a directory of the
+  build cache:
+  - port 47443 at TLS 1.3 alone;
+  - port 47444 at TLS 1.2 alone;
+  - port 47445 with the leaf the second authority signed.
+  - **Each port refused if taken before its server starts**, as the echo server's is: `s_server`
+    that cannot bind ends `0`, so neither its start nor its status says so, and a server left by a
+    killed run would answer in its place.
+  - **Each server answering before the boot**: a connection taken, its process still running. One
+    that ended is said with its stderr. They are killed and waited for when the run ends.
+  - A host without `openssl` is said so, as one without QEMU is.
+  - **xtask's DNS server answers `https.nitrox.test`** with `10.0.2.2`.
+- **The page is 64 KiB of numbered lines**, so it crosses several TLS records. xtask writes it and
+  boot-probe holds it to the same rule, every line in order.
+- **boot-probe runs `fetch`** from `std_io.rs`, in `test-qemu`, as it runs `std-net`:
+  - from 47443, over TLS 1.3, the page matched whole and its `0` required;
+  - from 47444, over TLS 1.2, the same, written with `-o` to a file it reads back;
+  - from 47444 again with `-o` over that file, against `https://10.0.2.2:47444/`: refused `not valid
+    for name`, its reason matched, and the file as it was;
+  - from 47445, refused `UnknownIssuer`, its reason matched;
+  - **once more in a namespace `libsession::build_namespace` makes**, as a session's is, from
+    47443: the page, so a session's `/system/tls` holds the test package's authority.
+- **The release image carries `fetch`** and no authority of ours: no gate fetches from it, and F.3
+  fetches a public page from it on the laptop.
+
+Each check is controlled against its mutation:
+- `/system/tls` not read: 47443 refused;
+- `/system/tls` not bound in a session's namespace: the session's fetch refused;
+- `tls12` off: 47444 refused;
+- the files' authorities in place of Mozilla's, not beside them: the host test of the trust list;
+- names not checked: the fetch by address taken;
+- a refusal for another reason, the port closed: the reason not matched;
+- `getrandom`'s arm filling zeros, or the same bytes each run: `std-random`'s buffers;
+- `ureq`'s change reverted: the host tests of a cut body;
+- a failed `-o` writing in place: the file changed;
+- the body not read to its close: the page short.
 
 ## Part F — The laptop's Realtek
 
