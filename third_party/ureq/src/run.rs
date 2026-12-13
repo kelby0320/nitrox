@@ -634,10 +634,14 @@ pub(crate) struct BodyHandler {
     timings: CallTimings,
     remote_closed: bool,
     redirect: Option<Box<Call<Redirect>>>,
+    // Changed for Nitrox: a redirect's body is read only to be thrown away, so a close of any
+    // kind ends it, as it did before the change below.
+    discarding: bool,
 }
 
 impl BodyHandler {
     fn do_read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
+        let discarding = self.discarding;
         let (Some(call), Some(connection), timings) =
             (&mut self.call, &mut self.connection, &mut self.timings)
         else {
@@ -687,7 +691,9 @@ impl BodyHandler {
                     // Changed for Nitrox: a body the connection's close ends is not ended by a
                     // reset, an abort, or a TLS close with no close_notify, which rustls reads as
                     // UnexpectedEof: any of them may cut it short. Only a clean close ends it.
-                    _ if call.body_mode() == BodyMode::CloseDelimited => return Err(Error::Io(e)),
+                    _ if call.body_mode() == BodyMode::CloseDelimited && !discarding => {
+                        return Err(Error::Io(e))
+                    }
                     io::ErrorKind::UnexpectedEof
                     | io::ErrorKind::ConnectionAborted
                     | io::ErrorKind::ConnectionReset => {
@@ -776,6 +782,7 @@ impl BodyHandler {
     }
 
     fn consume_redirect_body(&mut self) -> Result<Call<Redirect>, Error> {
+        self.discarding = true;
         let mut buf = vec![0; 1024];
         loop {
             let amount = self.do_read(&mut buf)?;
