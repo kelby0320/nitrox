@@ -1436,3 +1436,13 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-13	504	cd7cb4d9	13	rules-and-docs	optional	demonstrated	fixed	9dc96ad7	rtl8411b.md says the function-0 rule is Nitrox's, given to the agent; function 1's Link Control is not function 0's; F.3 says no access reaches function 0
 2026-12-13	504	cd7cb4d9	14	rules-and-docs	optional	demonstrated	deferred		entries land with the driver beside their TODO markers, as check-deferrals fails an open entry with no marker; F.3 now says so
 2026-12-13	504	cd7cb4d9	15	rules-and-docs	optional	demonstrated	fixed	9dc96ad7	first person gone (section 14 heading); the Status says who settles sections 13 and 14 and that laptop answers are written back; licence rationale points at the decision log
+2026-12-14	505	c7288b49	1	logic+error-paths+architecture	worth-fixing	demonstrated	fixed	92d44032	reproduced at c7288b49 with the review's probe under dpc::exclusive (a first run died on the guard, not the spin): drain held past 2 s; irq::rounds bounds the DPC to 4 rounds, a busy chip stays masked and wakes the watch; the probe is a test, failing when the DPC queues itself
+2026-12-14	505	c7288b49	2	logic+error-paths+tests	worth-fixing	demonstrated	fixed	92d44032	rounds tested for (a)-(d), each mutation failing; (e) irq::work, and handle() on a card in 577e2104 (link kept, a parked read served, doorbell rung), deleting each of its calls failing
+2026-12-14	505	c7288b49	3	tests	worth-fixing	demonstrated	fixed	92d44032	two frames placed and both buffers read back; copy_in(0) fails it
+2026-12-14	505	c7288b49	4	tests	worth-fixing	demonstrated	fixed	92d44032	every attach and start value asserted with its place; reset at 1000 polls and one past; group MAC; the review's 12 mutations each fail
+2026-12-14	505	c7288b49	5	tests	optional	demonstrated	fixed	92d44032	second word cleared on give-back and place, transmit EOR at make, all-ones guards in unmask and unannounced, length bit 14; each mutation fails
+2026-12-14	505	c7288b49	6	tests	optional	demonstrated	fixed	92d44032	every constant against the reference's literal (and clause 22 for the PHY); the review's five typos fail it
+2026-12-14	505	c7288b49	7	rules-and-docs	optional	demonstrated	fixed	92d44032	F.3 entry says 16 + 3 tests and 25 mutations; after-review bullet 30 tests, 60 mutations
+2026-12-14	505	c7288b49	8	rules-and-docs	optional	demonstrated	fixed	92d44032	attach said as it is: the chip's steps, then rings, interrupt and card
+2026-12-14	505	c7288b49	9	rules-and-docs	optional	demonstrated	fixed	92d44032	doc comment rewrapped
+2026-12-14	505	c7288b49	10	architecture	optional	demonstrated	fixed	92d44032	MSI, or INTx where MSI cannot be had, in networking.md and drivers-and-irps.md

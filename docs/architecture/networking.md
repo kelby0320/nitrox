@@ -6,7 +6,9 @@ our fixes (Part B.1, 2026-12-10), `netstack`, a server for every NIC with a DHCP
 names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `net-listen` grant and
 four commands (C.3, 2026-12-11), and the loopback, a listener's address and named DNS servers (D.1,
 2026-12-12), and `std::net` over it all (D.2 and D.3, 2026-12-12), and `fetch`, HTTPS over `std::net`
-(Part E, 2026-12-13), which `test-qemu` holds against servers on the host.** What exists is a
+(Part E, 2026-12-13), which `test-qemu` holds against servers on the host; and the laptop's
+RTL8411B driver (Part F.3, 2026-12-13), which fetched a page over HTTPS on the laptop's own
+Ethernet (F.4, 2026-12-14).** What exists is a
 machine that takes an address on every network it is plugged into, and whose sessions resolve
 names, connect, send datagrams and ping over one, and listen through a grant. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
@@ -24,10 +26,15 @@ flowchart LR
     NS -->|a channel per socket| Prog
 ```
 
-- **The driver**, `kernel/src/drivers/e1000/`, takes the 82574L and the 82540EM over MSI or INTx
-  and publishes a `Net` node for each, a record stream of frames and the NIC's state
+- **The drivers**:
+  - `kernel/src/drivers/e1000/` takes the 82574L and the 82540EM over MSI or INTx;
+  - `kernel/src/drivers/rtl8168/` takes the laptop's RTL8411B over MSI, or INTx where MSI cannot be
+    had, written from a clean room's
+    description of the chip ([`rtl8411b.md`](../reference/rtl8411b.md)).
+
+  Each publishes a `Net` node for each NIC, a record stream of frames and the NIC's state
   ([`io-operation.md`](../spec/io-operation.md) § *Net nodes*;
-  [`drivers-and-irps.md`](drivers-and-irps.md)).
+  [`drivers-and-irps.md`](drivers-and-irps.md) § *A NIC*).
 - **The device manager's `net` class** hands each node to its one owner, as it hands disks and
   keyboards ([`device-manager.md`](device-manager.md) §4).
 - **`netstack`** (`userspace/netstack/`) owns the class: each NIC an interface of its own, over
@@ -232,6 +239,15 @@ Mozilla's roots beside the authorities `/system/tls` adds ([`tls-authorities.md`
 
 ## 8. What holds it
 
+- **The RTL8411B's host tests**, as no gate can boot the chip:
+  - the revision claimed beside its neighbours and each bit flipped;
+  - the bring-up's order recorded by a fake chip, and each step that can fail refused in turn with
+    no ring, no receiver and no unmask left;
+  - the interrupt's masking, the status read again at the unmask, the system error, and the watch;
+  - the rings over the descriptor format.
+
+  The laptop holds the rest, by hand: on 2026-12-14 it took a link and a lease and fetched a page
+  over HTTPS (the plan's F.4).
 - **`netstack`'s host tests**: a read walked into state and frames, a stage filled to its write;
   the `Device` refusing both ways when full; a lease from a fake DHCP server, its router refused
   off the subnet, ARP and a ping answered at its address, a link down and a bounce dropping it and

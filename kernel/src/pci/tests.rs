@@ -445,3 +445,34 @@ fn a_resetting_transition_is_undone_by_the_save() {
     assert_eq!(c.read32(REG_BAR0 + 4), 0x0000_0001);
     assert_eq!(c.read32(REG_COMMAND) & 0xFFFF, 0x0406);
 }
+
+/// A function whose PCI Express capability sits at `0x70`, its Device Control and Link Control
+/// as `device` and `link`, each with its status half's write-1-to-clear bits set.
+fn with_pcie(device: u16, link: u16) -> FakeCfg {
+    let mut c = FakeCfg::new();
+    c.set(REG_COMMAND, (STATUS_CAP_LIST << 16) | 0x0006);
+    c.set(REG_CAP_PTR, 0x70);
+    c.set(0x70, CAP_ID_PCIE as u32);
+    c.set(0x70 + PCIE_DEVICE_CONTROL, 0x000F_0000 | device as u32);
+    c.set(0x70 + PCIE_LINK_CONTROL, 0xC000_0000 | link as u32);
+    c
+}
+
+#[test]
+fn link_power_saving_is_cleared_alone_and_no_status_bit_written() {
+    let c = with_pcie(0x2810, 0x0143);
+    assert!(pcie_link_power_saving_off(&c));
+    assert_eq!(c.read32(0x70 + PCIE_LINK_CONTROL), 0x0040, "L0s, L1 and clock PM off, common clock kept");
+    assert_eq!(c.read32(0x70 + PCIE_DEVICE_CONTROL), 0x000F_2810, "Device Control untouched");
+    assert!(!pcie_link_power_saving_off(&with_msi(0x80, 0x0080, 0)), "no PCI Express capability");
+}
+
+#[test]
+fn the_largest_read_request_is_set_at_each_size_and_no_status_bit_written() {
+    for (bytes, code) in [(128, 0), (256, 1), (512, 2), (4096, 5), (8192, 5), (64, 0)] {
+        let c = with_pcie(0x2810 | (0b111 << 12), 0x0143);
+        assert!(pcie_set_max_read_request(&c, bytes));
+        assert_eq!(c.read32(0x70 + PCIE_DEVICE_CONTROL), 0x0810 | (code << 12), "{bytes}");
+    }
+    assert!(!pcie_set_max_read_request(&with_msi(0x80, 0x0080, 0), 4096));
+}

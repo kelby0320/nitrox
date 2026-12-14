@@ -1233,12 +1233,40 @@ laptop gives is written back into it.
     - a system error dropped from the mask;
     - the watch queueing the DPC for a bit no interrupt announced.
 
+**F.3 built 2026-12-13** ([`drivers-and-irps.md`](../architecture/drivers-and-irps.md) § *A NIC*),
+host-tested; the laptop ran it on 2026-12-14 (F.4). Where it departs, or what it needed:
+- **`Mmio` reaches a byte and a halfword**, each at its own width, naturally aligned: the chip's
+  registers are 8, 16 and 32 bits, and a dword written over the 16-bit mask would write the status
+  beside it.
+- **`pci` gains two helpers**: link power saving off in Link Control, and the largest read request
+  in Device Control. Each writes its control with the write-1-to-clear status half zeroed, as
+  `command` is written.
+- **`drivers::signal::install` takes `Option<&Config>`**, so a driver keeps its config space while
+  the interrupt is installed.
+- **Bring-up runs over two traits**:
+  - a `Chip`, the registers and a wait, whose fake records every write;
+  - a `Host`, the rings' memory, the interrupt and the card, whose fake refuses each in turn.
+- **The watch queues the DPC** for everything once a second, rather than draining itself, so the
+  DPC stays the one that touches the rings and the mask. **It also takes back a busy DPC** (the
+  review): one the status keeps busy through its four rounds leaves the chip masked and wakes the
+  watch, as a DPC that queued itself would run again in the same drain and hold the CPU.
+- **The claim line also says whether autonegotiation started.**
+
 ### F.4 On the laptop
 
 The maintainer boots the live stick with a cable in. No gate can hold this.
 - The boot log shows the claim, MSI, and the link up.
 - The session's `net` shows a lease on it.
 - `fetch example.com` writes the page.
+
+**Done 2026-12-14, on the first stick**, built from F.3's commit, as the maintainer reported it:
+- the hardware report's `02:00.1` claimed by `rtl8168` over MSI;
+- the driver's lines, the claim, `irq via MSI` and the link up;
+- a lease in `net`, and `lookup www.google.com` answered;
+- `fetch -o google.html www.google.com` fetched the page.
+
+None of the next steps below was needed. What the run answered is written back into
+[`rtl8411b.md`](../reference/rtl8411b.md).
 
 **If a step fails, the log says which, and that picks the next build's step**, each from the
 description:
@@ -1275,7 +1303,7 @@ triaged.
 ### Definition of Done
 
 - **An HTTPS fetch from a userspace program on real hardware, over the laptop's own Ethernet**
-  (F.4).
+  (F.4). Done 2026-12-14.
 - **The same fetch in a gate**, against a server on the host, so CI holds everything but the
   laptop's driver (E.3).
 - **`std::net`** holds its test program's checks in a gate (D).

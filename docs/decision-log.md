@@ -40702,3 +40702,79 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
     departs is named: no receive checksum, VLAN stripping or timer moderation, and rings above
     4 GiB allowed, on Linux's evidence.
   - **F.4's next step is chosen by what the log says.**
+
+## 2026-12-13 — Phase 8 Part F.3 built: the RTL8411B's driver
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *F.3*,
+[`drivers-and-irps.md`](architecture/drivers-and-irps.md) § *A NIC*.
+- **`kernel/src/drivers/rtl8168/`, written from `docs/reference/rtl8411b.md` alone**, as the clean
+  room requires: no line of it came from reading Linux's or FreeBSD's driver.
+  - It claims `10ec:8168` of XID `5c8`, and declines any other revision, logging its XID.
+  - Every step that can fail comes before the chip is given a ring. First attach, on the chip: the
+    revision, the reset, the MAC, and the PHY through the MDIO window. Then the rings' memory, the
+    interrupt and the card. The start follows, in FreeBSD's init order.
+- **Interrupts**: MSI, masked while handled, the status read again after the unmask, a system error
+  dropped from the mask after its first. A watch thread queues the DPC once a second and says once
+  what it finds no interrupt announced.
+- **`Mmio` gained byte and halfword accesses**, through one generic read and one write, so its
+  `unsafe` count is unchanged. A dword write over the chip's 16-bit mask would have written the
+  status beside it.
+- **The PCI layer gained link power saving off and the largest read request.** `signal::install`
+  now takes `Option<&Config>`.
+- **Host-tested** by 16 tests in the driver and 3 in `Mmio` and `pci`, every rule controlled against
+  its mutation, 25 mutations in all:
+  - the revision;
+  - the bring-up's order, recorded by a fake chip;
+  - every step that can fail, refused in turn;
+  - the interrupt path and the watch;
+  - the rings.
+
+  One control first passed for nothing: the wake's power-down write was hidden by autonegotiation's
+  later write to the same register. The test now checks the wake's own write.
+- **Deferred, each with its marker**: the microcontroller program (`rtl8168-mcu-program`), the
+  offloads (`rtl8168-offloads`), and a reset path (`rtl8168-reset`).
+- `check-unsafe` lists files through git, so a new module's `unsafe` is counted once it is tracked.
+- **After the review** (#505):
+  - **A DPC no longer queues itself.** A drain runs what is queued until nothing is, so the busy DPC
+    re-ran in the same drain and held the CPU, interrupts off, as long as the status kept setting.
+    The review's probe, a status bit that never cleared, kept a drain for 2 s and more; it is now a
+    test, and the drain returns.
+  - **The DPC makes at most four rounds**, a bit set at the unmask its next. A chip still busy after
+    them stays masked, its causes owed, and wakes the watch thread, which queues the DPC from a
+    thread.
+  - **The tests grew to 30 in the driver**:
+    - the rounds, a card's drain, and `handle` on a card;
+    - each start value and attach step, and the reset at its bound;
+    - a second frame;
+    - every constant against the description's literal.
+
+    60 mutations, each failing a test.
+  - **Two lessons from the tests themselves:**
+    - **A ring's memory is a `Programmed` buffer**, kept for good. The test rings had come to hold a
+      third of the host tests' 16 MiB heap, and other tests' allocations failed at random. Each test
+      ring now gives its memory back when dropped.
+    - **`handle` printed a link change**, and a print reaches the serial port's real I/O on the
+      host: the test of it crashed the suite. `handle` now returns what is worth saying, and the
+      DPC says it.
+
+## 2026-12-14 — Phase 8 Part F.4: an HTTPS fetch over the laptop's own Ethernet
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *F.4*.
+- **The maintainer booted the live stick on the laptop**, built from F.3's commit, and it worked on
+  the first stick:
+  - the hardware report's `02:00.1` claimed by `rtl8168` over MSI;
+  - the driver's claim, `irq via MSI` and the link up in the kernel log;
+  - a lease in `net`, `lookup www.google.com` answered;
+  - `fetch -o google.html www.google.com` fetched the page.
+- **Phase 8's first Definition-of-Done item is met**: an HTTPS fetch from a userspace program on real
+  hardware, over the laptop's own Ethernet.
+- **FreeBSD's bring-up, from the clean room's description alone, was enough.** Not one of F.4's next
+  steps was needed. On this machine the run answered the description's open questions:
+  - the legacy MDIO window reaches the PHY;
+  - plain MSI fires, with Config2 bit 5 set;
+  - neither Linux's microcontroller program nor its firmware nor its probe-time init is needed for
+    a first link and traffic.
+
+  The answers are written back into `rtl8411b.md` § 13.
+- **What the run did not try**: the PHY powering down, which the driver never does, and which is the
+  microcontroller program's trigger; a link pulled and put back; and throughput.

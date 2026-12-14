@@ -549,6 +549,37 @@ pub(crate) fn set_intx_disabled<C: Cfg>(cfg: &C, disabled: bool) {
     }
 }
 
+// --- The PCI Express capability's controls: each a halfword whose status half beside it holds
+// write-1-to-clear bits, so written as a dword with that half zeroed, as `command` is. ---
+
+/// Device Control, at the capability's `+8`: Max_Read_Request_Size is bits 14:12, 128 bytes
+/// doubled that many times.
+const PCIE_DEVICE_CONTROL: u16 = 0x08;
+const MAX_READ_REQUEST: u32 = 0b111 << 12;
+/// Link Control, at `+0x10`: ASPM L0s and L1 are bits 1:0, Enable Clock Power Management bit 8.
+const PCIE_LINK_CONTROL: u16 = 0x10;
+const LINK_ASPM: u32 = 0b11;
+const LINK_CLOCK_PM: u32 = 1 << 8;
+
+/// **Turn the function's link power saving off**: ASPM L0s and L1, and clock power management, in
+/// its own PCI Express capability's Link Control. Whether it has one.
+pub(crate) fn pcie_link_power_saving_off<C: Cfg>(cfg: &C) -> bool {
+    let Some(cap) = find_capability(cfg, CAP_ID_PCIE) else { return false };
+    let control = cfg.read32(cap + PCIE_LINK_CONTROL) & 0xFFFF;
+    cfg.write32(cap + PCIE_LINK_CONTROL, control & !(LINK_ASPM | LINK_CLOCK_PM));
+    true
+}
+
+/// **The function's largest read request**, `bytes` a power of two from 128 to 4096, in its own PCI
+/// Express capability's Device Control. Whether it has one.
+pub(crate) fn pcie_set_max_read_request<C: Cfg>(cfg: &C, bytes: u32) -> bool {
+    let Some(cap) = find_capability(cfg, CAP_ID_PCIE) else { return false };
+    let code = (bytes.clamp(128, 4096) / 128).trailing_zeros();
+    let control = cfg.read32(cap + PCIE_DEVICE_CONTROL) & 0xFFFF;
+    cfg.write32(cap + PCIE_DEVICE_CONTROL, (control & !MAX_READ_REQUEST) | (code << 12));
+    true
+}
+
 // --- Power management: a function in D3 answers configuration cycles but not memory ones (its
 // registers read as all ones); the laptop's xHCI was found in D3. ---
 
