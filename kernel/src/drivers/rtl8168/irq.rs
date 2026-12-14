@@ -44,8 +44,54 @@ pub(super) fn acknowledged<C: Chip>(chip: &C, mask: u16) -> u16 {
     status & mask
 }
 
-/// **The DPC's end**: the chip unmasked, then its status read once more. Whether a bit was already
-/// set, which raises no MSI: the chip is masked again, and the DPC must run again.
+/// How many rounds a DPC makes before it gives the CPU back.
+pub const ROUNDS: usize = 4;
+
+/// How a DPC's rounds ended.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Rounds {
+    /// Nothing was set when the chip was unmasked.
+    Done,
+    /// The status kept setting through every round: the chip is masked, and these causes are owed.
+    /// The DPC does not queue itself, as a drain runs what is queued until none is, and the CPU
+    /// would never leave it.
+    Busy(u16),
+}
+
+/// **A DPC's rounds**, with the chip masked: `handle` each round's causes, `first` the first's, and
+/// the status read again after each. A system error is dropped from `mask` once seen. With nothing
+/// set the chip is unmasked and its status read once more; a bit already set there raises no MSI,
+/// so it is the next round's. At most [`ROUNDS`] rounds.
+pub(super) fn rounds<C: Chip>(
+    chip: &C,
+    mask: &core::sync::atomic::AtomicU32,
+    first: u16,
+    mut handle: impl FnMut(u16),
+) -> Rounds {
+    use core::sync::atomic::Ordering;
+    let mut causes = first;
+    for _ in 0..ROUNDS {
+        let now = after(mask.load(Ordering::Acquire) as u16, causes);
+        mask.store(now as u32, Ordering::Release);
+        handle(causes);
+        causes = acknowledged(chip, now);
+        if causes == 0 {
+            if !unmask(chip, now) {
+                return Rounds::Done;
+            }
+            causes = acknowledged(chip, now);
+        }
+    }
+    Rounds::Busy(causes)
+}
+
+/// What a round's causes ask: the link read, receive drained, transmit reclaimed.
+pub fn work(causes: u16) -> (bool, bool, bool) {
+    (causes & LINK != 0, causes & RX != 0, causes & TX != 0)
+}
+
+/// **The chip unmasked, then its status read once more.** Whether a bit was already set, which
+/// raises no MSI: the chip is masked again, for another round.
 pub(super) fn unmask<C: Chip>(chip: &C, mask: u16) -> bool {
     chip.write16(IMR, mask);
     let status = chip.read16(ISR);

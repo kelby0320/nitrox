@@ -40710,8 +40710,9 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
 - **`kernel/src/drivers/rtl8168/`, written from `docs/reference/rtl8411b.md` alone**, as the clean
   room requires: no line of it came from reading Linux's or FreeBSD's driver.
   - It claims `10ec:8168` of XID `5c8`, and declines any other revision, logging its XID.
-  - Attach does every step that can fail first: the reset, the MAC, the PHY through the MDIO window,
-    the rings' memory, the interrupt, the card. The start follows, in FreeBSD's init order.
+  - Every step that can fail comes before the chip is given a ring. First attach, on the chip: the
+    revision, the reset, the MAC, and the PHY through the MDIO window. Then the rings' memory, the
+    interrupt and the card. The start follows, in FreeBSD's init order.
 - **Interrupts**: MSI, masked while handled, the status read again after the unmask, a system error
   dropped from the mask after its first. A watch thread queues the DPC once a second and says once
   what it finds no interrupt announced.
@@ -40720,7 +40721,8 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
   status beside it.
 - **The PCI layer gained link power saving off and the largest read request.** `signal::install`
   now takes `Option<&Config>`.
-- **Host-tested**, each rule controlled against its mutation, 25 of them:
+- **Host-tested** by 16 tests in the driver and 3 in `Mmio` and `pci`, every rule controlled against
+  its mutation, 25 mutations in all:
   - the revision;
   - the bring-up's order, recorded by a fake chip;
   - every step that can fail, refused in turn;
@@ -40732,6 +40734,17 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
 - **Deferred, each with its marker**: the microcontroller program (`rtl8168-mcu-program`), the
   offloads (`rtl8168-offloads`), and a reset path (`rtl8168-reset`).
 - `check-unsafe` lists files through git, so a new module's `unsafe` is counted once it is tracked.
+- **After the review** (#505):
+  - **A DPC no longer queues itself.** A drain runs what is queued until nothing is, so the busy DPC
+    re-ran in the same drain and held the CPU, interrupts off, as long as the status kept setting.
+    The review's probe, a status bit that never cleared, kept a drain for 2 s and more; it is now a
+    test, and the drain returns.
+  - **The DPC makes at most four rounds**, a bit set at the unmask its next. A chip still busy after
+    them stays masked, its causes owed, and wakes the watch thread, which queues the DPC from a
+    thread.
+  - **The tests grew to 29 in the driver**: the rounds, a card's drain, each start value and attach
+    step, the reset at its bound, a second frame, and every constant against the description's
+    literal. 57 mutations, each failing a test.
 
 ## 2026-12-14 — Phase 8 Part F.4: an HTTPS fetch over the laptop's own Ethernet
 

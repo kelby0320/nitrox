@@ -28,7 +28,8 @@ flowchart LR
 
 - **The drivers**:
   - `kernel/src/drivers/e1000/` takes the 82574L and the 82540EM over MSI or INTx;
-  - `kernel/src/drivers/rtl8168/` takes the laptop's RTL8411B over MSI, written from a clean room's
+  - `kernel/src/drivers/rtl8168/` takes the laptop's RTL8411B over MSI, or INTx where MSI cannot be
+    had, written from a clean room's
     description of the chip ([`rtl8411b.md`](../reference/rtl8411b.md)).
 
   Each publishes a `Net` node for each NIC, a record stream of frames and the NIC's state

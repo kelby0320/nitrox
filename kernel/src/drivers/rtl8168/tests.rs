@@ -20,8 +20,14 @@ struct FakeChip {
     phy: RefCell<[u16; 32]>,
     writes: RefCell<Vec<(u64, u32)>>,
     reset_hangs: bool,
+    /// Polls of the command register the reset takes to end.
+    reset_polls: Cell<u32>,
     mdio_hangs: bool,
     pauses: Cell<u64>,
+    /// Status bits a write of 1 does not clear: an event that sets again at once.
+    sticky: Cell<u16>,
+    /// A status bit raised as the chip is unmasked, once.
+    at_unmask: Cell<u16>,
 }
 
 impl FakeChip {
@@ -31,13 +37,19 @@ impl FakeChip {
             phy: RefCell::new([0; 32]),
             writes: RefCell::new(Vec::new()),
             reset_hangs: false,
+            reset_polls: Cell::new(1),
             mdio_hangs: false,
             pauses: Cell::new(0),
+            sticky: Cell::new(0),
+            at_unmask: Cell::new(0),
         };
         chip.set32(TX_CONFIG, RTL8411B);
         chip.regs.borrow_mut()[..6].copy_from_slice(&MAC);
         chip.set32(MISC, RX_GATE | 1);
         chip.phy.borrow_mut()[BMCR as usize] = 0x1940;
+        for (config, bits) in [(CONFIG3, 0xFF), (CONFIG4, 0xFF), (CONFIG5, 0xFF)] {
+            chip.store(config, &[bits]);
+        }
         chip
     }
 
@@ -69,7 +81,10 @@ impl Chip for FakeChip {
     fn read8(&self, off: u64) -> u8 {
         let mut regs = self.regs.borrow_mut();
         if off == COMMAND && regs[off as usize] & RESET != 0 && !self.reset_hangs {
-            regs[off as usize] &= !RESET;
+            self.reset_polls.set(self.reset_polls.get().saturating_sub(1));
+            if self.reset_polls.get() == 0 {
+                regs[off as usize] &= !RESET;
+            }
         }
         regs[off as usize]
     }
@@ -94,8 +109,11 @@ impl Chip for FakeChip {
     fn write16(&self, off: u64, val: u16) {
         self.writes.borrow_mut().push((off, val as u32));
         if off == ISR {
-            let now = Chip::read16(self, ISR) & !val;
+            let now = Chip::read16(self, ISR) & !(val & !self.sticky.get());
             return self.store(off, &now.to_le_bytes());
+        }
+        if off == IMR && val != 0 {
+            self.raise(self.at_unmask.replace(0));
         }
         self.store(off, &val.to_le_bytes());
     }
@@ -235,6 +253,41 @@ fn a_bring_up_starts_the_chip_in_freebsds_order() {
     assert!(page < at(PHYAR, phyar(0x0E, Some(0))) && woken < cplus, "the PHY woken at attach, power-down off");
     assert_eq!(fake.cfg.0.borrow()[0x80 / 4] & 0x0103, 0, "ASPM and clock power management off");
     assert_eq!((fake.cfg.0.borrow()[0x78 / 4] >> 12) & 0b111, 5, "4096-byte read requests");
+    assert_ne!(fake.cfg.0.borrow()[0x04 / 4] & (1 << 2), 0, "bus mastering on");
+    let (masked, cleared) = (at(IMR, 0), at(ISR, 0xFFFF));
+    assert!(masked < cleared && cleared < reset, "masked and cleared before the reset");
+    let configs = [(CONFIG1, CONFIG1_PME), (CONFIG3, 0xFB), (CONFIG4, 0xFD), (CONFIG5, 0x01)];
+    for (config, val) in configs {
+        assert!(at(config, val as u32) < cplus, "{config:#x} = {val:#x} at attach");
+    }
+    for (off, val) in [(MAR0, 0), (MAR4, 0), (EARLY_TX, 16), (MITIGATION, 0x5100)] {
+        assert!(cplus < at(off, val) && at(off, val) < on, "{off:#x} = {val:#x} before the receiver goes on");
+    }
+    for (off, val) in [(MISSED, 0), (TIMER_INT, 0), (RX_MAX, 2048)] {
+        assert!(unmask < at(off, val) && at(off, val) < negotiated, "{off:#x} = {val:#x} after the unmask");
+    }
+    let (anar, gbcr) = (at(PHYAR, phyar(ANAR, Some(0x0DE1))), at(PHYAR, phyar(GBCR, Some(0x0300))));
+    assert!(unmask < anar && anar < negotiated && gbcr < negotiated, "every speed and pause advertised first");
+}
+
+/// **The reset is waited out 1,000 times, 10 µs apart**: one ending on the last poll is taken, one a
+/// poll later declined.
+#[test]
+fn a_reset_ending_on_its_last_poll_is_taken_and_one_later_declined() {
+    for (polls, up) in [(1_000, true), (1_001, false)] {
+        let chip = FakeChip::new();
+        chip.reset_polls.set(polls);
+        let mut fake = host(chip, "");
+        assert_eq!(bring_up(&mut fake).is_ok(), up, "{polls} polls");
+        assert!(fake.chip.pauses.get() >= 10 * polls.min(1_000) as u64, "10 µs a poll");
+    }
+}
+
+#[test]
+fn a_group_address_is_no_mac() {
+    let chip = FakeChip::new();
+    chip.store(IDR0, &[0x01, 0x00, 0x5e, 0x00, 0x00, 0x01]);
+    assert_eq!(bring_up(&mut host(chip, "")), Err(Declined::Because("it holds no MAC address")));
 }
 
 #[test]
@@ -329,6 +382,14 @@ fn a_bit_left_set_at_the_unmask_has_the_dpc_run_again() {
     assert_eq!(chip.read16(IMR), 0, "masked again for the DPC");
     assert_eq!(irq::acknowledged(&chip, irq::MASK), irq::TX_OK);
     assert_eq!(chip.read16(ISR), 0);
+}
+
+#[test]
+fn a_device_that_reads_all_ones_asks_for_no_round_and_no_word_from_the_watch() {
+    let chip = FakeChip::new();
+    chip.store(ISR, &[0xFF, 0xFF]);
+    assert!(!irq::unmask(&chip, irq::MASK), "no round asked of a device gone");
+    assert_eq!(irq::unannounced(&chip, irq::MASK, 7, 7), None);
 }
 
 #[test]
@@ -430,6 +491,43 @@ fn a_frame_is_placed_whole_and_the_doorbell_rung() {
 }
 
 #[test]
+fn frames_placed_in_turn_each_go_in_their_own_buffer() {
+    init_global_heap();
+    let mut ring = TxRing::given(doorbell_regs(), Memory::transmit().unwrap());
+    ring.memory().0.write::<u32>(16 + 4, 0xDEAD_BEEF);
+    assert!(ring.place(&[1u8; 42]) && ring.place(&[2u8; 50]));
+    let (descs, bufs) = ring.memory();
+    let (mut first, mut second) = ([0u8; 42], [0u8; 50]);
+    bufs.copy_out(0, &mut first);
+    bufs.copy_out(BUF_LEN, &mut second);
+    assert_eq!((first, second), ([1; 42], [2; 50]));
+    assert_eq!(
+        (descs.read::<u32>(16), descs.read::<u32>(16 + 4)),
+        ((1 << 31) | WHOLE | 50, 0),
+        "its second word cleared"
+    );
+}
+
+#[test]
+fn a_transmit_ring_is_made_with_its_end_marked_and_a_given_back_descriptor_clean() {
+    init_global_heap();
+    let ring = TxRing::given(doorbell_regs(), Memory::transmit().unwrap());
+    let (descs, _) = ring.memory();
+    assert_eq!((descs.read::<u32>((RING_LEN - 1) * 16), descs.read::<u32>(0)), (1 << 30, 0), "the end, unowned");
+    let mut rx = RxRing::given(Memory::receive().unwrap());
+    arrive(&rx, 0, 64, WHOLE, 5);
+    rx.memory().0.write::<u32>(4, 0x0001_0000 | 0x1234);
+    assert_eq!(rx.next_len(), Some(60));
+    rx.take(&mut [0u8; 60]);
+    assert_eq!(rx.memory().0.read::<u32>(4), 0, "a stripped tag's word cleared as it is given back");
+}
+
+#[test]
+fn a_received_lengths_status_bits_are_not_its_length() {
+    assert_eq!(frame_len(WHOLE | (1 << 14) | 64), Some(60), "a checksum flag, not a longer frame");
+}
+
+#[test]
 fn a_full_transmit_ring_keeps_one_free_and_reclaim_rings_again_while_any_is_out() {
     init_global_heap();
     let regs = doorbell_regs();
@@ -453,4 +551,190 @@ fn a_full_transmit_ring_keeps_one_free_and_reclaim_rings_again_while_any_is_out(
     regs.write8(TX_POLL, 0);
     ring.reclaim();
     assert_eq!(regs.read8(TX_POLL), 0, "nothing out, nothing rung");
+}
+
+// --- The DPC's rounds (`irq::rounds`), which the DPC is glue around. ---
+
+fn mask() -> AtomicU32 {
+    AtomicU32::new(irq::MASK as u32)
+}
+
+#[test]
+fn rounds_end_unmasked_once_nothing_is_set() {
+    let chip = FakeChip::new();
+    let mut handled = Vec::new();
+    assert_eq!(irq::rounds(&chip, &mask(), irq::RX_OK, |c| handled.push(c)), irq::Rounds::Done);
+    assert_eq!((handled, chip.read16(IMR)), (std::vec![irq::RX_OK], irq::MASK), "one round, then unmasked");
+}
+
+/// **A bit already set at the unmask raises no MSI**: it is taken as the next round's, in this DPC.
+#[test]
+fn a_bit_set_at_the_unmask_is_the_next_rounds() {
+    let chip = FakeChip::new();
+    chip.at_unmask.set(irq::TX_OK);
+    let mut handled = Vec::new();
+    assert_eq!(irq::rounds(&chip, &mask(), irq::RX_OK, |c| handled.push(c)), irq::Rounds::Done);
+    assert_eq!(handled, [irq::RX_OK, irq::TX_OK]);
+    assert_eq!((chip.read16(IMR), chip.read16(ISR)), (irq::MASK, 0), "unmasked, nothing left set");
+}
+
+/// **A status that keeps setting gets at most `ROUNDS` rounds**: the chip is left masked and what the
+/// last round acknowledged is owed, never lost.
+#[test]
+fn a_status_that_keeps_setting_gets_its_rounds_and_is_owed() {
+    let chip = FakeChip::new();
+    chip.sticky.set(irq::RX_OK);
+    chip.raise(irq::RX_OK);
+    let mut rounds = 0;
+    let ended = irq::rounds(&chip, &mask(), irq::LINK, |_| {
+        rounds += 1;
+        chip.raise(irq::TX_OK);
+    });
+    assert_eq!((ended, rounds), (irq::Rounds::Busy(irq::RX_OK | irq::TX_OK), irq::ROUNDS));
+    assert_eq!(chip.read16(IMR), 0, "left masked for the watch to come back to");
+}
+
+#[test]
+fn a_system_error_is_dropped_from_the_mask_the_rounds_unmask_with() {
+    let chip = FakeChip::new();
+    let mask = mask();
+    irq::rounds(&chip, &mask, irq::SYSTEM_ERROR | irq::RX_OK, |_| {});
+    let left = irq::MASK & !irq::SYSTEM_ERROR;
+    assert_eq!((mask.load(Ordering::Relaxed) as u16, chip.read16(IMR)), (left, left));
+}
+
+#[test]
+fn each_cause_asks_its_own_work() {
+    assert_eq!(irq::work(irq::LINK), (true, false, false));
+    for rx in [irq::RX_OK, irq::RX_ERROR, irq::RX_OVERFLOW, irq::RX_FIFO_OVERFLOW] {
+        assert_eq!(irq::work(rx), (false, true, false), "{rx:#x}");
+    }
+    for tx in [irq::TX_OK, irq::TX_ERROR] {
+        assert_eq!(irq::work(tx), (false, false, true), "{tx:#x}");
+    }
+    assert_eq!(irq::work(irq::SYSTEM_ERROR), (false, false, false));
+}
+
+/// **The review's probe, kept**: a card whose status sets again at once, its DPC drained. It must
+/// give the CPU back, owe what it could not finish, and wake its watch, rather than queue itself into
+/// the same drain for good.
+#[test]
+fn a_card_whose_status_keeps_setting_gives_the_drain_back() {
+    init_global_heap();
+    let regs = doorbell_regs();
+    regs.write16(ISR, irq::RX_OK);
+    let rx = RxRing::given(Memory::receive().unwrap());
+    let tx = TxRing::given(regs, Memory::transmit().unwrap());
+    let nic = IrqSpinLock::new(LockRank::Leaf, Nic::new(rx, tx, State::new(MAC, false, false, 0)));
+    let card = KBox::try_new(Card {
+        regs,
+        nic,
+        causes: AtomicU32::new(0),
+        mask: mask(),
+        interrupts: AtomicU32::new(0),
+        phy_status: AtomicU32::new(0),
+        said_system_error: AtomicBool::new(false),
+        said_never: AtomicBool::new(false),
+        said_lost: AtomicBool::new(false),
+        dpc: Dpc::new(on_dpc, core::ptr::null_mut()),
+        wake: Ref::new(InterruptObject::try_new().unwrap()),
+    });
+    assert!(CARDS[0].publish(card.ok().unwrap()).is_ok());
+    let card = CARDS[0].get().unwrap();
+    crate::dpc::enqueue(&card.dpc);
+    let drained = std::sync::Arc::new(AtomicBool::new(false));
+    let done = drained.clone();
+    std::thread::spawn(move || {
+        let _exclusive = crate::dpc::exclusive();
+        crate::dpc::run_pending();
+        done.store(true, Ordering::SeqCst);
+    });
+    let started = std::time::Instant::now();
+    while !drained.load(Ordering::SeqCst) && started.elapsed() < std::time::Duration::from_secs(2) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(drained.load(Ordering::SeqCst), "the drain did not return: the DPC queued itself into it");
+    assert_eq!(card.causes.load(Ordering::SeqCst) as u16 & irq::RX_OK, irq::RX_OK, "the rest owed");
+    assert!(crate::sched::interrupt_pending(&card.wake), "the watch woken to come back to it");
+    assert_eq!(regs.read16(IMR), 0, "left masked meanwhile");
+}
+
+/// **Where the description puts each register and bit** (`docs/reference/rtl8411b.md` § 3, § 4 and
+/// § 6, and clause 22 of IEEE 802.3 for the PHY's), as literals: a constant wrong where it is
+/// defined would otherwise agree with every test that names it.
+#[test]
+fn the_registers_are_where_the_description_puts_them() {
+    let offsets = [
+        (IDR0, 0x00),
+        (IDR4, 0x04),
+        (MAR0, 0x08),
+        (MAR4, 0x0C),
+        (TX_RING_LO, 0x20),
+        (TX_RING_HI, 0x24),
+        (COMMAND, 0x37),
+        (TX_POLL, 0x38),
+        (IMR, 0x3C),
+        (ISR, 0x3E),
+        (TX_CONFIG, 0x40),
+        (RX_CONFIG, 0x44),
+        (MISSED, 0x4C),
+        (UNLOCK, 0x50),
+        (CONFIG1, 0x52),
+        (CONFIG2, 0x53),
+        (CONFIG3, 0x54),
+        (CONFIG4, 0x55),
+        (CONFIG5, 0x56),
+        (TIMER_INT, 0x58),
+        (PHYAR, 0x60),
+        (PHY_STATUS, 0x6C),
+        (RX_MAX, 0xDA),
+        (CPLUS, 0xE0),
+        (MITIGATION, 0xE2),
+        (RX_RING_LO, 0xE4),
+        (RX_RING_HI, 0xE8),
+        (EARLY_TX, 0xEC),
+        (MISC, 0xF0),
+    ];
+    for (off, want) in offsets {
+        assert_eq!(off, want);
+    }
+    let bytes = [
+        (RESET, 0x10),
+        (RX_ON, 0x08),
+        (TX_ON, 0x04),
+        (POLL_NORMAL, 0x40),
+        (UNLOCKED, 0xC0),
+        (LOCKED, 0x00),
+        (CONFIG1_PME, 0x01),
+        (CONFIG2_MSI, 0x20),
+        (CONFIG3_JUMBO, 0x04),
+        (CONFIG4_JUMBO, 0x02),
+        (CONFIG5_KEPT, 0x01),
+        (EARLY_TX_ON, 16),
+    ];
+    for (bits, want) in bytes {
+        assert_eq!(bits, want);
+    }
+    assert_eq!((RX_GATE, TX_CONFIG_ON, RX_CONFIG_ON), (1 << 19, 0x0300_0700, 0x0000_FF0A));
+    assert_eq!((CPLUS_ON, 0x00E9 & !0x0060), (0x0089, 0x0089), "FreeBSD's, less checksum and VLAN stripping");
+    assert_eq!(MITIGATION_ON, 0x5100);
+    let status = [
+        (irq::RX_OK, 1 << 0),
+        (irq::RX_ERROR, 1 << 1),
+        (irq::TX_OK, 1 << 2),
+        (irq::TX_ERROR, 1 << 3),
+        (irq::RX_OVERFLOW, 1 << 4),
+        (irq::LINK, 1 << 5),
+        (irq::RX_FIFO_OVERFLOW, 1 << 6),
+        (irq::SYSTEM_ERROR, 1 << 15),
+        (irq::MASK, 0x807F),
+    ];
+    for (bit, want) in status {
+        assert_eq!(bit, want);
+    }
+    let phy = [(BMCR_POWER_DOWN, 1 << 11), (BMCR_NEGOTIATE, 0x1200), (ANAR_ALL, 0x0DE1), (GBCR_ALL, 0x0300)];
+    for (bits, want) in phy {
+        assert_eq!(bits, want);
+    }
+    assert_eq!((BMCR, ANAR, GBCR), (0, 4, 9));
 }

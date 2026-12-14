@@ -23,7 +23,7 @@ use crate::libkern::{IrqSpinLock, KBox, Published};
 use crate::mm::{Mmio, PhysAddr, kvmap};
 use crate::object::device_node::{BAR_MMIO, CharBackend, DeviceNode, ResourceDescriptor};
 use crate::object::header::Ref;
-use crate::object::{MemoryObject, PendingOperation};
+use crate::object::{InterruptObject, MemoryObject, PendingOperation};
 use crate::syscall::error::KError;
 use bringup::{Declined, Host};
 use chip::{PHY_STATUS, WINDOW};
@@ -38,8 +38,6 @@ pub const MAX_NICS: usize = 1;
 const BAR: usize = 2;
 /// How often the watch looks.
 const WATCH_NS: u64 = 1_000_000_000;
-/// How many rounds a DPC makes while the status keeps setting, before it queues itself again.
-const ROUNDS: usize = 4;
 
 /// One NIC: its registers, its node's state, what its interrupts said, and what was said of it.
 struct Card {
@@ -54,6 +52,8 @@ struct Card {
     said_never: AtomicBool,
     said_lost: AtomicBool,
     dpc: Dpc,
+    /// What wakes the watch: a DPC the status kept busy.
+    wake: Ref<InterruptObject>,
 }
 
 impl Card {
@@ -125,6 +125,7 @@ impl Host for Probe<'_> {
             query: Some(query),
         };
         let node = DeviceNode::try_new_net(ResourceDescriptor::ZERO, backend).map_err(|_| "no memory for its node")?;
+        let wake = InterruptObject::try_new().map_err(|_| "no memory for its watch's wake")?;
         let (rx, tx) = self.mem.take().ok_or("its rings were not made")?;
         let regs = self.regs;
         let slot = self.slot;
@@ -142,6 +143,7 @@ impl Host for Probe<'_> {
                 said_never: AtomicBool::new(false),
                 said_lost: AtomicBool::new(false),
                 dpc: Dpc::new(on_dpc, slot as *mut ()),
+                wake: Ref::new(wake),
             }
         })
         .map_err(|_| "no memory for its state")?;
@@ -221,33 +223,26 @@ extern "C" fn isr<const SLOT: usize>() {
     }
 }
 
-/// **A card's DPC**, with the chip masked: what the interrupt and the status say handled, round
-/// after round while the status keeps setting, then the chip unmasked and its status read again.
+/// **A card's DPC**, with the chip masked: its rounds (`irq::rounds`). One the status kept busy
+/// through every round leaves its causes owed and wakes the watch, which queues it again from a
+/// thread: queued from here, it would run again in the same drain, and the CPU never leave it.
 fn on_dpc(ctx: *mut ()) {
     let Some(card) = CARDS.get(ctx as usize).and_then(Published::get) else { return };
-    let mut causes = card.causes.swap(0, Ordering::AcqRel) as u16 | irq::acknowledged(&card.regs, card.mask());
-    for _ in 0..ROUNDS {
-        handle(card, causes);
-        causes = irq::acknowledged(&card.regs, card.mask());
-        if causes == 0 {
-            break;
-        }
-    }
-    if causes != 0 || irq::unmask(&card.regs, card.mask()) {
-        card.causes.fetch_or(causes as u32, Ordering::AcqRel);
-        crate::dpc::enqueue(&card.dpc);
+    let first = card.causes.swap(0, Ordering::AcqRel) as u16 | irq::acknowledged(&card.regs, card.mask());
+    if let irq::Rounds::Busy(owed) = irq::rounds(&card.regs, &card.mask, first, |causes| handle(card, causes)) {
+        card.causes.fetch_or(owed as u32, Ordering::AcqRel);
+        crate::sched::signal_interrupt(&card.wake);
     }
 }
 
+/// What one round's causes ask of the card.
 fn handle(card: &Card, causes: u16) {
-    if causes & irq::SYSTEM_ERROR != 0 {
-        card.mask.store(irq::after(card.mask(), causes) as u32, Ordering::Release);
-        if !card.said_system_error.swap(true, Ordering::Relaxed) {
-            // TODO(rtl8168-reset): FreeBSD reinitialises the chip here; nothing stops it.
-            crate::kprintln!("rtl8168: a system error; it is no longer asked to interrupt for one");
-        }
+    if causes & irq::SYSTEM_ERROR != 0 && !card.said_system_error.swap(true, Ordering::Relaxed) {
+        // TODO(rtl8168-reset): FreeBSD reinitialises the chip here; nothing stops it.
+        crate::kprintln!("rtl8168: a system error; it is no longer asked to interrupt for one");
     }
-    if causes & irq::LINK != 0 {
+    let (link, rx, tx) = irq::work(causes);
+    if link {
         let mut status = 0;
         net::link(&card.nic, || {
             status = card.regs.read8(PHY_STATUS);
@@ -263,24 +258,32 @@ fn handle(card: &Card, causes: u16) {
             }
         }
     }
-    if causes & irq::RX != 0 {
+    if rx {
         net::on_rx(&card.nic);
     }
-    if causes & irq::TX != 0 {
+    if tx {
         net::on_tx(&card.nic);
     }
 }
 
-/// **The watch**: once a second, each card's DPC queued to read the link, drain receive and reclaim
-/// transmit, which rings the doorbell again; and a status bit no interrupt announced said, once.
+/// **The watch**, the card's thread: it queues the DPC whenever a busy DPC wakes it, and once a
+/// second to read the link, drain receive and reclaim transmit, which rings the doorbell again; and
+/// it says once of a status bit no interrupt announced. One card, as `MAX_NICS` is.
 extern "C" fn watch(_arg: usize) {
-    let mut seen = [0u32; MAX_NICS];
+    const _: () = assert!(MAX_NICS == 1, "the watch waits on one card's wake");
+    let Some(card) = CARDS[0].get() else { return };
+    let (mut seen, mut look_at) = (0, crate::arch::Timer::read_ns().saturating_add(WATCH_NS));
     loop {
         let now = crate::arch::Timer::read_ns();
-        let _ = crate::sched::sleep_until(now.saturating_add(WATCH_NS), now);
-        for (slot, card) in CARDS.iter().enumerate().filter_map(|(i, c)| c.get().map(|c| (i, c))) {
+        let woke = crate::sched::wait_on(&[card.wake.as_object()], look_at, now);
+        if let crate::sched::WaitResult::Signaled(_) = woke {
+            crate::sched::interrupt_consume(&card.wake);
+        }
+        let now = crate::arch::Timer::read_ns();
+        if now >= look_at {
+            look_at = now.saturating_add(WATCH_NS);
             let taken = card.interrupts.load(Ordering::Relaxed);
-            match irq::unannounced(&card.regs, card.mask(), taken, seen[slot]) {
+            match irq::unannounced(&card.regs, card.mask(), taken, seen) {
                 Some(irq::Unannounced::NeverAnInterrupt) if !card.said_never.swap(true, Ordering::Relaxed) => {
                     crate::kprintln!(
                         "rtl8168: work pending and no interrupt ever taken; MSI may not fire on this chip"
@@ -291,10 +294,10 @@ extern "C" fn watch(_arg: usize) {
                 }
                 _ => {}
             }
-            seen[slot] = taken;
+            seen = taken;
             card.causes.fetch_or((irq::LINK | irq::RX | irq::TX) as u32, Ordering::AcqRel);
-            crate::dpc::enqueue(&card.dpc);
         }
+        crate::dpc::enqueue(&card.dpc);
     }
 }
 

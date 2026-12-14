@@ -1247,7 +1247,9 @@ host-tested; the laptop ran it on 2026-12-14 (F.4). Where it departs, or what it
   - a `Chip`, the registers and a wait, whose fake records every write;
   - a `Host`, the rings' memory, the interrupt and the card, whose fake refuses each in turn.
 - **The watch queues the DPC** for everything once a second, rather than draining itself, so the
-  DPC stays the one that touches the rings and the mask.
+  DPC stays the one that touches the rings and the mask. **It also takes back a busy DPC** (the
+  review): one the status keeps busy through its four rounds leaves the chip masked and wakes the
+  watch, as a DPC that queued itself would run again in the same drain and hold the CPU.
 - **The claim line also says whether autonegotiation started.**
 
 ### F.4 On the laptop

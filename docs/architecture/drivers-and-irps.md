@@ -624,12 +624,18 @@ a page fetched over HTTPS.
   - Ownership is a bit the chip clears, not a register.
   - A received length carries the CRC and is bounded before it comes off.
   - The doorbell is rung again on reclaim while frames are outstanding, as the chip can lose one.
-- **Interrupts**: MSI, with the chip masked while one is handled.
+- **Interrupts**: MSI, or INTx where MSI cannot be had, with the chip masked while one is handled.
   - The ISR masks and acknowledges.
-  - The DPC handles what is set round after round, unmasks, and reads the status once more: a bit
-    already set at the unmask raises no MSI on this chip.
-  - A watch thread queues the DPC once a second, and says once if it finds work no interrupt
-    announced, telling MSI never firing from an interrupt lost.
+  - **The DPC makes at most four rounds** (`irq::rounds`): it handles what is set, unmasks, and reads
+    the status once more, as a bit already set at the unmask raises no MSI on this chip, and is the
+    next round's.
+  - **A status still setting after the last round leaves the chip masked** and its causes owed, and
+    wakes the watch thread. The DPC never queues itself: a drain runs what is queued until nothing
+    is, so a chip that kept its status busy would hold the CPU, interrupts off, for as long as it
+    did.
+  - **The watch thread queues the DPC** whenever it is woken so, and once a second regardless. It
+    says once if it finds work no interrupt announced, telling MSI never firing from an interrupt
+    lost.
 
 ## Module tiers
 
