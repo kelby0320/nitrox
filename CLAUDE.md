@@ -111,7 +111,7 @@ docs/
   architecture/    subsystems that EXIST — what they do and how they relate
   design/          subsystems DESIGNED BUT NOT BUILT
   spec/            exact contracts (ABIs, wire formats, schemas, the shell language)
-  reference/       catalogues (today: error codes only — see deferred-decisions.md)
+  reference/       catalogues (error codes — see deferred-decisions.md); a chip for its driver
   manual/          the manual's pages, `man`'s: for the person using the system
   rationale/       why decisions were made (read here when puzzled)
   conventions/     how to write code in this project
