@@ -8,6 +8,8 @@
 use crate::*;
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The name the leaves are for, which the gate's DNS server answers with `10.0.2.2`.
@@ -16,6 +18,9 @@ pub(crate) const NAME: &str = "https.nitrox.test";
 /// Each server: its port, the TLS versions it is held to, and the leaf it presents.
 const SERVERS: [(u16, &[&str], &str); 3] =
     [(47_443, &["-tls1_3"], "leaf"), (47_444, &["-tls1_2"], "leaf"), (47_445, &[], "stranger-leaf")];
+
+/// A port that takes a connection and never answers, for `fetch --timeout`.
+pub(crate) const SILENT: u16 = 47_446;
 
 /// What the test package carries as `tls/nitrox-test.pem`: the authority that signed `leaf`.
 pub(crate) const AUTHORITY: &str = "authority.pem";
@@ -150,9 +155,10 @@ pub(crate) fn check_page(transcript: &[u8]) -> R<()> {
     Ok(())
 }
 
-/// The servers, running until this drops.
+/// The servers, and the silent listener, running until this drops.
 pub(crate) struct TlsPeers {
     servers: Vec<Child>,
+    silent: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
 }
 
 impl TlsPeers {
@@ -160,7 +166,7 @@ impl TlsPeers {
     /// server answering a connection, and still running, before the boot.
     pub(crate) fn start() -> R<TlsPeers> {
         let dir = certificates()?;
-        let mut peers = TlsPeers { servers: Vec::new() };
+        let mut peers = TlsPeers { servers: Vec::new(), silent: Some(silent()?) };
         for (port, versions, leaf) in SERVERS {
             if TcpListener::bind(("127.0.0.1", port)).is_err() {
                 return Err(format!("something holds 127.0.0.1:{port}, which test-qemu's TLS server needs").into());
@@ -185,6 +191,25 @@ impl TlsPeers {
     }
 }
 
+/// A listener on [`SILENT`] holding each connection it takes, unanswered, until told to stop.
+fn silent() -> R<(Arc<AtomicBool>, std::thread::JoinHandle<()>)> {
+    let listener = TcpListener::bind(("127.0.0.1", SILENT))
+        .map_err(|e| format!("127.0.0.1:{SILENT}, which test-qemu's silent server needs: {e}"))?;
+    listener.set_nonblocking(true)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let held = std::thread::spawn(move || {
+        let mut connections = Vec::new();
+        while !stopped.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => connections.push(stream),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    });
+    Ok((stop, held))
+}
+
 /// Whether `server` takes a connection on `port` within 5 s, and is still running.
 fn answers(port: u16, server: &mut Child) -> bool {
     let until = Instant::now() + Duration::from_secs(5);
@@ -202,6 +227,10 @@ fn answers(port: u16, server: &mut Child) -> bool {
 
 impl Drop for TlsPeers {
     fn drop(&mut self) {
+        if let Some((stop, held)) = self.silent.take() {
+            stop.store(true, Ordering::Relaxed);
+            let _ = held.join();
+        }
         for server in &mut self.servers {
             let _ = server.kill();
             let _ = server.wait();

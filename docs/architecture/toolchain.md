@@ -260,9 +260,15 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   names those missing, rather than meet graviola's panic or an invalid opcode: graviola asserts six,
   and its P-256 code runs BMI2's `mulx` without asking.
 - **What it links is in `ports::CRATES`**, 22 crates with `getrandom`'s `cfg-if`, held by `cargo tree`.
+- **Its command line is a table**, `args::FLAGS`, that parses it and prints `--help`, which fetch(1)
+  is held to name: `-o FILE`, `-O`, `-q`, `--timeout SECONDS`, `--help` and `--version`, as every
+  program here takes. A URL with no scheme is HTTPS's. **It gives up on a step making no progress**
+  for the timeout, ureq's `timeout_per_read`, `_per_write`, `_connect` and `_resolve`; nothing
+  limits the whole fetch.
 - **Host-tested**, `cargo test -p fetch` in `cargo xtask test`, against servers of its own, plain and
-  TLS: every framing of a body cut short, redirects, a refusal's status, the deadline, the trust
-  list's refusals, the CPU check and `-o`.
+  TLS: every framing of a body cut short, redirects, a refusal's status, a stall and a slow body,
+  the trust list's refusals, the CPU check and `-o`; and the binary itself (`tests/command_line.rs`):
+  `--help` and its exits, `-O`, and what it says.
 - **The image stages it as the store package `fetch-0.1.0`**, beside `ripgrep`, so `/bin/fetch` is
   in every session.
 - **`test-qemu` fetches with it** from three `openssl s_server`s on the host, xtask's
@@ -270,5 +276,7 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   `https.nitrox.test`, which the gate's DNS server answers. The test package carries the gate's
   authority as `tls/nitrox-test.pem`. boot-probe runs it in a copy of the root with `/system/tls`
   bound, as a session binds it, and in a namespace `libsession` builds, from the profile server's
-  endpoint and `netstack`'s route its declaration's `profile` and `routes` hand it.
+  endpoint and `netstack`'s route its declaration's `profile` and `routes` hand it. A fourth port
+  on the host takes a connection and never answers, for `--timeout`, beside an address on the
+  first NIC's network no host holds.
 

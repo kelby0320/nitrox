@@ -7,11 +7,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::args::{self, Asked};
+use crate::args::{self, Asked, Run, To};
 use crate::get::{self, Failure};
 use crate::{cpu, said, trust};
 
-const DEADLINE: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("fetch-tests-{name}-{}", std::process::id()));
@@ -29,18 +29,98 @@ fn trusting_the_fixtures() -> trust::Trust {
 
 fn fetched(url: &str, trust: &trust::Trust) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    get::fetch_into(url, trust, DEADLINE, &mut out, "a buffer").map_err(|f| said::failure(&f, trust))?;
+    get::fetch_into(url, trust, TIMEOUT, &mut out, "a buffer").map_err(|f| said::failure(&f, trust))?;
     Ok(out)
 }
 
 #[test]
-fn the_arguments_are_a_url_and_perhaps_a_file() {
-    let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-    assert_eq!(args::parse(&s(&["https://x/"])), Ok(Asked { url: "https://x/".into(), to: None }));
-    let to = Asked { url: "https://x/".into(), to: Some("f".into()) };
-    assert_eq!(args::parse(&s(&["-o", "f", "https://x/"])), Ok(to));
-    for wrong in [&[][..], &["-o"], &["-o", "f"], &["a", "b"], &["-x", "f", "u"], &["-o", "f", "-u"]] {
-        assert!(args::parse(&s(wrong)).is_err(), "{wrong:?}");
+fn the_arguments_are_flags_and_one_url() {
+    let parse = |v: &[&str]| args::parse(&v.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    let fetch = |url: &str, to: To, quiet: bool, secs: u64| {
+        Ok(Run::Fetch(Asked { url: url.into(), to, quiet, timeout: Duration::from_secs(secs) }))
+    };
+    assert_eq!(parse(&["https://x/"]), fetch("https://x/", To::Stdout, false, 30));
+    assert_eq!(parse(&["http://x/"]), fetch("http://x/", To::Stdout, false, 30));
+    assert_eq!(parse(&["x/p"]), fetch("https://x/p", To::Stdout, false, 30), "no scheme is HTTPS");
+    assert_eq!(parse(&["x:8443/p"]), fetch("https://x:8443/p", To::Stdout, false, 30));
+    assert_eq!(parse(&["//x/p"]), fetch("https://x/p", To::Stdout, false, 30));
+    for later in ["x/login?next=https://y/", "x/web/2020/https://y/", "x:8/p#https://y"] {
+        let url = format!("https://{later}");
+        assert_eq!(parse(&[later]), fetch(&url, To::Stdout, false, 30), "a :// after the host names no scheme");
+    }
+    assert_eq!(parse(&["HTTP://x/"]), fetch("HTTP://x/", To::Stdout, false, 30));
+    assert_eq!(parse(&["svn+ssh://x/"]), fetch("svn+ssh://x/", To::Stdout, false, 30), "ureq refuses it");
+    assert_eq!(parse(&["-o", "f", "x"]), fetch("https://x", To::File("f".into()), false, 30));
+    assert_eq!(parse(&["--output=f", "x"]), fetch("https://x", To::File("f".into()), false, 30));
+    assert_eq!(parse(&["-qO", "--timeout", "5", "x"]), fetch("https://x", To::Named, true, 5));
+    assert_eq!(parse(&["--remote-name", "--quiet", "--timeout=1", "x"]), fetch("https://x", To::Named, true, 1));
+    assert_eq!(parse(&["-qo", "f", "x"]), fetch("https://x", To::File("f".into()), true, 30));
+    assert_eq!(parse(&["--", "-x"]), fetch("https://-x", To::Stdout, false, 30));
+    assert_eq!(parse(&["--help", "x", "y"]), Ok(Run::Help));
+    assert_eq!(parse(&["--version"]), Ok(Run::Version));
+    assert_eq!(parse(&["--timeout", "86400", "x"]), fetch("https://x", To::Stdout, false, 86_400));
+    for wrong in [
+        &[][..],
+        &["-o"],
+        &["-o", "f"],
+        &["a", "b"],
+        &["-x", "u"],
+        &["--outpt", "f", "u"],
+        &["-o", "f", "-O", "u"],
+        &["-q", "-q", "u"],
+        &["-oq", "f", "u"],
+        &["--quiet=yes", "u"],
+        &["--timeout", "0", "u"],
+        &["--timeout", "-1", "u"],
+        &["--timeout", "soon", "u"],
+        &["--timeout", "86401", "u"],
+        &["--timeout", "18446744073709551615", "u"],
+        &["-o", "", "u"],
+        &["--output=", "u"],
+        &[""],
+        &["--help", "--bogus"],
+        &["--help", "--timeout"],
+    ] {
+        assert!(parse(wrong).is_err(), "{wrong:?}");
+    }
+}
+
+/// Each step a fetch takes is held to the timeout, and nothing holds the whole: a host cannot be
+/// made to drop a connection's first packet or leave a name unanswered at will.
+#[test]
+fn every_step_of_a_fetch_is_held_to_its_timeout_and_the_whole_to_none() {
+    let none = trust::read(Path::new("/nowhere"));
+    let timeout = Duration::from_secs(7);
+    let agent = get::agent(&none, timeout);
+    let (config, every) = (agent.config(), Some(timeout));
+    let timeouts = config.timeouts();
+    assert_eq!((timeouts.resolve, timeouts.connect, timeouts.global, timeouts.per_call), (every, every, None, None));
+    assert_eq!((config.timeout_per_read(), config.timeout_per_write()), (every, every));
+}
+
+#[test]
+fn help_names_every_flag_and_so_does_the_manual() {
+    let (help, manual) = (args::help(), include_str!("../../../../docs/manual/1/fetch.md"));
+    assert!(help.starts_with("usage: fetch [-o FILE | -O] [-q] [--timeout SECONDS] URL\n"), "{help}");
+    for flag in &args::FLAGS {
+        let long = format!("--{}", flag.long());
+        assert!(help.contains(&long) && manual.contains(&long), "{long}");
+    }
+    assert_eq!(args::version(), format!("fetch (nitrox ports) {}\n", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn the_file_a_url_names_is_its_last_part_decoded() {
+    let named = |url: &str| crate::named::named(url);
+    assert_eq!(named("https://x/dir/page.txt?q=1#f"), Ok(String::from("page.txt")));
+    assert_eq!(named("https://x/a%20page%C3%A9.txt"), Ok(String::from("a pageé.txt")));
+    assert_eq!(named("https://x/dir/"), Ok(String::from("index.html")));
+    assert_eq!(named("https://x"), Ok(String::from("index.html")));
+    for refused in
+        ["https://x/a%2Fb", "https://x/%2e%2e", "https://x/.", "https://x/a%0Ab", "https://x/%FF", "https://x/%4"]
+    {
+        let why = named(refused).unwrap_err();
+        assert!(why.starts_with(refused) && why.ends_with("so give the file with -o"), "{why}");
     }
 }
 
@@ -149,15 +229,38 @@ fn a_status_of_400_or_more_is_said_with_its_code() {
 }
 
 #[test]
-fn the_whole_fetch_is_held_to_its_deadline() {
+fn a_fetch_that_makes_no_progress_for_its_timeout_gives_up() {
     let none = trust::read(Path::new("/nowhere"));
-    let port = servers::plain(1, |_s, _| std::thread::sleep(Duration::from_secs(5)));
+    let silent = servers::plain(1, |_s, _| std::thread::sleep(Duration::from_secs(5)));
+    let stalled = servers::plain(1, |mut s, _| {
+        let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\nthe first half");
+        std::thread::sleep(Duration::from_secs(5));
+    });
+    for (port, what) in [(silent, "no answer"), (stalled, "a body stalled")] {
+        let started = Instant::now();
+        let failed =
+            get::fetch_into(&format!("http://127.0.0.1:{port}/"), &none, Duration::from_secs(1), &mut Vec::new(), "");
+        assert_eq!(failed.map_err(|f| said::failure(&f, &none)), Err(String::from("timed out")), "{what}");
+        assert!(started.elapsed() < Duration::from_secs(3), "{what}: {:?}", started.elapsed());
+    }
+}
+
+#[test]
+fn a_body_slower_than_its_timeout_but_never_stalled_is_fetched_whole() {
+    let none = trust::read(Path::new("/nowhere"));
+    let port = servers::plain(1, |mut s, _| {
+        let _ = s.set_nodelay(true);
+        let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\n");
+        for byte in b"dribbled" {
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = s.write_all(&[*byte]);
+        }
+    });
     let started = Instant::now();
     let mut out = Vec::new();
-    let failed =
-        get::fetch_into(&format!("http://127.0.0.1:{port}/"), &none, Duration::from_secs(1), &mut out, "a buffer");
-    assert_eq!(failed.map_err(|f| said::failure(&f, &none)), Err(String::from("timed out")));
-    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    let fetched = get::fetch_into(&format!("http://127.0.0.1:{port}/"), &none, Duration::from_secs(1), &mut out, "");
+    assert_eq!((fetched.map_err(|f| said::failure(&f, &none)), out), (Ok(8), b"dribbled".to_vec()));
+    assert!(started.elapsed() > Duration::from_secs(2), "longer than the timeout: {:?}", started.elapsed());
 }
 
 #[test]
@@ -166,20 +269,21 @@ fn a_failed_fetch_leaves_its_file_and_a_whole_one_replaces_it() {
     let dir = scratch("out");
     let file = dir.join("page");
     std::fs::write(&file, b"as it was").unwrap();
-    let asked = |port: u16| Asked { url: format!("http://127.0.0.1:{port}/"), to: Some(file.display().to_string()) };
+    let fetch =
+        |port: u16| get::fetch(&format!("http://127.0.0.1:{port}/"), Some(&file.display().to_string()), &none, TIMEOUT);
     let port = servers::plain(1, |mut s, _| {
         let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     });
-    assert!(matches!(get::fetch(&asked(port), &none, DEADLINE), Err(Failure::Asked(_))));
+    assert!(matches!(fetch(port), Err(Failure::Asked(_))));
     assert_eq!(left(&dir), ["page"], "nothing written beside it is left by a refusal");
     let port = servers::resetting(b"HTTP/1.0 200 OK\r\n\r\nthe first half");
-    assert!(matches!(get::fetch(&asked(port), &none, DEADLINE), Err(Failure::Body(_))));
+    assert!(matches!(fetch(port), Err(Failure::Body(_))));
     assert_eq!(left(&dir), ["page"], "nothing written beside it is left by a body cut short");
     assert_eq!(std::fs::read(&file).unwrap(), b"as it was");
     let port = servers::plain(1, |mut s, _| {
         let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\nthe whole page");
     });
-    assert!(get::fetch(&asked(port), &none, DEADLINE).is_ok());
+    assert_eq!(fetch(port).ok(), Some(14), "the bytes written");
     assert_eq!(std::fs::read(&file).unwrap(), b"the whole page");
     assert_eq!(left(&dir), ["page"], "nothing written beside it is left");
 }
@@ -201,15 +305,14 @@ fn a_file_already_beside_is_neither_written_nor_removed() {
     let port = servers::plain(1, |mut s, _| {
         let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     });
-    let asked = Asked { url: format!("http://127.0.0.1:{port}/"), to: Some(file.display().to_string()) };
-    match get::fetch(&asked, &none, DEADLINE) {
+    let url = format!("http://127.0.0.1:{port}/");
+    match get::fetch(&url, Some(&file.display().to_string()), &none, TIMEOUT) {
         Err(Failure::Written(to, e)) => assert_eq!((to, e.kind()), (beside.display().to_string(), AlreadyExists)),
         other => panic!("{other:?}"),
     }
     assert_eq!(std::fs::read(&beside).unwrap(), b"a file of the user's");
     assert_eq!(left(&dir), ["page.fetching"]);
-    let asked = Asked { url: asked.url, to: Some(dir.join("absent/page").display().to_string()) };
-    match get::fetch(&asked, &none, DEADLINE) {
+    match get::fetch(&url, Some(&dir.join("absent/page").display().to_string()), &none, TIMEOUT) {
         Err(Failure::Written(to, e)) => assert_eq!((to.ends_with("absent/page.fetching"), e.kind()), (true, NotFound)),
         other => panic!("{other:?}"),
     }
@@ -225,8 +328,7 @@ fn a_rename_refused_names_the_file_and_leaves_nothing_beside() {
     let port = servers::plain(1, |mut s, _| {
         let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\nthe whole page");
     });
-    let asked = Asked { url: format!("http://127.0.0.1:{port}/"), to: Some(file.display().to_string()) };
-    match get::fetch(&asked, &none, DEADLINE) {
+    match get::fetch(&format!("http://127.0.0.1:{port}/"), Some(&file.display().to_string()), &none, TIMEOUT) {
         Err(Failure::Written(to, _)) => assert_eq!(to, file.display().to_string()),
         other => panic!("{other:?}"),
     }
@@ -256,7 +358,7 @@ fn a_write_or_a_flush_refused_is_said_with_where_it_went() {
             let _ = s.write_all(b"HTTP/1.0 200 OK\r\n\r\nthe whole page");
         });
         let url = format!("http://127.0.0.1:{port}/");
-        let failed = get::fetch_into(&url, &none, DEADLINE, &mut Refusing { writes }, "the sink");
+        let failed = get::fetch_into(&url, &none, TIMEOUT, &mut Refusing { writes }, "the sink");
         let said = failed.map_err(|f| said::failure(&f, &none));
         assert_eq!(said, Err(String::from("could not write the sink: no room")), "writes {writes}");
     }

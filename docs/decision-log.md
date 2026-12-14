@@ -40641,3 +40641,26 @@ calls, three of them made again after the detail's review:
 - A namespace with no network stack is said in `std`'s words, not as a name with no address; a
   directory of authorities that cannot be listed is said so; a carriage return starts a PEM line for
   the block count, as for the parse.
+
+## 2026-12-13 — `fetch`: what it takes from wget
+
+[`fetch(1)`](manual/1/fetch.md), [`toolchain.md`](architecture/toolchain.md) § *fetch*. The
+maintainer tried `fetch` in QEMU and asked for wget's conveniences; these four were chosen, with
+`--help` and `--version` answered as every program here answers them, which `fetch` did not: it
+took `--help` for a bad URL and said its usage line on stderr, ending 1.
+- **A URL with no scheme is fetched over HTTPS.** wget and curl assume `http://`. Falling back to
+  HTTP when HTTPS fails was not taken: anyone on the path could refuse HTTPS to force it.
+- **A fetch gives up on a step that makes no progress** for 30 seconds or `--timeout`'s, ureq's
+  per-read, per-write, connect and resolve timeouts. The 30-second limit on the whole fetch is gone:
+  any body that took longer, however steadily it came, failed.
+- **`-O` names the file from the URL asked for**, its last part decoded, `index.html` for one ending
+  in `/`, never from a redirect's, so a server cannot choose it; a name that would leave the
+  working directory, or holds a control character, is refused. The letters are curl's: `-o FILE`
+  was already `fetch`'s, where wget's is `-O FILE`.
+- **A body written to a file is said with its length** on stderr, `-q` silencing it; a body on
+  stdout says nothing, for pipelines.
+- **A command line `fetch` cannot read ends 2**, as the coreutils' does, pointing at `--help`.
+- After the review: **`--timeout` is at most a day**, as a larger one overflowed ureq's clock and
+  ended in a panic; **a scheme is only what precedes the first `://`**, so a scheme-less URL whose
+  query holds one is still HTTPS's; an empty FILE or URL is refused before anything is fetched;
+  and stderr that cannot be written is let go, as a panic ended 101 after the file was in place.

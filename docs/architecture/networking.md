@@ -273,9 +273,10 @@ Mozilla's roots beside the authorities `/system/tls` adds ([`tls-authorities.md`
   echo server and back; `connect --listen` is refused for the grant, and served under
   `with admin`; and after `service --restart netstack`, `net` answers again; and `/system/tls` lists.
 - **`fetch`'s host tests**, and **`test-qemu`'s HTTPS**: `fetch` from three `openssl s_server`s on
-  the host, over TLS 1.3 and 1.2, refused by name and by an issuer no image trusts, `-o` read back,
-  and once from a namespace `libsession` builds; the page's length and hash held to the served
-  file's ([`toolchain.md`](toolchain.md) § *fetch*).
+  the host, over TLS 1.3 and 1.2, refused by name and by an issuer no image trusts, `-o` read back
+  with its length said, `-qO` with no scheme, `--help`, `--timeout` against a server that never
+  answers and an address no host holds, and once from a namespace `libsession` builds; the page's length and hash held to the
+  served file's ([`toolchain.md`](toolchain.md) § *fetch*).
 - **Every other gate's machine has QEMU's default NIC**, which the release image's server leases;
   none checks it.
 
