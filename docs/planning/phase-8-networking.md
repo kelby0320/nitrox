@@ -1284,6 +1284,40 @@ description:
 As Phase 7's Part H: the kernel and the job's targets the phase changed, under both models,
 triaged.
 
+**Run 2026-12-14, at `84ff063e`**, #505's merge: the kernel and all thirty-four of the job's
+userspace targets under Stacked Borrows through `cargo xtask miri`, side by side, the kernel in 104
+minutes and the thirty-four in 113; and beside them the whole kernel under Tree Borrows, in 181.
+The phase added no `unsafe` a userspace test reaches, so no userspace target ran under Tree Borrows.
+- **The targets the phase changed**, measured from #488's merge, `953b9760`: the kernel and
+  fourteen of the job's userspace targets, `libkern`, `libos`, `librsproto`, `libsession`,
+  `service-mgr`, `device-mgr`, `view-broker`, `profile-server`, `tty-server`, `input-server`,
+  `desktop-shell`, `desktop-session-mgr`, `coreutils` and `nxsh`, each in code.
+- **No undefined behaviour in either model.** 3,736 tests pass, the kernel's 1,469 and userspace's
+  2,267. 24 are ignored with their reasons, as at Phase 7's end: none was added in the phase.
+- **One test's own fault, fixed.** `memory_object`'s "an object on a frame freed dirty reads zero"
+  frees a dirty frame, then makes objects, 64 at most, until one takes that frame. Under Miri a
+  frame is a host allocation, zeroed, and a freed address comes back only when Miri chooses to
+  reuse it. The test failed CI's nightly kernel job on 2026-12-10, at `781b2088`, "no object took
+  the frame just freed": the job's one failure in the phase, of eleven runs, two of them cancelled
+  by a later push. With Miri's address reuse off it fails so every time; with reuse always on it
+  passes, reading zeros the host wrote. It is now ignored under Miri, with that reason, and
+  `cargo xtask test` still runs it on the buddy.
+- **The kernel's integer-to-pointer casts are at 41 sites, as at Phase 7's end**, the same 41 in
+  both models. One line of them is the phase's: `Mmio`'s, the same cast made generic over a
+  register's width. The phase's other casts carry a NIC's slot as its backend's and its DPC's
+  context, never followed, and no host test reaches them, as a test's card is given none. `libos`'s
+  seven are all older than the phase.
+- **The phase's `unsafe` that a host test reaches ran under both models**: `Mmio`'s reads and
+  writes at a byte's and a halfword's width, under the Realtek driver's 30 tests over a window of
+  plain memory; their rings' release; and `KBox::try_new_with`'s write. The rest is the target's:
+  each NIC driver's map of its register window, and five programs' entry points, which the job's
+  `--lib` does not build.
+- **Not run**, as the job leaves them out: `netstack` and `libnet`, which have no `unsafe`, smoltcp,
+  vendored, denying its own; `fetch`, whose TLS runs graviola's assembly; the other ports and our
+  `std` patch, which build for the target alone; and `test-harness`, a boot's.
+
+Part G's condition is met: what Miri reports at the phase's end is triaged.
+
 ### Deferred, with triggers
 
 - **virtio-net**: a measured need for throughput under QEMU, or a second virtio device.
@@ -1308,6 +1342,21 @@ triaged.
   laptop's driver (E.3).
 - **`std::net`** holds its test program's checks in a gate (D).
 - **Miri at the phase's end** triaged.
+
+### Checked 2026-12-14
+
+On `phase-8/g-miri`, whose code is `main`'s at #505's merge (`84ff063e`) but for one test ignored
+under Miri, each item by what holds it, the gates under KVM: all met.
+- **The laptop's HTTPS fetch**: met 2026-12-14, by the maintainer's hand (F.4). No gate can hold it.
+- **The same fetch in a gate**: met. In `test-qemu`, boot-probe's `fetch` takes the 64 KiB page
+  over TLS 1.3 and 1.2, with `-o`, with `-O` and no scheme, and from a namespace built as a
+  session's is; is refused a certificate naming no address and an authority no image trusts; and
+  gives up at `--timeout` on a server that never answers and a connection never made. xtask holds
+  the page's length and hash to the served file's.
+- **`std::net`**: met. In `test-qemu`, boot-probe runs `std-net` to its `0`, every line matched:
+  names, the host's echo server, a refusal, loopback listeners and a stream shared by threads, and
+  datagrams; and with no stack in its namespace, each socket saying so.
+- **Miri**: triaged, Part G above.
 
 ### What Phase 8 does not do
 
