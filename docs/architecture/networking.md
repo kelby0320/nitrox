@@ -7,7 +7,8 @@ names, our own resolver's (C.2, 2026-12-11), and a session's `/dev/net`, the `ne
 four commands (C.3, 2026-12-11), and the loopback, a listener's address and named DNS servers (D.1,
 2026-12-12), and `std::net` over it all (D.2 and D.3, 2026-12-12), and `fetch`, HTTPS over `std::net`
 (Part E, 2026-12-13), which `test-qemu` holds against servers on the host; and the laptop's
-RTL8411B driver (Part F.3, 2026-12-13), host-tested and not yet run on the laptop.** What exists is a
+RTL8411B driver (Part F.3, 2026-12-13), which fetched a page over HTTPS on the laptop's own
+Ethernet (F.4, 2026-12-14).** What exists is a
 machine that takes an address on every network it is plugged into, and whose sessions resolve
 names, connect, send datagrams and ping over one, and listen through a grant. The plan is
 [`phase-8-networking.md`](../planning/phase-8-networking.md).
@@ -244,7 +245,8 @@ Mozilla's roots beside the authorities `/system/tls` adds ([`tls-authorities.md`
   - the interrupt's masking, the status read again at the unmask, the system error, and the watch;
   - the rings over the descriptor format.
 
-  The laptop holds the rest, by hand (the plan's F.4).
+  The laptop holds the rest, by hand: on 2026-12-14 it took a link and a lease and fetched a page
+  over HTTPS (the plan's F.4).
 - **`netstack`'s host tests**: a read walked into state and frames, a stage filled to its write;
   the `Device` refusing both ways when full; a lease from a fake DHCP server, its router refused
   off the subnet, ARP and a ping answered at its address, a link down and a bounce dropping it and

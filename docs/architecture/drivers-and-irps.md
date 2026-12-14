@@ -608,8 +608,9 @@ receive and transmit are.
 
 *(Phase 8 Part F, 2026-12-13.)* The **rtl8168** driver takes the laptop's Realtek RTL8411B,
 `10ec:8168` of XID `5c8` alone, and publishes it as the e1000 publishes its NICs. It is written from
-[`rtl8411b.md`](../reference/rtl8411b.md), a clean room's description of the chip, and no gate can
-boot it, as QEMU emulates no chip of its family.
+[`rtl8411b.md`](../reference/rtl8411b.md), a clean room's description of the chip. No gate can
+boot it, as QEMU emulates no chip of its family. The laptop ran it on 2026-12-14: a link, a lease and
+a page fetched over HTTPS.
 - **Bring-up is in two halves, as FreeBSD brings up this revision** (`drivers/rtl8168/bringup.rs`):
   - **attach**, every step that can fail, any of which declines saying which: the revision, the
     link's power saving off, the reset, the MAC, and the PHY woken through the MDIO window;

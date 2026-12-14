@@ -40732,3 +40732,25 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
 - **Deferred, each with its marker**: the microcontroller program (`rtl8168-mcu-program`), the
   offloads (`rtl8168-offloads`), and a reset path (`rtl8168-reset`).
 - `check-unsafe` lists files through git, so a new module's `unsafe` is counted once it is tracked.
+
+## 2026-12-14 — Phase 8 Part F.4: an HTTPS fetch over the laptop's own Ethernet
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *F.4*.
+- **The maintainer booted the live stick on the laptop**, built from F.3's commit, and it worked on
+  the first stick:
+  - the hardware report's `02:00.1` claimed by `rtl8168` over MSI;
+  - the driver's claim, `irq via MSI` and the link up in the kernel log;
+  - a lease in `net`, `lookup www.google.com` answered;
+  - `fetch -o google.html www.google.com` fetched the page.
+- **Phase 8's first Definition-of-Done item is met**: an HTTPS fetch from a userspace program on real
+  hardware, over the laptop's own Ethernet.
+- **FreeBSD's bring-up, from the clean room's description alone, was enough.** Not one of F.4's next
+  steps was needed. On this machine the run answered the description's open questions:
+  - the legacy MDIO window reaches the PHY;
+  - plain MSI fires, with Config2 bit 5 set;
+  - neither Linux's microcontroller program nor its firmware nor its probe-time init is needed for
+    a first link and traffic.
+
+  The answers are written back into `rtl8411b.md` § 13.
+- **What the run did not try**: the PHY powering down, which the driver never does, and which is the
+  microcontroller program's trigger; a link pulled and put back; and throughput.

@@ -1234,7 +1234,7 @@ laptop gives is written back into it.
     - the watch queueing the DPC for a bit no interrupt announced.
 
 **F.3 built 2026-12-13** ([`drivers-and-irps.md`](../architecture/drivers-and-irps.md) § *A NIC*),
-host-tested; the laptop has not run it. Where it departs, or what it needed:
+host-tested; the laptop ran it on 2026-12-14 (F.4). Where it departs, or what it needed:
 - **`Mmio` reaches a byte and a halfword**, each at its own width, naturally aligned: the chip's
   registers are 8, 16 and 32 bits, and a dword written over the 16-bit mask would write the status
   beside it.
@@ -1256,6 +1256,15 @@ The maintainer boots the live stick with a cable in. No gate can hold this.
 - The boot log shows the claim, MSI, and the link up.
 - The session's `net` shows a lease on it.
 - `fetch example.com` writes the page.
+
+**Done 2026-12-14, on the first stick**, built from F.3's commit, as the maintainer reported it:
+- the hardware report's `02:00.1` claimed by `rtl8168` over MSI;
+- the driver's lines, the claim, `irq via MSI` and the link up;
+- a lease in `net`, and `lookup www.google.com` answered;
+- `fetch -o google.html www.google.com` fetched the page.
+
+None of the next steps below was needed. What the run answered is written back into
+[`rtl8411b.md`](../reference/rtl8411b.md).
 
 **If a step fails, the log says which, and that picks the next build's step**, each from the
 description:
@@ -1292,7 +1301,7 @@ triaged.
 ### Definition of Done
 
 - **An HTTPS fetch from a userspace program on real hardware, over the laptop's own Ethernet**
-  (F.4).
+  (F.4). Done 2026-12-14.
 - **The same fetch in a gate**, against a server on the host, so CI holds everything but the
   laptop's driver (E.3).
 - **`std::net`** holds its test program's checks in a gate (D).
