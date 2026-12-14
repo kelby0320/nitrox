@@ -40664,3 +40664,41 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
   ended in a panic; **a scheme is only what precedes the first `://`**, so a scheme-less URL whose
   query holds one is still HTTPS's; an empty FILE or URL is refused before anything is fetched;
   and stderr that cannot be written is let go, as a panic ended 101 after the file was in place.
+
+## 2026-12-13 — Phase 8 Part F detailed: the laptop's Realtek
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *Part F*,
+[`rtl8411b.md`](reference/rtl8411b.md).
+- **The chip is the one planned** (F.1): `10ec:8168` rev `0x12`, subsystem `1025:1191`, FreeBSD's
+  `Chip rev. 0x5c800000`, Linux's XID `5c8`; an MSI capability, one message, 64-bit, beside MSI-X.
+  Read by the maintainer under FreeBSD on the laptop.
+- **A clean room, the maintainer's call.** Nitrox is MIT; Linux's `r8169` is GPL-2.0-only, and
+  FreeBSD's `re(4)` is Bill Paul's BSD-4-Clause, not BSD-2 as the question first said, whose
+  advertising clause a driver derived from it would carry. "`re(4)` as the source" was chosen on the
+  wrong licence and asked again. An agent read both drivers and wrote the chip's description,
+  `docs/reference/rtl8411b.md`, with no code. The driver is written from it alone, and a fact it
+  lacks is asked of the same process.
+- **The microcontroller program is left out**: 111 words Linux loads, code from a GPL file, against
+  a receive unit confused after the PHY powers down. FreeBSD runs the revision without it; the
+  driver does too, and never powers the PHY down. Deferred, its trigger the fault it fixes.
+- **FreeBSD's bring-up only, the maintainer's call**: no alternatives behind a switch. If the
+  laptop shows a fault, the next build adds Linux's next step, in an order the plan gives, and the
+  maintainer writes a stick for each attempt.
+- **Plain MSI, and Config2 bit 5 set**, which FreeBSD calls MSI enable and Linux reserved: FreeBSD
+  took MSI-X on the laptop, and the kernel has none, so no driver has yet run this chip on MSI. A
+  watch thread once a second covers both drivers' lost doorbells and completions, and says so if
+  it finds work no interrupt announced.
+- **The bring-up is host-tested as a script** over a register trait a fake records, the order's
+  rules held: no gate can boot the chip.
+- **After the review** (#504):
+  - **Matching:** the XID is read under Linux's mask, `0x7cf00000`, which claims `5c8` alone.
+  - **Attach does every step that can fail first.** A reset, the MDIO window or an interrupt refused
+    declines, saying which, before the chip is given a ring.
+  - **The start is FreeBSD's init order**: the mask with the status cleared, then autonegotiation.
+    A bit left set while masked raises no MSI on this chip.
+  - **Interrupts:** the ISR masks as both drivers do, and the DPC reads the status again before and
+    after it unmasks. The watch thread queues the DPC for a bit no interrupt announced.
+  - **FreeBSD's steps the plan had dropped are taken**: A6, jumbo off and the read request. Where it
+    departs is named: no receive checksum, VLAN stripping or timer moderation, and rings above
+    4 GiB allowed, on Linux's evidence.
+  - **F.4's next step is chosen by what the log says.**

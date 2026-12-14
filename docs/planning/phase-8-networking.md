@@ -1042,7 +1042,7 @@ over `std::net`. reqwest and hyper need mio, which knows no Nitrox.
   - from 47445, refused `UnknownIssuer`, its reason matched;
   - **once more in a namespace `libsession::build_namespace` makes**, as a session's is, from
     47443: the page, so a session's `/system/tls` holds the test package's authority.
-- **The release image carries `fetch`** and no authority of ours: no gate fetches from it, and F.3
+- **The release image carries `fetch`** and no authority of ours: no gate fetches from it, and F.4
   fetches a public page from it on the laptop.
 
 Each check is controlled against its mutation:
@@ -1059,17 +1059,197 @@ Each check is controlled against its mutation:
 
 ## Part F — The laptop's Realtek
 
-- **F.1 The chip, read**: `lspci -nn` on the laptop, or the boot log's `pci` line given the
-  revision, confirms `10ec:8168` rev 12. A different chip re-plans this part.
-- **F.2 The driver**: Tier 1, declining where no RTL8168-family function is. No datasheet is
-  public, so Linux's `r8169` (its version-44 path, `rtl_hw_start_8411_2`) and FreeBSD's `re(4)` are
-  the references.
-  - Brought up without the firmware file first, as `re(4)` runs the chip; ASPM off; MSI.
-  - Its 16-byte descriptors, an OWN bit and EOR on the last, host-tested as A.2's are.
-  - The RTL8411B's MAC OCP writes, which Realtek gave Linux against an RX unit confused after the
-    PHY powers down.
-- **F.3 On the laptop**: a lease over its Ethernet, then E.2's client fetching a public page over
-  HTTPS. No gate can hold it.
+**Detailed 2026-12-13**, on `main` at #503's merge (`13879b5a`). The maintainer's calls:
+- **A clean room.** An agent read the two drivers and wrote the chip's description; the driver is
+  written from it alone. Nitrox is MIT, Linux's `r8169` GPL-2.0-only, FreeBSD's `re(4)` Bill Paul's
+  BSD-4-Clause, whose advertising clause a derived driver would carry.
+- **FreeBSD's bring-up only**, the shortest the description gives. If the laptop shows a fault,
+  the next build adds Linux's next step, and the maintainer writes a stick for each attempt. No
+  alternative waits behind a switch, untested.
+
+No kernel ABI changes: a Tier 1 driver behind the `Net` node Part A built.
+
+### F.1 The chip, read
+
+**Done 2026-12-13**, by the maintainer, under FreeBSD on the laptop: `pciconf -lv` and the boot
+log, then `pciconf -lc`.
+- **`10ec:8168` rev `0x12`** at `pci0:2:0:1`, subsystem `1025:1191`, Acer's: the RTL8411B, as
+  planned. FreeBSD's `Chip rev. 0x5c800000` is Linux's XID `5c8`.
+- **An MSI capability at `0x50`**, one message, 64-bit, beside MSI-X. The kernel's MSI serves it.
+  FreeBSD took MSI-X there, so no driver has yet run this chip on plain MSI.
+- FreeBSD turns ASPM off on it, as F.3 does.
+
+### F.2 The chip, described
+
+**[`docs/reference/rtl8411b.md`](../reference/rtl8411b.md)**, the clean room's output, about 1,500
+lines:
+- registers, the indirect windows, descriptors, both drivers' bring-ups and stops, interrupts,
+  ASPM and errata;
+- every fact cited to the file and function it came from, each step one driver lacks marked, and
+  their disagreements tabled;
+- written from Linux v6.12 and FreeBSD `main`.
+
+**It leaves out Linux's 111-word program for the MAC's microcontroller**: code, from a GPL file.
+Linux loads it against a receive unit confused after the PHY powers down; FreeBSD runs this revision
+without it. So the driver goes without it, and never powers the PHY down. A fact the driver needs
+and the description lacks is asked of the same process, never read from the drivers. Its open
+questions (§ 13 and § 14) are F.3's to choose between or F.4's to answer, and an answer the
+laptop gives is written back into it.
+
+### F.3 The driver
+
+**`kernel/src/drivers/rtl8168/`**, Tier 1, shaped as the e1000's: a `Net` node through
+`drivers::net`, its rings behind `Rx` and `Tx`.
+- **Matched by `10ec:8168` and the revision in `0x40`**: XID `0x5c8` alone, read under Linux's
+  table mask, `0x7cf00000`, as `0x5c800000`. FreeBSD's `0x7cc00000` would also claim `5c9` to
+  `5cb`, which nothing describes. Every other chip of the family is declined, saying its XID: the
+  device ID names the whole family, and only this one is described. One NIC.
+- **No access reaches function 0**, the card reader, `10ec:5287`: it is never matched, and its
+  config space and registers are never touched. Only function 1's own registers are written, its
+  PCIe Link Control and Device Control among them. PCIe may tie a multi-function device's ASPM
+  across its functions (§ 13, item 13); FreeBSD clears only its own function's, as this does.
+- **Attach: every step that can fail, first**, in FreeBSD's attach order (§ 5.2, A1 to A12). Nothing
+  here gives the chip a ring, turns its receiver on or unmasks it, so a decline leaves it reset and
+  quiet:
+  1. BAR 2, a memory window of at least `0x100` bytes, mapped, and the config space reached.
+  2. The XID read and claimed, or declined.
+  3. In function 1's PCIe capability: ASPM L0s and L1 and clock power management cleared in Link
+     Control (§ 10); the maximum read request 4096 bytes in Device Control, as FreeBSD sets it with
+     jumbo frames off (§ 5.2, I3).
+  4. Interrupts masked (`0x3C` = 0), the status cleared (`0x3E` = `0xFFFF`).
+  5. **Reset**: `0x37` = `0x10`, waited out for at most 10 ms. One that does not end **declines**,
+     saying so.
+  6. Unlocked (`0x50` = `0xC0`): Config1 bit 0 set and Config5 bits 7 to 1 cleared (A6); jumbo
+     frames off, Config3 bit 2 and Config4 bit 1 cleared (I3). Locked.
+  7. The MAC read from `0x00`–`0x05`, declined if all zeros or a group address.
+  8. **The PHY woken through the legacy MDIO window** (`0x60`, § 3.6.4), as FreeBSD does (A10):
+     - page 0, then register `0x0E` = 0, then clause 22's power-down bit cleared;
+     - each access waited out for at most FreeBSD's 2,000 polls of 25 µs;
+     - one whose busy flag never clears **declines**, saying the PHY did not answer through the
+       window;
+     - it is never powered down.
+  9. Memory for the rings, the node and the state.
+  10. **The interrupt, through `drivers::signal`**, with the mask still 0 and the handler ignoring a
+      card not yet published:
+      - MSI, where offered: unlocked, Config2 bit 5 set, which FreeBSD calls MSI enable, locked;
+      - INTx: the bit cleared, as FreeBSD clears it (A2, § 6.2);
+      - a refusal declines.
+- **Then published, its node registered, and started** in FreeBSD's init order (§ 5.2, I2 to I19):
+  - bus mastering on;
+  - the rings armed: 256 descriptors each, 16 bytes, 256-byte aligned, each with a 2 KiB buffer; a
+    receive descriptor owned by the chip with size 2,048, end-of-ring on each ring's last;
+  - **C+ command `0x0089`, written first**, as FreeBSD says it must be: FreeBSD's `0x00E9` with
+    bits 5 and 6 cleared, so no receive checksum and no VLAN stripping;
+  - unlocked, the station address written, locked;
+  - the ring bases, each high half before its low, receive then transmit;
+  - **the receive-data gate cleared** (`0xF0` bit 19), without which nothing is received;
+  - transmit config `0x03000700`, `0xEC` = 16, an empty multicast filter, receive config
+    `0xFF0A` (our address and broadcasts), interrupt mitigation `0x5100`;
+  - **the receiver and transmitter on** (`0x37` = `0x0C`), after their configuration, as FreeBSD
+    orders it for this family;
+  - **the mask, `0x807F`, with the status cleared** (I14): bits 0 to 6 and 15, FreeBSD's
+    `0xC07F` without the timer's bit 14. A bit left set while the mask was 0 would raise no MSI
+    when unmasked, so none is left. Then the vector committed;
+  - the missed-packet counter (`0x4C`) and the timer interrupt (`0x58`) 0, and the maximum receive
+    size (`0xDA`) 2,048 (I15 to I17);
+  - **autonegotiation, after the unmask** (I19): 10, 100 and 1000 Mbit/s and pause advertised in
+    clause 22, then restarted, so its link change is announced.
+- **Where it departs from FreeBSD's path**:
+  - receive checksum and VLAN stripping off;
+  - no timer moderation of receive, so `0x58` is 0, FreeBSD's value without MSI, and bit 14 is out
+    of the mask;
+  - Config1's driver-loaded bit left alone, as FreeBSD writes it without the unlock it needs;
+  - **rings wherever the allocator puts them**, where FreeBSD keeps them below 4 GiB. The kernel
+    has no allocation below 4 GiB, and Linux gives this chip a 64-bit DMA mask (§ 2). The claim
+    line says where they are.
+- **Left out**, by FreeBSD as well or as offloads and services nothing asks for:
+  - the firmware file, which FreeBSD never loads;
+  - Linux's probe-time 8168G init, its extended-register, PCIe PHY and microcontroller steps;
+  - EEE settings;
+  - checksum and segmentation offload, jumbo frames, statistics, wake-on-LAN;
+  - FreeBSD's once-a-second re-initialisation on a watchdog, as there is no reset path.
+- **Receive**:
+  - a frame's length is the descriptor's less its 4-byte CRC;
+  - a raw length that leaves less than 14 bytes, or more than 1,518, is dropped and its descriptor
+    given back, before any subtraction can underflow;
+  - so is a frame marked in error (bit 21), or without both first- and last-segment bits: the chip
+    takes no frame across descriptors.
+- **Transmit**:
+  - a frame a descriptor, with FS, LS and OWN set last;
+  - the chip pads short frames itself;
+  - **the doorbell is rung again on reclaim while frames are outstanding**, as both drivers ring it
+    for a request the chip can lose.
+- **Interrupts**, as both drivers take them, masked while handled (§ 6.1):
+  - **The ISR** reads status (`0x3E`): all ones, or none of the mask, is no event of ours. It masks
+    the chip (`0x3C` = 0), writes the status back to acknowledge it, keeps the causes and queues the
+    DPC.
+  - **The DPC** reads the PHY status (`0x6C`) on a link change, drains receive and reclaims
+    transmit. It reads status again and handles anything set, then unmasks, then reads status once
+    more. A bit already set when the mask comes back raises no MSI on this chip (§ 6.1), so if one
+    is set it masks again and queues itself.
+  - **A system error** (bit 15) is logged once and dropped from the mask: one that recurs would
+    otherwise interrupt without end.
+- **A watch thread, once a second**:
+  - it reads the link again, reclaims transmit and rings the doorbell;
+  - **it reads the status, and queues the DPC for any bit the mask holds that no interrupt
+    announced**;
+  - both drivers say a completion or a doorbell can be lost on PCIe parts, and FreeBSD polls as
+    often;
+  - two counts are kept and each said once: **no interrupt taken at all**, which is MSI not firing,
+    and **work found between interrupts**, which is an interrupt lost.
+- **Its lines**:
+  - the claim, with the rings' addresses
+    (`rtl8168: 02:00.1 RTL8411B, XID 5c8, <MAC>, rings at <rx> and <tx>, link down`);
+  - the interrupt's (`rtl8168: irq via MSI …`);
+  - each decline's reason, and each link change.
+
+  So the laptop's screen and `log --kernel` show how far it got.
+- **Never stopped**, as the e1000 is not: its rings stay the device's.
+- **Its deferrals**, the microcontroller program, the offloads and a reset path, enter
+  `deferred-decisions.md` with the driver, beside the `TODO` markers `check-deferrals` pairs them
+  with.
+- **Tests, on the host**, as no gate can boot the chip:
+  - the XID's decode: the claimed one; its neighbours (the 8168G, the 8411, the 8168H); each of
+    bits 20 to 23 and 26 to 30 flipped alone, declined; the gap bits 24 and 25 and bit 31, ignored;
+  - the PHY status's decode, and the MDIO window's command words;
+  - the rings over the descriptor format:
+    - a wrap at the end-of-ring bit;
+    - raw lengths 3, 17, 18, 1,522 and 1,523, the first two and the last dropped;
+    - an error frame and a fragment dropped and given back;
+    - a full transmit ring, and the doorbell rung again while frames are outstanding;
+  - **the bring-up as a script**, over a register trait the driver writes through and a fake
+    records:
+    - **each step that can fail, failing in turn**: the reset, the MDIO window, the memory and the
+      interrupt. On each, no ring base, no `0x37` = `0x0C` and no mask is written;
+    - guarded writes only between unlock and lock;
+    - Config2 bit 5 set on MSI and cleared on INTx;
+    - the gate cleared before the receiver and transmitter go on, and they after their
+      configuration;
+    - the status cleared with the unmask, and autonegotiation after it;
+  - **the interrupt path over the same fake**:
+    - the ISR masking and acknowledging;
+    - a bit raised between the acknowledgement and the unmask, which has the DPC queue itself
+      again;
+    - a system error dropped from the mask;
+    - the watch queueing the DPC for a bit no interrupt announced.
+
+### F.4 On the laptop
+
+The maintainer boots the live stick with a cable in. No gate can hold this.
+- The boot log shows the claim, MSI, and the link up.
+- The session's `net` shows a lease on it.
+- `fetch example.com` writes the page.
+
+**If a step fails, the log says which, and that picks the next build's step**, each from the
+description:
+
+| The log says | The next build tries |
+|---|---|
+| it did not come out of reset | Linux's probe-time 8168G init before it: out-of-band mode left, the link-list waits (§ 5.1, step P9) |
+| the PHY did not answer through the MDIO window | the PHY OCP window Linux uses for this family (§ 3.6.3) |
+| no interrupt taken | MSI without Config2 bit 5, as Linux reads the bit (§ 6.2); then INTx |
+| the link never comes up | the PHY's standard soft reset, as Linux makes one at each start (§ 7.2) |
+| the link is up, and nothing is received or sent | in order, one build each: the rings below 4 GiB, if the claim line put one above; Linux's probe-time init (P9); Linux's order, the receiver and transmitter on before their configuration; the PCIe PHY table (§ 9.2); the 8168G common start's extended-register values (§ 9.1) |
 
 ## Part G — Miri at the phase's end
 
@@ -1083,14 +1263,19 @@ triaged.
   patch set outgrowing the crate. smoltcp, as of 0.14.0, does not retransmit by received SACK
   blocks, has no silly-window avoidance, no listen backlog and fixed buffers, and holds TIME-WAIT
   10 s.
-- **MSI-X**: still no consumer, as the e1000e takes MSI.
+- **MSI-X**: still no consumer, as the e1000e takes MSI, and the laptop's Realtek offers MSI too.
+- **The RTL8411B's microcontroller program**, which the clean room leaves out: receive failing on the
+  laptop after a link change or a power state the PHY went through. It comes back to the maintainer,
+  as no clean source of its words is known.
+- **The Realtek's offloads and a reset path**: a measured need for throughput, or a stall or system
+  error on the laptop.
 - **A NIC's own address looped back** (Part D): a program that must reach its machine by the
   address its NIC was leased, as `127/8` is reached.
 
 ### Definition of Done
 
 - **An HTTPS fetch from a userspace program on real hardware, over the laptop's own Ethernet**
-  (F.3).
+  (F.4).
 - **The same fetch in a gate**, against a server on the host, so CI holds everything but the
   laptop's driver (E.3).
 - **`std::net`** holds its test program's checks in a gate (D).
