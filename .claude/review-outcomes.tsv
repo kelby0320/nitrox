@@ -1421,3 +1421,18 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-13	503	f37bc812	8	rules-and-docs	optional	unverified	fixed	1c8bac3c	doc comments on each Run and To variant
 2026-12-13	503	f37bc812	9	rules-and-docs	optional	demonstrated	fixed	1c8bac3c	test-qemu row lists --help, -o's length, -qO, --timeout twice, and host ports 47443-47446
 2026-12-13	503	f37bc812	10	rules-and-docs	optional	unverified	fixed	1c8bac3c	ran: --help --bogus and --help --timeout end 2, as the coreutils' parser does; fetch(1) says so; pinned in both test files
+2026-12-13	504	cd7cb4d9	1	error-paths	worth-fixing	demonstrated	fixed	9dc96ad7	plan read: interrupt installed after the mask; attach now does every fallible step first (reset, MDIO, memory, interrupt) and the script test fails each in turn with no ring base, 0x0C or mask written
+2026-12-13	504	cd7cb4d9	2	logic	worth-fixing	unverified	fixed	9dc96ad7	plan read: status cleared only at the start, autoneg before the rings; now FreeBSD's I14 (mask with status cleared) then autoneg after the unmask, both in the script test
+2026-12-13	504	cd7cb4d9	3	error-paths	worth-fixing	unverified	fixed	9dc96ad7	ISR masks and acks; DPC re-reads status before and after unmasking, re-queues if a bit stayed set (spec 6.1); watch reads 0x3E and queues the DPC; two counts (no interrupt at all vs lost)
+2026-12-13	504	cd7cb4d9	4	logic	worth-fixing	demonstrated	fixed	9dc96ad7	recomputed: 0x7cc00000 claims 5c9-5cb; now Linux's 0x7cf00000, 5c8 alone; tests flip bits 20-23 and 26-30, ignore 24-25 and 31
+2026-12-13	504	cd7cb4d9	5	logic	worth-fixing	unverified	fixed	9dc96ad7	A6, jumbo off, MRRS 4096, 0x4C taken in FreeBSD's order; rings above 4 GiB a named departure on Linux's 64-bit mask (no allocator below 4 GiB), their addresses logged, below-4-GiB the first F.4 step for nothing received
+2026-12-13	504	cd7cb4d9	6	error-paths	worth-fixing	demonstrated	fixed	9dc96ad7	reset and MDIO timeouts each decline saying which; F.4 is now a table keyed by the log line, the PHY OCP window for a PHY the MDIO window cannot reach
+2026-12-13	504	cd7cb4d9	7	rules-and-docs	worth-fixing	demonstrated	fixed	9dc96ad7	C+ 0x0089 stated as FreeBSD's 0x00E9 with bits 5 and 6 cleared, listed among the departures
+2026-12-13	504	cd7cb4d9	8	rules-and-docs	worth-fixing	demonstrated	fixed	9dc96ad7	overview.md's reference/ line names rtl8411b.md
+2026-12-13	504	cd7cb4d9	9	logic+error-paths	optional	demonstrated	fixed	9dc96ad7	raw length outside 18..=1522 dropped before the CRC is taken off; tests 3, 17, 18, 1522, 1523
+2026-12-13	504	cd7cb4d9	10	logic	optional	unverified	fixed	9dc96ad7	a system error is logged once and dropped from the mask; tested over the fake
+2026-12-13	504	cd7cb4d9	11	tests	optional	unverified	fixed	9dc96ad7	mask stated 0x807F; 0x4C, 0x58 and 0xDA after it as FreeBSD I15-I17; the test asserts the status clear at the unmask, not the mask last
+2026-12-13	504	cd7cb4d9	12	error-paths	optional	demonstrated	fixed	9dc96ad7	Config2 bit 5 set on MSI, cleared on INTx, both in the script test
+2026-12-13	504	cd7cb4d9	13	rules-and-docs	optional	demonstrated	fixed	9dc96ad7	rtl8411b.md says the function-0 rule is Nitrox's, given to the agent; function 1's Link Control is not function 0's; F.3 says no access reaches function 0
+2026-12-13	504	cd7cb4d9	14	rules-and-docs	optional	demonstrated	deferred		entries land with the driver beside their TODO markers, as check-deferrals fails an open entry with no marker; F.3 now says so
+2026-12-13	504	cd7cb4d9	15	rules-and-docs	optional	demonstrated	fixed	9dc96ad7	first person gone (section 14 heading); the Status says who settles sections 13 and 14 and that laptop answers are written back; licence rationale points at the decision log
