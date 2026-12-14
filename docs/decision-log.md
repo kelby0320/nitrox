@@ -40690,3 +40690,15 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
   it finds work no interrupt announced.
 - **The bring-up is host-tested as a script** over a register trait a fake records, the order's
   rules held: no gate can boot the chip.
+- **After the review** (#504):
+  - **Matching:** the XID is read under Linux's mask, `0x7cf00000`, which claims `5c8` alone.
+  - **Attach does every step that can fail first.** A reset, the MDIO window or an interrupt refused
+    declines, saying which, before the chip is given a ring.
+  - **The start is FreeBSD's init order**: the mask with the status cleared, then autonegotiation.
+    A bit left set while masked raises no MSI on this chip.
+  - **Interrupts:** the ISR masks as both drivers do, and the DPC reads the status again before and
+    after it unmasks. The watch thread queues the DPC for a bit no interrupt announced.
+  - **FreeBSD's steps the plan had dropped are taken**: A6, jumbo off and the read request. Where it
+    departs is named: no receive checksum, VLAN stripping or timer moderation, and rings above
+    4 GiB allowed, on Linux's evidence.
+  - **F.4's next step is chosen by what the log says.**
