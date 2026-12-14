@@ -28,11 +28,17 @@ pub const FLAGS: [Flag; 6] = [
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The longest `--timeout`, a day: far below where a deadline overflows ureq's clock.
+const MAX_TIMEOUT: u64 = 86_400;
+
 /// What a run asks for.
 #[derive(Debug, PartialEq)]
 pub enum Run {
+    /// `--help`'s text.
     Help,
+    /// `--version`'s.
     Version,
+    /// A fetch.
     Fetch(Asked),
 }
 
@@ -52,7 +58,9 @@ pub struct Asked {
 /// Where the body goes.
 #[derive(Debug, PartialEq)]
 pub enum To {
+    /// stdout.
     Stdout,
+    /// The file `-o` named.
     File(String),
     /// The file the URL names, in the working directory.
     Named,
@@ -101,16 +109,18 @@ pub fn parse(args: &[String]) -> Result<Run, String> {
     }
     let to = match (has("output"), has("remote-name")) {
         (Some(_), Some(_)) => return Err(String::from("-o and -O both name the file")),
+        (Some(""), None) => return Err(String::from("-o needs a FILE, not an empty name")),
         (Some(file), None) => To::File(file.to_string()),
         (None, Some(_)) => To::Named,
         (None, None) => To::Stdout,
     };
     let timeout = match has("timeout").map(|s| (s, s.parse::<u64>())) {
         None => TIMEOUT,
-        Some((_, Ok(n))) if n > 0 => Duration::from_secs(n),
-        Some((s, _)) => return Err(format!("--timeout takes a whole number of seconds above 0, not `{s}`")),
+        Some((_, Ok(n))) if (1..=MAX_TIMEOUT).contains(&n) => Duration::from_secs(n),
+        Some((s, _)) => return Err(format!("--timeout takes whole seconds from 1 to {MAX_TIMEOUT}, not `{s}`")),
     };
     match operands[..] {
+        [""] => Err(String::from("an empty URL")),
         [url] => Ok(Run::Fetch(Asked { url: with_scheme(url), to, quiet: has("quiet").is_some(), timeout })),
         [] => Err(String::from("no URL")),
         _ => Err(String::from("one URL at a time")),
@@ -122,10 +132,15 @@ fn flag(matches: impl Fn(&Flag) -> bool, arg: &str) -> Result<&'static Flag, Str
 }
 
 /// `url`, over HTTPS if it names no scheme: never plain HTTP unasked, which anyone on the path
-/// could force by refusing HTTPS.
+/// could force by refusing HTTPS. A scheme is letters, digits, `+`, `-` and `.` before the first
+/// `://`; one later, in a path or a query, names none.
 fn with_scheme(url: &str) -> String {
+    let named = url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
     match url {
-        _ if url.contains("://") => url.to_string(),
+        _ if named => url.to_string(),
         _ if url.starts_with("//") => format!("https:{url}"),
         _ => format!("https://{url}"),
     }

@@ -16,6 +16,7 @@ const BY_ADDRESS: &str = "https://10.0.2.2:47444/page.txt";
 const UNTRUSTED: &str = "https://https.nitrox.test:47445/page.txt";
 const NO_SCHEME: &str = "https.nitrox.test:47443/page.txt";
 const SILENT: &str = "http://10.0.2.2:47446/";
+const NO_HOST: &str = "http://10.0.2.123/";
 const WRITTEN: &str = "/system/fetched-page";
 
 /// What `service-mgr` hands boot-probe after its log endpoint, as its declaration's `profile` and
@@ -119,21 +120,28 @@ fn named_with_no_scheme(root: Root<'_>, notify: &Handle<Notify, Only>, given: &G
     }
 }
 
-/// **`--timeout`**: from a server that takes the connection and never answers, given up on in
+/// **`--timeout`**, on a server that takes the connection and never answers, and on an address on
+/// the first NIC's network no host holds, whose connection is never made: each given up on in
 /// about the seconds asked.
 fn gives_up_on_silence(fetch: &dyn Fn(&[&str], i32) -> Option<Ran>) -> bool {
-    const WHAT: &[u8] = b"fetch: --timeout 2 gives up on a server that never answers";
-    let started = clock_ns();
-    let ran = fetch(&["fetch", "--timeout", "2", SILENT], 1);
-    let took = clock_ns().saturating_sub(started);
-    match ran {
-        None => words::verdict_line(WHAT, Some(b"not started")),
-        Some(ran) if !ran.ours || !ran.err.windows(9).any(|w| w == b"timed out") => {
-            failed(WHAT, b"it did not end 1, timed out", &ran)
-        }
-        Some(ran) if !(2_000 * MS..8_000 * MS).contains(&took) => failed(WHAT, b"not in 2 to 8 s", &ran),
-        Some(_) => words::verdict_line(WHAT, None),
+    let mut ok = true;
+    for (what, url) in [
+        (&b"fetch: --timeout 2 gives up on a server that never answers"[..], SILENT),
+        (b"fetch: --timeout 2 gives up on a connection never made", NO_HOST),
+    ] {
+        let started = clock_ns();
+        let ran = fetch(&["fetch", "--timeout", "2", url], 1);
+        let took = clock_ns().saturating_sub(started);
+        ok &= match ran {
+            None => words::verdict_line(what, Some(b"not started")),
+            Some(ran) if !ran.ours || !ran.err.windows(9).any(|w| w == b"timed out") => {
+                failed(what, b"it did not end 1, timed out", &ran)
+            }
+            Some(ran) if !(2_000 * MS..8_000 * MS).contains(&took) => failed(what, b"not in 2 to 8 s", &ran),
+            Some(_) => words::verdict_line(what, None),
+        };
     }
+    ok
 }
 
 /// **Over TLS 1.2, with `-o`**: the file read back is the page, and nothing is left beside it.

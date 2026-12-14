@@ -40660,3 +40660,7 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
 - **A body written to a file is said with its length** on stderr, `-q` silencing it; a body on
   stdout says nothing, for pipelines.
 - **A command line `fetch` cannot read ends 2**, as the coreutils' does, pointing at `--help`.
+- After the review: **`--timeout` is at most a day**, as a larger one overflowed ureq's clock and
+  ended in a panic; **a scheme is only what precedes the first `://`**, so a scheme-less URL whose
+  query holds one is still HTTPS's; an empty FILE or URL is refused before anything is fetched;
+  and stderr that cannot be written is let go, as a panic ended 101 after the file was in place.

@@ -13,7 +13,9 @@ fetch [-q] [--timeout SECONDS] -O URL
 `fetch` asks for URL with a `GET` and writes the body it is answered with to stdout, as bytes, or
 to a file. It speaks HTTPS through rustls, TLS 1.3 and 1.2, and plain HTTP. **A URL with no scheme
 is fetched over HTTPS**, never over plain HTTP unless `http://` is written: anyone on the path
-could refuse HTTPS to make a fetch fall back. Redirects are followed, ten at most.
+could refuse HTTPS to make a fetch fall back. A scheme is what comes before the first `://`, if it
+is letters, digits, `+`, `-` and `.`: `example.com/?next=https://x/` names none. Redirects are
+followed, ten at most.
 
 ```
 fetch example.com
@@ -44,8 +46,10 @@ Once FILE is written, `fetch` says how many bytes it holds, on stderr, unless `-
   refused, and nothing fetched.
 - **`-q, --quiet`**: say nothing of a body written whole. A refusal is still said.
 - **`--timeout SECONDS`**: give up on a step that makes no progress for SECONDS, a whole number
-  above 0; 30 unless given.
-- **`--help`**, **`--version`**: say so on stdout, and fetch nothing.
+  from 1 to 86,400, a day; 30 unless given.
+- **`--help`**, **`--version`**: say so on stdout, and fetch nothing. Like every program here,
+  `fetch` answers them only on a command line it can read: beside an unknown flag, or one missing
+  its value, they are refused with it.
 
 Short flags gather, as `-qO`, and `--` ends the flags. A flag that takes a value may also be
 written `--timeout=5`. `-o` and `-O` are curl's: wget's `-O FILE` is `-o FILE` here.

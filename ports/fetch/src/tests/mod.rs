@@ -44,6 +44,12 @@ fn the_arguments_are_flags_and_one_url() {
     assert_eq!(parse(&["x/p"]), fetch("https://x/p", To::Stdout, false, 30), "no scheme is HTTPS");
     assert_eq!(parse(&["x:8443/p"]), fetch("https://x:8443/p", To::Stdout, false, 30));
     assert_eq!(parse(&["//x/p"]), fetch("https://x/p", To::Stdout, false, 30));
+    for later in ["x/login?next=https://y/", "x/web/2020/https://y/", "x:8/p#https://y"] {
+        let url = format!("https://{later}");
+        assert_eq!(parse(&[later]), fetch(&url, To::Stdout, false, 30), "a :// after the host names no scheme");
+    }
+    assert_eq!(parse(&["HTTP://x/"]), fetch("HTTP://x/", To::Stdout, false, 30));
+    assert_eq!(parse(&["svn+ssh://x/"]), fetch("svn+ssh://x/", To::Stdout, false, 30), "ureq refuses it");
     assert_eq!(parse(&["-o", "f", "x"]), fetch("https://x", To::File("f".into()), false, 30));
     assert_eq!(parse(&["--output=f", "x"]), fetch("https://x", To::File("f".into()), false, 30));
     assert_eq!(parse(&["-qO", "--timeout", "5", "x"]), fetch("https://x", To::Named, true, 5));
@@ -52,6 +58,7 @@ fn the_arguments_are_flags_and_one_url() {
     assert_eq!(parse(&["--", "-x"]), fetch("https://-x", To::Stdout, false, 30));
     assert_eq!(parse(&["--help", "x", "y"]), Ok(Run::Help));
     assert_eq!(parse(&["--version"]), Ok(Run::Version));
+    assert_eq!(parse(&["--timeout", "86400", "x"]), fetch("https://x", To::Stdout, false, 86_400));
     for wrong in [
         &[][..],
         &["-o"],
@@ -66,9 +73,29 @@ fn the_arguments_are_flags_and_one_url() {
         &["--timeout", "0", "u"],
         &["--timeout", "-1", "u"],
         &["--timeout", "soon", "u"],
+        &["--timeout", "86401", "u"],
+        &["--timeout", "18446744073709551615", "u"],
+        &["-o", "", "u"],
+        &["--output=", "u"],
+        &[""],
+        &["--help", "--bogus"],
+        &["--help", "--timeout"],
     ] {
         assert!(parse(wrong).is_err(), "{wrong:?}");
     }
+}
+
+/// Each step a fetch takes is held to the timeout, and nothing holds the whole: a host cannot be
+/// made to drop a connection's first packet or leave a name unanswered at will.
+#[test]
+fn every_step_of_a_fetch_is_held_to_its_timeout_and_the_whole_to_none() {
+    let none = trust::read(Path::new("/nowhere"));
+    let timeout = Duration::from_secs(7);
+    let agent = get::agent(&none, timeout);
+    let (config, every) = (agent.config(), Some(timeout));
+    let timeouts = config.timeouts();
+    assert_eq!((timeouts.resolve, timeouts.connect, timeouts.global, timeouts.per_call), (every, every, None, None));
+    assert_eq!((config.timeout_per_read(), config.timeout_per_write()), (every, every));
 }
 
 #[test]

@@ -29,7 +29,7 @@ fn main() -> ExitCode {
         Ok(Run::Version) => return answered(&args::version()),
         Ok(Run::Fetch(asked)) => asked,
         Err(why) => {
-            eprintln!("fetch: {why} (try --help)");
+            say(&format!("{why} (try --help)"));
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -47,12 +47,12 @@ fn main() -> ExitCode {
     }
     let trust = trust::read(std::path::Path::new(AUTHORITIES));
     for refused in &trust.refused {
-        eprintln!("fetch: {refused}");
+        say(refused);
     }
     match get::fetch(&asked.url, file.as_deref(), &trust, asked.timeout) {
         Ok(n) => {
             if let (Some(file), false) = (&file, asked.quiet) {
-                eprintln!("fetch: {n} bytes to {file}");
+                say(&format!("{n} bytes to {file}"));
             }
             ExitCode::SUCCESS
         }
@@ -70,6 +70,13 @@ fn answered(text: &str) -> ExitCode {
 }
 
 fn failed(why: &str) -> ExitCode {
-    eprintln!("fetch: {why}");
+    say(why);
     ExitCode::FAILURE
+}
+
+/// `line` on stderr. One stderr cannot take is let go, as `eprintln!` would panic and end 101,
+/// though a file may already be renamed into place.
+fn say(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "fetch: {line}");
 }

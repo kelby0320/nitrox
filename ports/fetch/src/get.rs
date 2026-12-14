@@ -66,7 +66,7 @@ pub fn fetch_into(url: &str, trust: &Trust, timeout: Duration, out: &mut dyn Wri
 
 /// An agent that gives up on any step making no progress for `timeout`: a name, a connection, a
 /// read or a write. No limit holds the whole fetch, which a large body on a slow link outlasts.
-fn agent(trust: &Trust, timeout: Duration) -> ureq::Agent {
+pub(crate) fn agent(trust: &Trust, timeout: Duration) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .unversioned_rustls_crypto_provider(Arc::new(rustls_graviola::default_provider()))

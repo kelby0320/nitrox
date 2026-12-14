@@ -277,5 +277,6 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   authority as `tls/nitrox-test.pem`. boot-probe runs it in a copy of the root with `/system/tls`
   bound, as a session binds it, and in a namespace `libsession` builds, from the profile server's
   endpoint and `netstack`'s route its declaration's `profile` and `routes` hand it. A fourth port
-  on the host takes a connection and never answers, for `--timeout`.
+  on the host takes a connection and never answers, for `--timeout`, beside an address on the
+  first NIC's network no host holds.
 
