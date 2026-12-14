@@ -1,11 +1,11 @@
 # Nitrox — Architecture Overview
 
-**Status:** Phases 0–7 complete (Phase 7 closed 2026-12-08) — the kernel, capability
+**Status:** Phases 0–8 complete (Phase 8 closed 2026-12-14) — the kernel, capability
 substrate, boot to userspace, the service ecosystem, **a usable windowed desktop**, bare metal,
-USB and Rust's `std` are all built and running. A release image boots to a graphical greeter,
-under QEMU and on the target laptop from its own disk; a login starts a session with a compositor,
-a shared toolkit, and three applications (`nxterm`, `nxfiles`, `nxedit`). The typed shell is
-built through Milestone 5 and the display arm through Milestone 15.
+USB, Rust's `std` and networking are all built and running. A release image boots to a graphical
+greeter, under QEMU and on the target laptop from its own disk; a login starts a session with a
+compositor, a shared toolkit, and three applications (`nxterm`, `nxfiles`, `nxedit`). The typed
+shell is built through Milestone 5 and the display arm through Milestone 15.
 
 The sections below describing the display server, compositor and windowing **are no longer
 forward-looking** — an earlier version of this line said they were, and it stayed that way for
@@ -27,8 +27,12 @@ built the [device manager](device-manager.md). The work before Phase 7 came afte
 
 **Phase 7 — the portable runtime — is complete** (2026-12-08): programs that use Rust's `std`, ours,
 run on Nitrox, built from their published source; ripgrep is `/bin/rg`, and the shell pipes their
-bytes to and from its typed stages. See [`toolchain.md`](toolchain.md). Networking is next
-([`phase-8-networking.md`](../planning/phase-8-networking.md)).
+bytes to and from its typed stages. See [`toolchain.md`](toolchain.md).
+
+**Phase 8 — networking — is complete** (2026-12-14): a Nitrox program fetches a page over HTTPS,
+under QEMU on the e1000e and on the laptop on its Realtek, through `netstack`, a userspace server
+on smoltcp, sockets that are capabilities, and `std::net`. See [`networking.md`](networking.md).
+The browser is next ([`phase-9-browser.md`](../planning/phase-9-browser.md)).
 
 **Re-checked 2026-09-10: the Status line, the division-of-the-system diagram, the runtime-library
 list, and the phase pointers.** Named rather than left as an unqualified "Verified", because an
@@ -258,7 +262,7 @@ crate is built:
 
 There is deliberately **no `librt` / green-thread crate.** A Go-style fiber scheduler was considered and rejected: it adds no concurrency the `async` executor doesn't already provide (both multiplex over `sys_wait`), only a blocking-style syntax, while introducing a second non-standard concurrency runtime that fights a future `std` the same way `async` does (`thread_local!`, `std::sync`) with no upside — and Rust itself removed green threads pre-1.0 for these reasons. See the decision log (2026-07-13).
 
-Our `std` provides `std::fs`, `std::thread`, `std::process` and the rest over the native handle-based interface, so programs from the broader Rust ecosystem build for Nitrox ([toolchain.md](toolchain.md)); `std::net` answers `Unsupported` until [Phase 8](../planning/phase-8-networking.md). It is built **on top of** these libraries, not as a separate reimplementation: only std's per-OS platform layer (`std::sys`) is written for Nitrox, and it forwards to the native stack. The libraries sort by how they relate to that port — some **feed the pal** (survive *below* std: libkern's syscall floor, libheap's allocator engine, libos's wait/notification plumbing), and some **provide what std never will** (survive *beside* std: libos's async runtime, libstream's typed I/O, librsproto). A crate that does neither — that std simply supersedes — is a stopgap and is not built as a durable library (this is why there is no standalone sync-wrapper crate: that role is `std::io`). Beyond the POSIX-semantics mismatch (ambient authority, synchronous I/O, signals), the port's main structural task is that `std` wants to *own* the process singletons — the global allocator, the entry point, the panic runtime, and TLS — which the native libraries also provide; the libraries are therefore built so those singletons are **swappable engines `std::sys` can adopt** rather than hard-wired statics (e.g. libheap's engine/registration split). The panic strategy stays `panic = "abort"` across the port.
+Our `std` provides `std::fs`, `std::thread`, `std::process` and the rest over the native handle-based interface, so programs from the broader Rust ecosystem build for Nitrox ([toolchain.md](toolchain.md)); `std::net` is over `netstack`'s sockets ([networking.md](networking.md)). It is built **on top of** these libraries, not as a separate reimplementation: only std's per-OS platform layer (`std::sys`) is written for Nitrox, and it forwards to the native stack. The libraries sort by how they relate to that port — some **feed the pal** (survive *below* std: libkern's syscall floor, libheap's allocator engine, libos's wait/notification plumbing), and some **provide what std never will** (survive *beside* std: libos's async runtime, libstream's typed I/O, librsproto). A crate that does neither — that std simply supersedes — is a stopgap and is not built as a durable library (this is why there is no standalone sync-wrapper crate: that role is `std::io`). Beyond the POSIX-semantics mismatch (ambient authority, synchronous I/O, signals), the port's main structural task is that `std` wants to *own* the process singletons — the global allocator, the entry point, the panic runtime, and TLS — which the native libraries also provide; the libraries are therefore built so those singletons are **swappable engines `std::sys` can adopt** rather than hard-wired statics (e.g. libheap's engine/registration split). The panic strategy stays `panic = "abort"` across the port.
 
 See: [libos](libos.md), [libheap](libheap.md). (`libstream` and `librsproto` do not yet have
 their own architecture docs; `librsproto`'s contracts are the `rsproto-*` specs.)

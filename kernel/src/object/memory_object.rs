@@ -227,6 +227,10 @@ mod tests {
     /// **An object made on a frame freed dirty reads zero.** Its frame is checked to be that one,
     /// as every test shares the buddy: a test that took it first sends this one round again.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "under Miri a frame is a zeroed host allocation, and an address comes back only by chance"
+    )]
     fn an_object_on_a_frame_freed_dirty_reads_zero() {
         use crate::mm::frame::Frame;
         init_global_heap();

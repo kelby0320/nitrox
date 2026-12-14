@@ -40778,3 +40778,45 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
   The answers are written back into `rtl8411b.md` § 13.
 - **What the run did not try**: the PHY powering down, which the driver never does, and which is the
   microcontroller program's trigger; a link pulled and put back; and throughput.
+
+## 2026-12-14 — Phase 8 Part G: Miri at the phase's end
+
+**Part G is done**: what Miri reports at Phase 8's end is triaged
+([`phase-8-networking.md`](planning/phase-8-networking.md) § Part G), on `phase-8/g-miri` from
+`main` at #505's merge, `84ff063e`.
+
+- **The kernel and all thirty-four of the job's userspace targets** ran under Stacked Borrows, and
+  the whole kernel under Tree Borrows as well, where the phase's `unsafe` is. **No undefined
+  behaviour in either model**: 3,736 tests pass, and the 24 ignored are Phase 7's.
+- **CI's nightly kernel job failed once in the phase, on a test's own assumption**: that an object
+  made after a frame is freed may take that frame, which under Miri happens only when Miri chooses
+  to reuse the address, and that frame is zeroed by the host whether or not it does. With reuse off
+  the test fails every time. It is ignored under Miri, with that reason, and still runs on the host.
+- **The kernel's integer-to-pointer casts are at 41 sites, as at Phase 7's end.** The one line the
+  phase wrote among them is `Mmio`'s cast, made generic over a register's width. The NIC drivers'
+  context casts carry a slot, never followed, and no host test reaches them.
+- **The phase's `unsafe` that a host test reaches ran under both models**: `Mmio`'s byte and
+  halfword accesses under the Realtek driver's tests, their rings' release and `KBox::try_new_with`.
+  The rest runs only on the target.
+
+## 2026-12-14 — Phase 8 complete: the Definition of Done checked
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § Definition of Done, checked on
+`phase-8/g-miri`, whose code is `main`'s at #505's merge (`84ff063e`) but for one test ignored under
+Miri (§ Checked 2026-12-14): all met.
+
+- **An HTTPS fetch from a userspace program on the laptop, over its own Ethernet**: F.4, by the
+  maintainer's hand, with the RTL8411B driver the clean room's description alone was written from.
+- **The same fetch in a gate**: `test-qemu`'s boot-probe runs `fetch` against xtask's servers on the
+  host, over TLS 1.3 and 1.2, and is refused what it must refuse.
+- **`std::net`**: `test-qemu`'s boot-probe runs `std-net` to its `0`, every line matched.
+- **Miri**: triaged, the entry above.
+
+**Phase 8 — networking — is complete**: seven parts, A–G. A Nitrox program fetches a page over
+HTTPS, under QEMU on the e1000e and on the laptop on its Realtek, through `netstack`, a userspace
+server on smoltcp with our fixes, sockets that are capabilities, `std::net`, and rustls on graviola.
+Left for later, as decided: virtio-net, a TCP engine of our own, MSI-X, the Realtek's
+microcontroller program, offloads and reset path, and a NIC's own address looped back, each with
+its triggers; wireless, IPv6 beyond what the stack gives, a firewall, NAT and HTTP/2 are not in the
+phase. The docs that still spoke of networking as to come now describe it as built: the overview,
+the README and the root `CLAUDE.md`. Phase 9, the browser, is next.
