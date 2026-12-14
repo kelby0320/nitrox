@@ -40742,9 +40742,20 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
   - **The DPC makes at most four rounds**, a bit set at the unmask its next. A chip still busy after
     them stays masked, its causes owed, and wakes the watch thread, which queues the DPC from a
     thread.
-  - **The tests grew to 29 in the driver**: the rounds, a card's drain, each start value and attach
-    step, the reset at its bound, a second frame, and every constant against the description's
-    literal. 57 mutations, each failing a test.
+  - **The tests grew to 30 in the driver**:
+    - the rounds, a card's drain, and `handle` on a card;
+    - each start value and attach step, and the reset at its bound;
+    - a second frame;
+    - every constant against the description's literal.
+
+    60 mutations, each failing a test.
+  - **Two lessons from the tests themselves:**
+    - **A ring's memory is a `Programmed` buffer**, kept for good. The test rings had come to hold a
+      third of the host tests' 16 MiB heap, and other tests' allocations failed at random. Each test
+      ring now gives its memory back when dropped.
+    - **`handle` printed a link change**, and a print reaches the serial port's real I/O on the
+      host: the test of it crashed the suite. `handle` now returns what is worth saying, and the
+      DPC says it.
 
 ## 2026-12-14 — Phase 8 Part F.4: an HTTPS fetch over the laptop's own Ethernet
 

@@ -137,6 +137,18 @@ impl Rx for RxRing {
     }
 }
 
+#[cfg(test)]
+impl RxRing {
+    /// Its memory freed when it drops, as a host test's chip writes it no more.
+    pub fn release(&mut self) {
+        // SAFETY: a host test's rings have no device behind them, and nothing writes them once the
+        // test that made them is done.
+        let stopped = unsafe { crate::mm::dma::Quiesced::assume() };
+        self.descs.release(&stopped);
+        self.bufs.release(&stopped);
+    }
+}
+
 /// **The transmit ring.** Frames are placed at `tail`; the chip sends them in order, and those from
 /// `clean` on are not yet given back. One descriptor stays free, as FreeBSD keeps one.
 pub struct TxRing {
@@ -159,6 +171,15 @@ impl TxRing {
     #[cfg(test)]
     pub fn memory(&self) -> (&DmaBuffer, &DmaBuffer) {
         (&self.descs, &self.bufs)
+    }
+
+    /// Its memory freed when it drops, as a host test's chip writes it no more.
+    #[cfg(test)]
+    pub fn release(&mut self) {
+        // SAFETY: as `RxRing::release`'s.
+        let stopped = unsafe { crate::mm::dma::Quiesced::assume() };
+        self.descs.release(&stopped);
+        self.bufs.release(&stopped);
     }
 
     fn doorbell(&self) {

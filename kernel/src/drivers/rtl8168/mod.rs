@@ -229,33 +229,58 @@ extern "C" fn isr<const SLOT: usize>() {
 fn on_dpc(ctx: *mut ()) {
     let Some(card) = CARDS.get(ctx as usize).and_then(Published::get) else { return };
     let first = card.causes.swap(0, Ordering::AcqRel) as u16 | irq::acknowledged(&card.regs, card.mask());
-    if let irq::Rounds::Busy(owed) = irq::rounds(&card.regs, &card.mask, first, |causes| handle(card, causes)) {
+    let mut said = Said::default();
+    let ended = irq::rounds(&card.regs, &card.mask, first, |causes| said.and(handle(card, causes)));
+    said.say();
+    if let irq::Rounds::Busy(owed) = ended {
         card.causes.fetch_or(owed as u32, Ordering::AcqRel);
         crate::sched::signal_interrupt(&card.wake);
     }
 }
 
-/// What one round's causes ask of the card.
-fn handle(card: &Card, causes: u16) {
-    if causes & irq::SYSTEM_ERROR != 0 && !card.said_system_error.swap(true, Ordering::Relaxed) {
-        // TODO(rtl8168-reset): FreeBSD reinitialises the chip here; nothing stops it.
-        crate::kprintln!("rtl8168: a system error; it is no longer asked to interrupt for one");
+/// What rounds found worth saying: the PHY status a link change left, and a first system error.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct Said {
+    link: Option<u8>,
+    system_error: bool,
+}
+
+impl Said {
+    fn and(&mut self, later: Said) {
+        self.link = later.link.or(self.link);
+        self.system_error |= later.system_error;
     }
+
+    /// Said here, in the DPC, and never in `handle`, which host tests drive: a print there reaches
+    /// the serial port once a test has set it up.
+    fn say(self) {
+        if self.system_error {
+            // TODO(rtl8168-reset): FreeBSD reinitialises the chip on one; nothing stops it.
+            crate::kprintln!("rtl8168: a system error; it is no longer asked to interrupt for one");
+        }
+        match self.link.map(chip::link) {
+            Some((true, full, mbps)) => {
+                crate::kprintln!("rtl8168: link up, {mbps} Mbit/s{}", if full { " full duplex" } else { "" })
+            }
+            Some((false, ..)) => crate::kprintln!("rtl8168: link down"),
+            None => {}
+        }
+    }
+}
+
+/// What one round's causes ask of the card, and what is worth saying of it.
+fn handle(card: &Card, causes: u16) -> Said {
+    let system_error = causes & irq::SYSTEM_ERROR != 0 && !card.said_system_error.swap(true, Ordering::Relaxed);
     let (link, rx, tx) = irq::work(causes);
+    let mut changed = None;
     if link {
         let mut status = 0;
         net::link(&card.nic, || {
             status = card.regs.read8(PHY_STATUS);
             chip::link(status)
         });
-        // Said outside the NIC's lock, a leaf the console's must not be taken under.
         if card.phy_status.swap(status as u32, Ordering::Relaxed) != status as u32 {
-            match chip::link(status) {
-                (true, full, mbps) => {
-                    crate::kprintln!("rtl8168: link up, {mbps} Mbit/s{}", if full { " full duplex" } else { "" })
-                }
-                (false, ..) => crate::kprintln!("rtl8168: link down"),
-            }
+            changed = Some(status);
         }
     }
     if rx {
@@ -264,6 +289,7 @@ fn handle(card: &Card, causes: u16) {
     if tx {
         net::on_tx(&card.nic);
     }
+    Said { link: changed, system_error }
 }
 
 /// **The watch**, the card's thread: it queues the DPC whenever a busy DPC wakes it, and once a

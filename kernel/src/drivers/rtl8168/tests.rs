@@ -6,6 +6,7 @@ use super::chip::*;
 use super::ring::*;
 use super::*;
 use crate::drivers::net::{Rx, Tx};
+use crate::mm::PAGE_SIZE;
 use crate::mm::test_support::init_global_heap;
 
 const MAC: [u8; 6] = [0xd8, 0xc4, 0x97, 0x12, 0x34, 0x56];
@@ -413,6 +414,45 @@ fn the_watch_names_work_no_interrupt_announced() {
 
 // --- The rings, over the descriptor format (§ 4). ---
 
+/// **A test's ring, its memory freed when the test is done with it**: a `Programmed` buffer is
+/// otherwise kept for good, as a device's may be, and every test's would drain the host's heap.
+struct Kept<T: Release>(T);
+
+trait Release {
+    fn release(&mut self);
+}
+
+impl Release for RxRing {
+    fn release(&mut self) {
+        RxRing::release(self)
+    }
+}
+
+impl Release for TxRing {
+    fn release(&mut self) {
+        TxRing::release(self)
+    }
+}
+
+impl<T: Release> Drop for Kept<T> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+impl<T: Release> core::ops::Deref for Kept<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Release> core::ops::DerefMut for Kept<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
 /// The chip writing a received frame of `raw` bytes, CRC included, into descriptor `i`.
 fn arrive(ring: &RxRing, i: usize, raw: u32, flags: u32, fill: u8) {
     let (descs, bufs) = ring.memory();
@@ -438,7 +478,7 @@ fn a_receive_ring_is_armed_the_chips_with_the_end_marked() {
     init_global_heap();
     let mem = Memory::receive().unwrap();
     let at = mem.at();
-    let ring = RxRing::given(mem);
+    let ring = Kept(RxRing::given(mem));
     let (descs, bufs) = ring.memory();
     assert_eq!(descs.phys().as_u64(), at);
     for i in [0, 1, RING_LEN - 1] {
@@ -452,7 +492,7 @@ fn a_receive_ring_is_armed_the_chips_with_the_end_marked() {
 #[test]
 fn bad_frames_are_given_back_and_a_good_one_taken_across_the_wrap() {
     init_global_heap();
-    let mut ring = RxRing::given(Memory::receive().unwrap());
+    let mut ring = Kept(RxRing::given(Memory::receive().unwrap()));
     for i in 0..RING_LEN - 1 {
         arrive(&ring, i, 64, WHOLE, 1);
         assert_eq!(ring.next_len(), Some(60));
@@ -480,7 +520,7 @@ fn doorbell_regs() -> Mmio<'static> {
 fn a_frame_is_placed_whole_and_the_doorbell_rung() {
     init_global_heap();
     let regs = doorbell_regs();
-    let mut ring = TxRing::given(regs, Memory::transmit().unwrap());
+    let mut ring = Kept(TxRing::given(regs, Memory::transmit().unwrap()));
     assert!(ring.place(&[9u8; 42]));
     let (descs, bufs) = ring.memory();
     assert_eq!(descs.read::<u32>(0), (1 << 31) | WHOLE | 42, "owned, first and last, its length");
@@ -493,7 +533,7 @@ fn a_frame_is_placed_whole_and_the_doorbell_rung() {
 #[test]
 fn frames_placed_in_turn_each_go_in_their_own_buffer() {
     init_global_heap();
-    let mut ring = TxRing::given(doorbell_regs(), Memory::transmit().unwrap());
+    let mut ring = Kept(TxRing::given(doorbell_regs(), Memory::transmit().unwrap()));
     ring.memory().0.write::<u32>(16 + 4, 0xDEAD_BEEF);
     assert!(ring.place(&[1u8; 42]) && ring.place(&[2u8; 50]));
     let (descs, bufs) = ring.memory();
@@ -511,10 +551,10 @@ fn frames_placed_in_turn_each_go_in_their_own_buffer() {
 #[test]
 fn a_transmit_ring_is_made_with_its_end_marked_and_a_given_back_descriptor_clean() {
     init_global_heap();
-    let ring = TxRing::given(doorbell_regs(), Memory::transmit().unwrap());
+    let ring = Kept(TxRing::given(doorbell_regs(), Memory::transmit().unwrap()));
     let (descs, _) = ring.memory();
     assert_eq!((descs.read::<u32>((RING_LEN - 1) * 16), descs.read::<u32>(0)), (1 << 30, 0), "the end, unowned");
-    let mut rx = RxRing::given(Memory::receive().unwrap());
+    let mut rx = Kept(RxRing::given(Memory::receive().unwrap()));
     arrive(&rx, 0, 64, WHOLE, 5);
     rx.memory().0.write::<u32>(4, 0x0001_0000 | 0x1234);
     assert_eq!(rx.next_len(), Some(60));
@@ -531,7 +571,7 @@ fn a_received_lengths_status_bits_are_not_its_length() {
 fn a_full_transmit_ring_keeps_one_free_and_reclaim_rings_again_while_any_is_out() {
     init_global_heap();
     let regs = doorbell_regs();
-    let mut ring = TxRing::given(regs, Memory::transmit().unwrap());
+    let mut ring = Kept(TxRing::given(regs, Memory::transmit().unwrap()));
     for _ in 0..RING_LEN - 1 {
         assert!(ring.place(&[0u8; 60]));
     }
@@ -615,20 +655,13 @@ fn each_cause_asks_its_own_work() {
     assert_eq!(irq::work(irq::SYSTEM_ERROR), (false, false, false));
 }
 
-/// **The review's probe, kept**: a card whose status sets again at once, its DPC drained. It must
-/// give the CPU back, owe what it could not finish, and wake its watch, rather than queue itself into
-/// the same drain for good.
-#[test]
-fn a_card_whose_status_keeps_setting_gives_the_drain_back() {
-    init_global_heap();
-    let regs = doorbell_regs();
-    regs.write16(ISR, irq::RX_OK);
+/// A card over `regs`, its rings fresh, published nowhere.
+fn card_over(regs: Mmio<'static>) -> Card {
     let rx = RxRing::given(Memory::receive().unwrap());
     let tx = TxRing::given(regs, Memory::transmit().unwrap());
-    let nic = IrqSpinLock::new(LockRank::Leaf, Nic::new(rx, tx, State::new(MAC, false, false, 0)));
-    let card = KBox::try_new(Card {
+    Card {
         regs,
-        nic,
+        nic: IrqSpinLock::new(LockRank::Leaf, Nic::new(rx, tx, State::new(MAC, false, false, 0))),
         causes: AtomicU32::new(0),
         mask: mask(),
         interrupts: AtomicU32::new(0),
@@ -638,8 +671,48 @@ fn a_card_whose_status_keeps_setting_gives_the_drain_back() {
         said_lost: AtomicBool::new(false),
         dpc: Dpc::new(on_dpc, core::ptr::null_mut()),
         wake: Ref::new(InterruptObject::try_new().unwrap()),
-    });
-    assert!(CARDS[0].publish(card.ok().unwrap()).is_ok());
+    }
+}
+
+/// **What a round's causes ask, done on a card**: the link read and kept, a read parked before a
+/// frame came served it, and the doorbell rung for a frame still out.
+#[test]
+fn a_rounds_causes_are_handled_on_the_card() {
+    init_global_heap();
+    let _exclusive = crate::dpc::exclusive();
+    let regs = doorbell_regs();
+    let card = card_over(regs);
+    regs.write8(PHY_STATUS, 0b0001_0011);
+    assert_eq!(handle(&card, irq::LINK), Said { link: Some(0b0001_0011), system_error: false }, "a change said");
+    assert_eq!(handle(&card, irq::LINK).link, None, "the same link said once");
+    let first = handle(&card, irq::SYSTEM_ERROR);
+    assert_eq!((first.system_error, handle(&card, irq::SYSTEM_ERROR).system_error), (true, false));
+    let read = || (Ref::new(MemoryObject::try_new(PAGE_SIZE).unwrap()), Ref::new(PendingOperation::try_new().unwrap()));
+    let (state, parked) = (read(), read());
+    net::read(&card.nic, &state.0, &state.1, 0, PAGE_SIZE as u64).unwrap();
+    net::read(&card.nic, &parked.0, &parked.1, 0, PAGE_SIZE as u64).unwrap();
+    assert!(crate::sched::pending_op_is_signaled(&state.1) && !crate::sched::pending_op_is_signaled(&parked.1));
+    arrive(card.nic.lock().reader.ring.rx_mut(), 0, 64, WHOLE, 9);
+    handle(&card, irq::RX_OK);
+    assert!(crate::sched::pending_op_is_signaled(&parked.1), "the parked read served the frame");
+    assert!(card.nic.lock().tx.place(&[0u8; 60]));
+    regs.write8(TX_POLL, 0);
+    handle(&card, irq::TX_OK);
+    assert_eq!(regs.read8(TX_POLL), POLL_NORMAL, "rung again for the frame still out");
+    let mut nic = card.nic.lock();
+    nic.tx.release();
+    nic.reader.ring.rx_mut().release();
+}
+
+/// **The review's probe, kept**: a card whose status sets again at once, its DPC drained. It must
+/// give the CPU back, owe what it could not finish, and wake its watch, rather than queue itself into
+/// the same drain for good.
+#[test]
+fn a_card_whose_status_keeps_setting_gives_the_drain_back() {
+    init_global_heap();
+    let regs = doorbell_regs();
+    regs.write16(ISR, irq::RX_OK);
+    assert!(CARDS[0].publish(KBox::try_new(card_over(regs)).ok().unwrap()).is_ok());
     let card = CARDS[0].get().unwrap();
     crate::dpc::enqueue(&card.dpc);
     let drained = std::sync::Arc::new(AtomicBool::new(false));

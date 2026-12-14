@@ -70,6 +70,14 @@ pub struct Stream<R> {
     owed: bool,
 }
 
+#[cfg(test)]
+impl<R> Stream<R> {
+    /// Its receive ring, for a driver's test to write what the device would.
+    pub fn rx_mut(&mut self) -> &mut R {
+        &mut self.rx
+    }
+}
+
 impl<R: Rx> Stream<R> {
     /// A stream whose first read is owed the state.
     pub const fn new(rx: R, state: State) -> Stream<R> {
