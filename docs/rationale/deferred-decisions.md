@@ -519,8 +519,24 @@ polls `EECD.AUTO_RD` for the 82574 first. QEMU loads at once, so no gate can tel
 and the driver reads at once: a real part could be declined, as holding no MAC address, or publish
 one half-loaded. Trigger: an Intel NIC on real hardware.
 
-**Descriptors are handed over in x86_64's order — `TODO(dma-ordering)`.** The e1000's rings, and
-AHCI's command issue, order their memory writes before a doorbell, and a done bit's read before
+**The RTL8411B goes without Linux's microcontroller program — `TODO(rtl8168-mcu-program)`.** Linux
+loads 111 words into the MAC's microcontroller for this chip, against a receive unit confused after
+the PHY powers down. The clean room's description leaves the words out, as they are code from a GPL
+file (decision log, 2026-12-13), and FreeBSD runs the revision without them. The driver never powers
+the PHY down. Trigger: receive failing on the laptop after a link change or a power state the PHY
+went through; then the maintainer decides, as no clean source of the words is known.
+
+**The RTL8411B's offloads — `TODO(rtl8168-offloads)`.** Receive checksum, VLAN stripping,
+transmit checksum and segmentation, and FreeBSD's timer moderation of receive are left off. The
+description gives their bits (§ 3.5, § 4, § 6.4). Trigger: a measured need for throughput on the
+laptop.
+
+**The RTL8411B has no reset path — `TODO(rtl8168-reset)`.** FreeBSD reinitialises the chip on a
+system error and on a transmit watchdog; the driver logs a system error once, drops it from the
+mask, and never stops the chip. Trigger: a stall or a system error seen on the laptop.
+
+**Descriptors are handed over in x86_64's order — `TODO(dma-ordering)`.** The e1000's rings, the
+RTL8411B's, and AHCI's command issue, order their memory writes before a doorbell, and a done bit's read before
 what follows it, by x86_64's total store order alone. xHCI's rings fence theirs, but a CPU's fence
 orders what other CPUs see, not the device. A weak-memory target needs an architecture barrier at
 each handover. Trigger: the aarch64 port.

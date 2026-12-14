@@ -40702,3 +40702,33 @@ took `--help` for a bad URL and said its usage line on stderr, ending 1.
     departs is named: no receive checksum, VLAN stripping or timer moderation, and rings above
     4 GiB allowed, on Linux's evidence.
   - **F.4's next step is chosen by what the log says.**
+
+## 2026-12-13 — Phase 8 Part F.3 built: the RTL8411B's driver
+
+[`phase-8-networking.md`](planning/phase-8-networking.md) § *F.3*,
+[`drivers-and-irps.md`](architecture/drivers-and-irps.md) § *A NIC*.
+- **`kernel/src/drivers/rtl8168/`, written from `docs/reference/rtl8411b.md` alone**, as the clean
+  room requires: no line of it came from reading Linux's or FreeBSD's driver.
+  - It claims `10ec:8168` of XID `5c8`, and declines any other revision, logging its XID.
+  - Attach does every step that can fail first: the reset, the MAC, the PHY through the MDIO window,
+    the rings' memory, the interrupt, the card. The start follows, in FreeBSD's init order.
+- **Interrupts**: MSI, masked while handled, the status read again after the unmask, a system error
+  dropped from the mask after its first. A watch thread queues the DPC once a second and says once
+  what it finds no interrupt announced.
+- **`Mmio` gained byte and halfword accesses**, through one generic read and one write, so its
+  `unsafe` count is unchanged. A dword write over the chip's 16-bit mask would have written the
+  status beside it.
+- **The PCI layer gained link power saving off and the largest read request.** `signal::install`
+  now takes `Option<&Config>`.
+- **Host-tested**, each rule controlled against its mutation, 25 of them:
+  - the revision;
+  - the bring-up's order, recorded by a fake chip;
+  - every step that can fail, refused in turn;
+  - the interrupt path and the watch;
+  - the rings.
+
+  One control first passed for nothing: the wake's power-down write was hidden by autonegotiation's
+  later write to the same register. The test now checks the wake's own write.
+- **Deferred, each with its marker**: the microcontroller program (`rtl8168-mcu-program`), the
+  offloads (`rtl8168-offloads`), and a reset path (`rtl8168-reset`).
+- `check-unsafe` lists files through git, so a new module's `unsafe` is counted once it is tracked.

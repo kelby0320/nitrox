@@ -537,7 +537,8 @@ Its VA comes from a cursor over the window, and from ranges given back:
 - **Device mappings** (`map_mmio`, `map_device`) are permanent: their VA
   is never given back. `unmap_device` clears one and shoots it down.
   `map_mmio` returns an **`Mmio`** (`mm/mmio.rs`), a window of registers:
-  each `read32` and `write32` is an aligned dword held to it, and `sub`
+  each read and write, a byte, a halfword or a dword at the register's own
+  width, is naturally aligned and held to it, and `sub`
   checks a window inside it as it is made, so an offset a device supplies
   is held to its window once, at bring-up.
 - **An `MmioWindow`** is one page repointed at device frames in turn (the

@@ -371,7 +371,8 @@ also names its capabilities (`caps msi64 msix pcie +1`: MSI's form, MSI-X, PCI E
 count of the rest), from the same capability walk `find_capability` uses.
 
 **A Tier 1 driver's registers are an `Mmio`** (`mm/mmio.rs`), mapped by `kvmap::map_mmio`
-for good: each access an aligned dword held to the window. Its windows inside the BAR are made
+for good: each access a byte, a halfword or a dword, at the register's own width, naturally aligned
+and held to the window. Its windows inside the BAR are made
 once, at bring-up, from what the device says: the xHCI's operational, runtime and doorbell
 registers from CAPLENGTH, RTSOFF and DBOFF, held to MaxPorts and MaxSlots; AHCI's ports, each
 held to the ABAR; PCI's configuration space, 4 KiB.
@@ -605,11 +606,35 @@ step that can fail comes first, the interrupt's install among them, and the card
 allocated before the rings are made (`KBox::try_new_with`). Bus mastering is turned on only as
 receive and transmit are.
 
+*(Phase 8 Part F, 2026-12-13.)* The **rtl8168** driver takes the laptop's Realtek RTL8411B,
+`10ec:8168` of XID `5c8` alone, and publishes it as the e1000 publishes its NICs. It is written from
+[`rtl8411b.md`](../reference/rtl8411b.md), a clean room's description of the chip, and no gate can
+boot it, as QEMU emulates no chip of its family.
+- **Bring-up is in two halves, as FreeBSD brings up this revision** (`drivers/rtl8168/bringup.rs`):
+  - **attach**, every step that can fail, any of which declines saying which: the revision, the
+    link's power saving off, the reset, the MAC, and the PHY woken through the MDIO window;
+  - **then** the rings, the interrupt and the card;
+  - **then the start**: the receiver and transmitter on after their configuration, the mask with
+    the status cleared, and autonegotiation last.
+
+  It runs over a `Chip` trait and a `Host` trait, so a host test records every write and refuses
+  each step in turn.
+- **Its rings** are 256 descriptors of 16 bytes, each with a 2 KiB buffer.
+  - Ownership is a bit the chip clears, not a register.
+  - A received length carries the CRC and is bounded before it comes off.
+  - The doorbell is rung again on reclaim while frames are outstanding, as the chip can lose one.
+- **Interrupts**: MSI, with the chip masked while one is handled.
+  - The ISR masks and acknowledges.
+  - The DPC handles what is set round after round, unmasks, and reads the status once more: a bit
+    already set at the unmask raises no MSI on this chip.
+  - A watch thread queues the DPC once a second, and says once if it finds work no interrupt
+    announced, telling MSI never firing from an interrupt lost.
+
 ## Module tiers
 
 | Tier | Where | Examples | Phase 2 |
 |---|---|---|---|
-| **Tier 1** | compiled into the kernel ELF, gated by Cargo features | `pci` (always on), `ahci`, `gpt` (always on), `e1000`, `nvme` (later) | **yes** |
+| **Tier 1** | compiled into the kernel ELF, gated by Cargo features | `pci` (always on), `ahci`, `gpt` (always on), `e1000`, `rtl8168`, `nvme` (later) | **yes** |
 | **Tier 2** | loaded at runtime by a userspace driver manager (`SysCaps::LOAD_MODULE`) | a driver not every image should carry (Wi-Fi is the likely first), debug tools | **deferred** |
 
 **Rule:** a driver every image needs is Tier 1, whether its devices are there at boot or arrive

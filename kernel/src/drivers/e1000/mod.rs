@@ -122,7 +122,7 @@ pub fn init(function: &DeviceNode) -> Outcome {
         return declined("no memory for its node");
     };
     // Its interrupts are masked, and its handler ignores a slot not yet published.
-    let (signal, vector) = match super::signal::install(DRIVER, &cfg, desc.interrupt.line as u32, ISRS[slot]) {
+    let (signal, vector) = match super::signal::install(DRIVER, cfg.as_ref(), desc.interrupt.line as u32, ISRS[slot]) {
         Ok(installed) => installed,
         Err(e) => return declined(e.says()),
     };

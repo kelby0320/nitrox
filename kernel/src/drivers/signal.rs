@@ -10,7 +10,7 @@ use crate::device::Signal;
 /// Each line is the driver `name`'s.
 pub(crate) fn install(
     name: &str,
-    cfg: &Option<crate::pci::Config>,
+    cfg: Option<&crate::pci::Config>,
     gsi: u32,
     isr: extern "C" fn(),
 ) -> Result<(Signal, DeviceVector), InstallError> {

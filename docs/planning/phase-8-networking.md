@@ -1233,6 +1233,23 @@ laptop gives is written back into it.
     - a system error dropped from the mask;
     - the watch queueing the DPC for a bit no interrupt announced.
 
+**F.3 built 2026-12-13** ([`drivers-and-irps.md`](../architecture/drivers-and-irps.md) § *A NIC*),
+host-tested; the laptop has not run it. Where it departs, or what it needed:
+- **`Mmio` reaches a byte and a halfword**, each at its own width, naturally aligned: the chip's
+  registers are 8, 16 and 32 bits, and a dword written over the 16-bit mask would write the status
+  beside it.
+- **`pci` gains two helpers**: link power saving off in Link Control, and the largest read request
+  in Device Control. Each writes its control with the write-1-to-clear status half zeroed, as
+  `command` is written.
+- **`drivers::signal::install` takes `Option<&Config>`**, so a driver keeps its config space while
+  the interrupt is installed.
+- **Bring-up runs over two traits**:
+  - a `Chip`, the registers and a wait, whose fake records every write;
+  - a `Host`, the rings' memory, the interrupt and the card, whose fake refuses each in turn.
+- **The watch queues the DPC** for everything once a second, rather than draining itself, so the
+  DPC stays the one that touches the rings and the mask.
+- **The claim line also says whether autonegotiation started.**
+
 ### F.4 On the laptop
 
 The maintainer boots the live stick with a cable in. No gate can hold this.

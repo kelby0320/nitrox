@@ -12,6 +12,7 @@ pub mod net;
 pub mod partitions;
 pub mod ps2;
 pub mod reader;
+pub mod rtl8168;
 pub mod signal;
 pub mod xhci;
 
@@ -40,6 +41,8 @@ pub fn probe(flags: &crate::cmdline::Flags) {
             crate::device::record_outcome(node.descriptor(), xhci::init(node, flags.usb_off));
         } else if e1000::matches(id.vendor, id.device) {
             crate::device::record_outcome(node.descriptor(), e1000::init(node));
+        } else if rtl8168::matches(id.vendor, id.device) {
+            crate::device::record_outcome(node.descriptor(), rtl8168::init(node));
         }
     }
 
@@ -60,11 +63,12 @@ pub fn probe(flags: &crate::cmdline::Flags) {
     crate::device::log_outcomes();
 }
 
-/// **Start what drivers do after boot**: the USB hub thread and AHCI's watch thread, once the
+/// **Start what drivers do after boot**: the USB hub thread and AHCI's and the Realtek's watch threads, once the
 /// scheduler and APs are up.
 pub fn start() {
     xhci::start();
     ahci::start();
+    rtl8168::start();
 }
 
 /// **Wait, bounded, for what [`start`] began to settle**: the USB hub thread's first round, so

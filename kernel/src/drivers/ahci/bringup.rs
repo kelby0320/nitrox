@@ -105,7 +105,8 @@ pub fn init(controller: &DeviceNode) -> Outcome {
         give_back(&mut disk);
         return declined("the disk's device node could not be allocated");
     };
-    let (signal, vector) = match crate::drivers::signal::install(DRIVER, &cfg, desc.interrupt.line as u32, isr) {
+    let (signal, vector) = match crate::drivers::signal::install(DRIVER, cfg.as_ref(), desc.interrupt.line as u32, isr)
+    {
         Ok(installed) => installed,
         Err(e) => {
             give_back(&mut disk);
