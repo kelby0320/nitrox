@@ -10,9 +10,8 @@ use crate::handle::Ref;
 use crate::sys;
 use crate::time::Deadline;
 
-/// **Watch `h`** (`sys_handle_watch`): [`Notice::Ready`](crate::process::Notice::Ready) with `key`
-/// on this process's queue when its object is next signalled, or at once if it is. One-shot: watch
-/// again once it is drained. A watch ends with its handle.
+/// **Watch `h`** (`sys_handle_watch`): [`Notice::Ready`](crate::Notice::Ready) with `key` on this
+/// process's queue at its object's next signal, or at once; one-shot, ended with its handle.
 pub fn watch<'a, T: 'a, M: 'a>(h: impl Into<Ref<'a, T, M>>, key: u64) -> Result<()> {
     crate::error::check(sys::handle_watch(h.into().raw().0, key)).map(drop)
 }

@@ -150,10 +150,16 @@ A TSM1 table, a row for each interface:
 held, and the channel's first message is its outcome: its addresses once it is ready, or a `KError`
 and a server code, which a lookup's own refusal could not carry. `netstack::sockets` decides every
 answer, host-tested against a peer's smoltcp interface; the binary moves the bytes.
-- **At most 20 channels**, so that every one is in the one wait set beside the endpoint, the
-  control channel, the subscription, four NICs' two operations and a session endpoint's end, which
-  a compile-time assertion holds. One past it is told `TOO_MANY`. `TODO(server-fanout)`, the
-  kernel's readiness mechanism, is what would lift it.
+- **Each channel is watched, not waited on** (`sys_handle_watch`, `notifications.md` § Readiness):
+  the server waits on its endpoint, control channel, subscription, four NICs' two operations, a
+  session endpoint's end and its notification queue, 13 at most, and each channel posts a `Ready`
+  to the queue, keyed by its slot and the slot's generation, so one queued for a channel since let
+  go is passed over. A channel is watched as it is placed and again once its requests are taken. A
+  drop marks every channel asked, the first said once (`netstack: a notification dropped; every
+  socket looked at`).
+- **At most 128 channels**, set by memory: an open TCP socket costs about 200 KiB, its channel's two
+  receive rings in the kernel (eight 4,224-byte slots, 64 KiB each) and its two 32 KiB buffers,
+  each a 36 KiB memory object here. One past it is told `TOO_MANY`.
 - **A request that cannot be answered yet is held**: a `Read` until bytes come, a `Write` while
   none fit, so the server keeps the window, an `Accept` until a connection is established. **Its
   answer is offered each pass, the same until the binary has sent it**: only then are bytes taken
@@ -201,7 +207,12 @@ to `netstack` at the broker's start (a declaration's `routes`), and the grant bi
 comes back written as lines, or `connect --listen PORT` with the grant.
 
 **`libnet`** (`userspace/libnet/`) is the client: `Socket::open` looks a path up and waits for the
-outcome, and each request waits for its reply by id. **A request a deadline cut short stays held at
+outcome, and each request waits for its reply by id. **A lookup the kernel refuses is asked again**:
+the kernel holds 8 forwarded lookups on netstack's endpoint (`US_PENDING_MAX`) and completes a ninth
+`WouldBlock`, so an open asks again, 1 ms and doubling to 16 ms apart, until its deadline, and a
+hundred opens at once wait their turn; netstack's own refusal at its cap is the outcome's, and
+returned. A name's lookup, which takes no deadline, asks again for 12 s: netstack refuses a seventh
+held name with the same bare status, and a held name ends within 6 s. **A request a deadline cut short stays held at
 the server**, so the next of its kind waits for that reply rather than asking again, and a reply
 that comes while another is awaited is kept for it; one of another kind in its slot, an echo of
 another number, waits it out and drops it, but **a `Write` is asked again only by bytes beginning
@@ -280,7 +291,7 @@ Mozilla's roots beside the authorities `/system/tls` adds ([`tls-authorities.md`
   `netstack`, asked of `service-mgr`, is counted once and has both leased again within 5 s. Then,
   against what `test-qemu` serves on the host: 256 KiB to an echo server and back; a listener the
   host connects to, through a port QEMU forwards, when the probe asks; a connection to a port
-  nothing listens on, `REFUSED`; the 21st socket, `TOO_MANY`; and names through `dns-via` from the
+  nothing listens on, `REFUSED`; the 129th socket, `TOO_MANY`; and names through `dns-via` from the
   host's DNS server: an address, an alias, three over TCP after an answer cut short, and none;
   and a second session endpoint refused, as `service-mgr` asked for the first again after the
   restart.

@@ -93,7 +93,7 @@ at most 248.
 | `NotFound` | no such name, or none with an address; or no lease names a server, or no interface reaches it; or an alias to a name that cannot be asked |
 | `TimedOut` | the tries ran out, the last unanswered |
 | `IoError` | the tries ran out, the last answered with a failure: a server's failure or refusal, an answer that does not parse, or a TCP connection refused |
-| `WouldBlock` | six lookups are held |
+| `WouldBlock` | six lookups are held; `libnet` asks again for 12 s, as the kernel's refusal of a ninth forwarded lookup is the same bare status |
 
 ## The outcome
 
@@ -117,9 +117,8 @@ and `RS_FLAG_REPLY`, but for the replies to requests asked before it:
 | the server holds as many channels as it waits on | `WouldBlock` | `TOO_MANY` (5) |
 
 A listener, a UDP socket and a ping channel are ready at once; a connection once its handshake
-completes. **The server holds at most 20 socket channels**: its wait set's 32, less its endpoint,
-control channel and subscription, a read and a write for each of four NICs, and one kept for a
-session endpoint's end (Part C.3). A slot is free once the server has read a channel's close.
+completes. **The server holds at most 128 socket channels**, set by memory, each watched rather than
+waited on (`sys_handle_watch`). A slot is free once the server has read a channel's close.
 
 ## Requests
 

@@ -434,3 +434,67 @@ fn a_request_answered_at_once_is_never_cut_short_by_a_ring() {
     let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.info().err()));
     assert_ne!(asked.ok().flatten(), Some(Error::RUNG));
 }
+
+/// A namespace whose server at `/svc/net` answers with a channel, its outcome already sent: the
+/// namespace and the server's end.
+fn net_answering() -> (Ref<'static, Namespace, libos::NsReadOnly>, Handle<Channel, Only>) {
+    mock::reset();
+    let (ns, peer) = mock::answering("/svc/net");
+    // SAFETY: the mock's handles, open for the test's life, the peer's alone ours to close.
+    let (ns, peer) = unsafe {
+        (Ref::from_raw(libkern::RawHandle(ns), Rights::LOOKUP), Handle::from_raw(libkern::RawHandle(peer), rights()))
+    };
+    let mut addrs = [0u8; 16];
+    let at = NetEndpoint { addr: [10, 0, 2, 2], port: 7 };
+    librsproto::net::build_addresses(&mut addrs, at, at).unwrap();
+    reply(&peer, OP_NET_OUTCOME, 0, 0, &addrs);
+    (ns, peer)
+}
+
+/// **An open waits out the kernel's refusals of its lookup** until its deadline.
+#[test]
+fn an_open_retries_the_kernels_refusal_until_its_deadline() {
+    let (ns, _peer) = net_answering();
+    mock::refuse_next_lookups(2);
+    assert!(Socket::open(ns, "/svc/net/tcp/10.0.2.2:7", Deadline::after(1_000_000_000).unwrap()).is_ok());
+    assert!(mock::sleeps() >= 2, "a wait between each");
+    let (ns, _peer) = net_answering();
+    mock::refuse_next_lookups(u32::MAX);
+    let late = Socket::open(ns, "/svc/net/tcp/10.0.2.2:7", Deadline::after(50_000_000).unwrap()).err();
+    assert_eq!(late.map(|e| e.kerror), Some(KError::WouldBlock), "the refusal, past the deadline");
+}
+
+/// **netstack's own refusal, its outcome, is returned**, not retried.
+#[test]
+fn an_open_netstack_refuses_is_not_retried() {
+    mock::reset();
+    let (ns, peer) = mock::answering("/svc/net");
+    // SAFETY: as in `net_answering`.
+    let (ns, peer) = unsafe {
+        (
+            Ref::<Namespace, libos::NsReadOnly>::from_raw(libkern::RawHandle(ns), Rights::LOOKUP),
+            Handle::<Channel, Only>::from_raw(libkern::RawHandle(peer), rights()),
+        )
+    };
+    let mut body = [0u8; 16];
+    let n = error_body(&mut body, KError::WouldBlock.as_i32(), NET_ERR_TOO_MANY, b"").unwrap();
+    reply(&peer, OP_NET_OUTCOME, 0, RS_FLAG_ERROR, &body[..n]);
+    let refused = Socket::open(ns, "/svc/net/tcp/10.0.2.2:7", soon()).err();
+    assert_eq!(refused, Some(Error { kerror: KError::WouldBlock, code: NET_ERR_TOO_MANY }));
+    assert_eq!(mock::sleeps(), 0, "asked once");
+}
+
+/// **A name lookup waits out a refusal for 12 s**, past which it is refused as it was.
+#[test]
+fn a_name_lookup_retries_its_refusals_for_twelve_seconds() {
+    mock::reset();
+    let ns = mock::served("/svc/net");
+    // SAFETY: the mock's namespace, open for the test's life.
+    let ns = unsafe { Ref::<Namespace, libos::NsReadOnly>::from_raw(libkern::RawHandle(ns), Rights::LOOKUP) };
+    mock::refuse_next_lookups(u32::MAX);
+    let start = libos::time::now().unwrap();
+    let refused = lookup(ns, "/svc/net", "example.test", None).err();
+    assert_eq!(refused.map(|e| e.kerror), Some(KError::WouldBlock));
+    let took = libos::time::now().unwrap() - start;
+    assert!((12_000_000_000..12_100_000_000).contains(&took), "12 s, and one wait past it: {took} ns");
+}

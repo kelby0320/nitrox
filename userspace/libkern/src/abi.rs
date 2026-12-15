@@ -175,11 +175,11 @@ pub const IPC_PAYLOAD_SIZE: usize = IPC_MSG_SIZE - IPC_HEADER_SIZE - IPC_HANDLE_
 pub const IPC_MAX_QUEUE_DEPTH: u32 = 512;
 
 /// Maximum handles one `sys_wait` call may block on — the kernel's `MAX_WAIT_HANDLES`; a larger
-/// `count` is `InvalidArgument`. It is the **fan-out limit of every resource server**, which
-/// waits on its endpoint plus one slot per client and derives its cap from this constant.
+/// `count` is `InvalidArgument`. It is the **fan-out limit of a resource server that waits on its
+/// clients**, its endpoint plus one slot each; one that watches them waits on its queue instead.
 /// The kernel side is a fixed per-thread array, so a wait never allocates under the rank-1
 /// scheduler lock.
-/// Escaping the limit is `TODO(server-fanout)` in `docs/rationale/deferred-decisions.md`.
+/// The servers still bounded by it are `TODO(server-fanout)` in `docs/rationale/deferred-decisions.md`.
 pub const MAX_WAIT_HANDLES: usize = 32;
 
 /// Set in what `sys_wait` returns, beside the count of handles signaled, where its word ended it: by

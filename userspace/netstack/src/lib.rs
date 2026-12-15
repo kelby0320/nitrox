@@ -8,7 +8,8 @@
 //! - [`table`], the table `/svc/net/interfaces.tsm` serves;
 //! - [`path`], what a lookup asks for; [`route`], the interface and port a socket takes;
 //! - [`dns`], names resolved, and cached; [`settings`], the name servers the machine names;
-//! - [`sockets`], every socket's channel, and what each request is answered.
+//! - [`sockets`], every socket's channel, and what each request is answered; [`watched`], the key
+//!   each channel's watch carries.
 //!
 //! `carried`'s tests hold each fix carried in smoltcp at its public API.
 
@@ -27,6 +28,7 @@ pub mod route;
 pub mod settings;
 pub mod sockets;
 pub mod table;
+pub mod watched;
 
 /// The NICs driven at once.
 pub const MAX_NICS: usize = 4;
