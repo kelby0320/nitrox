@@ -2,7 +2,8 @@
 
 **Status:** Implemented — buddy + slab allocators, VMA/address-space management and user
 access primitives under `kernel/src/mm/`. Verified 2026-08-11; anonymous user mappings,
-demand-paged, since 2026-12-03.
+demand-paged, since 2026-12-03; an image loaded through its frames, each segment lazy past its file
+bytes, since 2026-12-14.
 
 Three layers, each owning a single concern:
 
@@ -359,8 +360,9 @@ updates both atomically; `unmap_covering` does the inverse, returning
 what it took out as an `Unmapped`, which is shot down on every CPU
 before any frame, or the VMA holding the object that owns them, is
 released. `map_object`'s rollback is shot down before its object comes
-back. `map_vma` takes `&mut self`: only a space no CPU has loaded, the
-ELF loader's, is filled eagerly, so its rollback frees without one.
+back. `map_vma` and `install_page` take `&mut self`: only a space no CPU has loaded, the
+ELF loader's, is filled eagerly, so neither takes the lock, and a rollback frees without a
+shootdown.
 
 - **Construction.** `new()` makes its `UserTables`: a fresh 4 KiB PML4 frame
   from the buddy, every entry zeroed, then
@@ -398,8 +400,8 @@ ELF loader's, is filled eagerly, so its rollback frees without one.
   attempted access against its protection, and for a `Backing::Anonymous`
   page allocates + zeroes one frame, installs the leaf PTE, and flushes the
   stale not-present TLB entry (the faulting AS is live in the MMU). The ELF
-  loader reserves user stacks lazily; PT_LOAD segments stay eager because the
-  loader copies file bytes into their frames. **A user mapping of no object**,
+  loader reserves user stacks and its segments lazily, and makes only a
+  segment's pages that hold file bytes. **A user mapping of no object**,
   `sys_memory_map` of the null handle, is lazy anonymous memory placed as any
   other (`map_anonymous`): every `std` thread's stack is one. It is bounded
   at `ANONYMOUS_MAX`, 256 MiB, as its unmap walks each of its pages with
@@ -559,18 +561,22 @@ is reused by the next.
 
 [`mm/elf.rs`](../../kernel/src/mm/elf.rs) populates a fresh
 `AddressSpace` from a static ELF64 binary.
-`load_elf(asp, bytes) -> Result<EntryInfo, ElfLoadError>` parses the
-header (hand-rolled `repr(C)`-free reader; no external crates),
-walks the program headers, and for each `PT_LOAD` segment allocates
-a page-aligned VMA covering `[align_down(p_vaddr), align_up(p_vaddr
-+ p_memsz))`, then copies file bytes `p_offset..p_offset + p_filesz`
-into the newly-allocated frames through `AddressSpace::copy_in`. BSS (the `p_memsz -
-p_filesz` tail) comes for free from `map_vma`'s zero-init step.
+`load_elf(asp, image) -> Result<EntryInfo, ElfLoadError>` reads its image through `Image`, a
+length and a bounded read, which a slice (the kernel's start of init, from the initramfs) and a
+memory object (a spawn's, read a word at a time, as its spawner may write it) each provide. It
+parses the header (hand-rolled `repr(C)`-free reader; no external crates), each header and program
+header read once into a local, so every field a bound depends on is read once. For each `PT_LOAD`
+segment it reserves a lazy anonymous VMA covering `[align_down(p_vaddr), align_up(p_vaddr +
+p_memsz))`, then makes each page that holds file bytes: a zeroed frame, its share of `p_offset..
+p_offset + p_filesz` read in through a page's bounce, installed by `install_page`. The `.bss` past
+the file bytes is zeroed on first touch, as anonymous memory is. The VMA is in the tree before its
+first page, so a load refused part way frees every page as the space drops.
 **What it refuses**: an entry point outside the user half (entering it
-would fault in the kernel), and segments claiming more than
-`MemoryObject::MAX_SIZE` (16 MiB) in all, since every page is allocated
-and zeroed with interrupts off; a header whose offsets run off the image
-is `Truncated`, never an overflow. After segments, an initial **8 MiB** stack VMA is installed at the
+would fault in the kernel); segments claiming more than `ANONYMOUS_MAX` (256 MiB) in all, a lazy
+mapping's bound; more than 64 `PT_LOAD`s; and file bytes filling more pages than the image holds
+and one a segment, as the loader runs with interrupts masked, as a system call does, and segments
+may name one file range many times. A header whose offsets run off the image is `Truncated`, never
+an overflow. After segments, an initial **8 MiB** stack VMA is installed at the
 host architecture's `arch::abi::DEFAULT_USER_STACK_TOP` (on x86_64,
 `0x7FFF_FFFF_0000`); the returned [`EntryInfo`] carries the entry
 point and stack top for whatever launches the user thread later.

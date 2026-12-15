@@ -141,6 +141,15 @@ fn what_the_kernels_loader_refuses_is_refused() {
     let rest = MAX_LOAD_BYTES - 2 * PAGE;
     takes(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, 0x1000_0000, 0, rest)]).unwrap();
     refuses(&[TEXT, DATA, TLS, (PT_LOAD, 6, 0x2000, 0x1000_0000, 0, rest + 1)], "claim more than");
+    // One file range named again and again: the pages made at load are bounded by the image's.
+    let again = |n: u64| (0..n).map(|i| (PT_LOAD, 4, 0, 0x1000_0000 + i * 0x4000, 0x3000, 0x3000));
+    let headers = |n| [TEXT, DATA, TLS].into_iter().chain(again(n)).collect::<Vec<_>>();
+    takes(&headers(1)).unwrap();
+    refuses(&headers(2), "fill more pages");
+    let one_page = |n: u64| (0..n).map(|i| (PT_LOAD, 4, 0, 0x1000_0000 + i * 0x2000, 0x10, 0x10));
+    let pages = |n| [TEXT, DATA, TLS].into_iter().chain(one_page(n)).collect::<Vec<_>>();
+    takes(&pages(MAX_LOADS - 2)).unwrap();
+    refuses(&pages(MAX_LOADS - 1), "more than 64 loadable segments");
 }
 
 #[test]
@@ -210,9 +219,13 @@ fn the_loaders_bounds_are_the_kernels() {
     assert_eq!(value(&kernel_const(abi, "USER_VIRT_END")) - PAGE, USER_MAP_END);
     assert_eq!(value(&kernel_const(abi, "DEFAULT_USER_STACK_TOP")), STACK_TOP);
     assert_eq!(value(&kernel_const(abi, "DEFAULT_USER_STACK_SIZE")), STACK_SIZE);
-    assert_eq!(kernel_const("mm/elf.rs", "MAX_LOAD_BYTES"), "MemoryObject::MAX_SIZE as u64");
-    assert_eq!(value(&kernel_const("object/memory_object.rs", "MAX_SIZE")), MAX_LOAD_BYTES);
+    assert_eq!(kernel_const("mm/elf.rs", "MAX_LOAD_BYTES"), "crate::mm::addr_space::ANONYMOUS_MAX");
+    assert_eq!(kernel_const("mm/addr_space.rs", "ANONYMOUS_MAX"), "256 << 20");
+    assert_eq!(MAX_LOAD_BYTES, 256 << 20);
+    assert_eq!(kernel_const("mm/elf.rs", "MAX_IMAGE_BYTES"), "MemoryObject::MAX_SIZE");
+    assert_eq!(value(&kernel_const("object/memory_object.rs", "MAX_SIZE")), MAX_IMAGE_BYTES);
     assert_eq!(value(&kernel_const("libkern/spawn.rs", "SPAWN_IMAGE_MAX")), MAX_IMAGE_BYTES);
+    assert_eq!(value(&kernel_const("mm/elf.rs", "MAX_LOADS")), MAX_LOADS);
     assert_eq!(value(&kernel_const("mm/elf.rs", "ELF64_PHDR_SIZE")), PHDR_SIZE);
     let elf = fs::read_to_string(repo_root().join("kernel/src/mm/elf.rs")).unwrap();
     assert!(elf.contains("DEFAULT_USER_STACK_SIZE as STACK_SIZE, DEFAULT_USER_STACK_TOP as STACK_TOP"));

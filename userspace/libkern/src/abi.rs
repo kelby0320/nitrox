@@ -12,8 +12,9 @@ use core::mem::{align_of, offset_of, size_of};
 /// Maximum initial handles a parent can install in a child at spawn.
 pub const SPAWN_MAX_HANDLES: usize = 4;
 
-/// **The largest image spawn takes**: a spawner refuses a larger one before it reads it.
-pub const SPAWN_IMAGE_MAX: u64 = 4_190_208;
+/// **The largest image spawn takes**, a memory object's largest: a spawner refuses a larger one
+/// before it reads it.
+pub const SPAWN_IMAGE_MAX: u64 = 16_777_216;
 
 /// The spawn argument block, passed by pointer to `sys_process_spawn`.
 #[repr(C)]

@@ -20,13 +20,15 @@ const PHDR_SIZE: u64 = 56;
 
 /// The kernel's loader's bounds, held to its source by a test: its page, the end of what a user
 /// half maps, the stack it reserves below that, what the `PT_LOAD`s may claim in all, and the
-/// largest image spawn takes.
+/// largest image spawn takes. The pages it makes at load are bounded by the image's, and one more a
+/// segment.
 const PAGE: u64 = 4096;
 const USER_MAP_END: u64 = 0x0000_8000_0000_0000 - PAGE;
 const STACK_TOP: u64 = 0x0000_7FFF_FFFF_0000;
 const STACK_SIZE: u64 = 8 * 1024 * 1024;
-const MAX_LOAD_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_IMAGE_BYTES: u64 = 4_190_208;
+const MAX_LOAD_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 16_777_216;
+const MAX_LOADS: u64 = 64;
 
 /// **The crates the ports link from outside their workspace**, for our target, as `cargo tree -e
 /// normal` must say: each has its licences in `assets/licenses`.
@@ -243,6 +245,7 @@ fn refused_by_loader(len: u64, loads: &[&Segment]) -> Option<String> {
         return Some(format!("{len} bytes, past the {MAX_IMAGE_BYTES} a spawn takes"));
     }
     let (mut mapped, mut claimed) = (vec![(STACK_TOP - STACK_SIZE, STACK_TOP)], 0);
+    let (mut file_pages, mut segments) = (0, 0);
     for s in loads {
         let at = s.vaddr;
         if s.vaddr % PAGE != s.offset % PAGE {
@@ -257,6 +260,16 @@ fn refused_by_loader(len: u64, loads: &[&Segment]) -> Option<String> {
         claimed += end - start;
         if claimed > MAX_LOAD_BYTES {
             return Some(format!("its segments claim more than {MAX_LOAD_BYTES} bytes"));
+        }
+        segments += 1;
+        if segments > MAX_LOADS {
+            return Some(format!("it has more than {MAX_LOADS} loadable segments"));
+        }
+        if s.filesz > 0 {
+            file_pages += ((s.vaddr + s.filesz).div_ceil(PAGE) * PAGE - start) / PAGE;
+        }
+        if file_pages > len.div_ceil(PAGE) + segments {
+            return Some(format!("its segments' file bytes fill more pages than its {len} bytes hold"));
         }
         if mapped.iter().any(|&(from, to)| start < to && from < end) {
             return Some(format!("its segment at {at:#x} shares a page with another, or the stack"));

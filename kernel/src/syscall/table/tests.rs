@@ -866,7 +866,7 @@ fn a_spawns_image_is_a_memory_object_and_never_a_file() {
     use crate::object::file_object::Producer;
     init_global_heap();
     let file = ObjectRef::new(FileObject::try_new(PAGE_SIZE, Producer::Stub { base: 0 }).unwrap());
-    assert_eq!(spawn::image_bytes(&file).err(), Some(KError::InvalidArgument), "a file, read by libos first");
+    assert_eq!(spawn::image_of(&file).err(), Some(KError::InvalidArgument), "a file, read by libos first");
 }
 
 /// **A borrowed memory object is refused wherever the kernel reaches its frames itself.**
@@ -885,8 +885,10 @@ fn a_borrowed_memory_object_is_refused_where_the_kernel_reaches_its_frames() {
     let Fault::Fill(frame, fill) = cache.reserve_fault(0) else { panic!("a miss") };
     let po = ObjectRef::new(PendingOperation::try_new().unwrap());
 
-    assert_eq!(spawn::image_bytes(&aperture).err(), Some(KError::InvalidArgument));
-    assert_eq!(&spawn::image_bytes(&owned).unwrap()[..4], b"\x7fELF");
+    assert_eq!(spawn::image_of(&aperture).err(), Some(KError::InvalidArgument));
+    let mut head = [0u8; 4];
+    spawn::image_of(&owned).unwrap().copy_out(0, &mut head);
+    assert_eq!(&head, b"\x7fELF", "an owned object is the image the loader reads");
     assert_eq!(submit::io_buffer_size(aperture.downcast_ref().unwrap()), Err(KError::InvalidArgument));
     assert_eq!(submit::io_buffer_size(owned.downcast_ref().unwrap()), Ok(PAGE_SIZE as u64));
     assert_eq!(fill::copy_fill(&cache, 0, &fill, &aperture, 4), Err(KError::Unsupported));

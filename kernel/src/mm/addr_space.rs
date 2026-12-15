@@ -17,7 +17,7 @@ use crate::arch::abi::{DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_MAP
 use crate::arch::paging::{ArchPaging, MapError as ArchMapError, PageFlags};
 use crate::libkern::lockrank::LockRank;
 use crate::libkern::{AllocError, KBox, KVec, SpinLock, SpinLockGuard};
-use crate::mm::frame::{Frame, FrameView};
+use crate::mm::frame::Frame;
 use crate::mm::page_tables::UserTables;
 use crate::mm::vmm::{Backing, FaultAccess, Protection, VAddrRange, Vma, VmaTree};
 use crate::mm::{Caching, PAGE_SIZE, PhysAddr, VirtAddr};
@@ -151,26 +151,27 @@ impl AddressSpace {
         Ok(AddressSpace { inner: SpinLock::new(LockRank::KernelObject, inner) })
     }
 
-    /// **Copy `src` into the anonymous memory mapped from `at`**, as the loader writes an image;
-    /// `false`, what came before written, at a page no anonymous mapping has present.
-    pub fn copy_in(&mut self, at: VirtAddr, src: &[u8]) -> bool {
+    /// **Install `frame` at `va`, a page of an anonymous VMA reserved here**, as the loader fills a
+    /// segment with its file bytes. `&mut`, as only a space no CPU has loaded may be filled this
+    /// way: it takes no lock, and needs no shootdown. A frame refused is freed as it drops.
+    pub fn install_page(&mut self, va: VirtAddr, frame: Frame, prot: Protection) -> Result<(), MapError> {
         let inner = self.inner.get_mut();
-        let mut done = 0;
-        while done < src.len() {
-            let Some(va) = at.as_u64().checked_add(done as u64).map(VirtAddr::new) else { return false };
-            let anonymous = inner.vma_tree.find_covering(va).is_some_and(|v| matches!(v.backing, Backing::Anonymous));
-            let Some(phys) = anonymous.then(|| inner.tables.translate(va)).flatten() else {
-                return false;
-            };
-            // SAFETY: an anonymous frame mapped here, which this space owns and frees only at an
-            // unmap or its drop, both of which `&mut self` rules out for the copy.
-            let page = unsafe { FrameView::new(PhysAddr::new(phys.as_u64() & !(PAGE_SIZE as u64 - 1))) };
-            let at = phys.as_u64() as usize % PAGE_SIZE;
-            let n = (PAGE_SIZE - at).min(src.len() - done);
-            page.write(at, &src[done..done + n]);
-            done += n;
+        debug_assert!(
+            inner.vma_tree.find_covering(va).is_some_and(|v| matches!(v.backing, Backing::Anonymous)),
+            "install_page outside an anonymous VMA reserved here"
+        );
+        match inner.tables.map_owned(va, frame, page_flags_for(prot, Caching::Normal)) {
+            Ok(()) => {
+                inner.held.gained(1);
+                Ok(())
+            }
+            Err((_, ArchMapError::OutOfMemory)) => Err(MapError::OutOfMemory),
+            Err((_, ArchMapError::AlreadyMapped)) => Err(MapError::Overlap),
+            Err((_, ArchMapError::NotUser)) => Err(MapError::NotUserHalf),
+            Err((_, e @ (ArchMapError::Misaligned | ArchMapError::Unshared))) => {
+                unreachable!("install_page: {e:?} for a page of a VMA reserved here")
+            }
         }
-        true
     }
 
     /// Physical base of this address space's top-level page table.

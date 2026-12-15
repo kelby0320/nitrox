@@ -53,16 +53,16 @@ pub const SYS_MEMORY_CREATE: u64 = 4;
 pub const SYS_MEMORY_MAP: u64 = 5;
 /// `sys_memory_unmap` — unmap a region of the caller's address space.
 pub const SYS_MEMORY_UNMAP: u64 = 6;
-/// Spawn counters: `IMAGE_NS` is copying the image into one kernel buffer, apart from the rest.
+/// Spawn counters: `IMAGE_NS` is the loader's reading of the image, apart from the rest.
 pub mod spawn_stats {
     use core::sync::atomic::{AtomicU64, Ordering};
 
     pub static SPAWNS: AtomicU64 = AtomicU64::new(0);
     /// Total nanoseconds in `sys_process_spawn`, entry to return.
     pub static SPAWN_NS: AtomicU64 = AtomicU64::new(0);
-    /// Of that, nanoseconds spent materialising the image bytes.
+    /// Of that, nanoseconds the loader spent loading the image.
     pub static IMAGE_NS: AtomicU64 = AtomicU64::new(0);
-    /// Total image bytes materialised.
+    /// Total file bytes the loader read into segments.
     pub static IMAGE_BYTES: AtomicU64 = AtomicU64::new(0);
 
     pub(crate) fn record(spawn_ns: u64, image_ns: u64, image_bytes: u64) {
@@ -108,8 +108,8 @@ fn report_fill_stats() {
     let spawn_avg = spawn_ns.checked_div(spawns).unwrap_or(0);
     let image_share = (image_ns * 100).checked_div(spawn_ns).unwrap_or(0);
     crate::kprintln!(
-        "spawns: {} ({} ns avg, {} ns total = {}/1000 of boot); image materialise {} ns \
-         ({}% of spawn) for {} bytes",
+        "spawns: {} ({} ns avg, {} ns total = {}/1000 of boot); image load {} ns \
+         ({}% of spawn) for {} file bytes",
         spawns,
         spawn_avg,
         spawn_ns,
@@ -345,8 +345,9 @@ pub fn sys_handle_restrict(h: u64, new_rights: u64) -> SysResult {
     restrict_on(global::get(), RawHandle(h), pid, Rights::from_bits_truncate(new_rights))
 }
 
-/// Spawn copies an image into one allocation, so one larger than [`MAX_IMAGE_BYTES`] is refused
-/// `TooLarge`: no retry would help, where `OutOfMemory` says one might.
+/// An image larger than [`MAX_IMAGE_BYTES`], a memory object's largest, is refused `TooLarge`: no
+/// retry would help, where `OutOfMemory` says one might. The only bound on an object the kernel
+/// made itself, `/initramfs`'s or `/dev/log`'s, which `sys_memory_create`'s cap never saw.
 fn image_fits(len: usize) -> Result<(), KError> {
     if len > MAX_IMAGE_BYTES { Err(KError::TooLarge) } else { Ok(()) }
 }

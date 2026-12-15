@@ -231,7 +231,8 @@ it and `fetch` alone, with our toolchain by its path, `-Z build-std=std,panic_ab
   in `--version`, and in this checkout would take its commit for ripgrep's.
 - **The profile is `release-lto`**, which its manifest defines: no debug information, symbols
   stripped, one codegen unit. `release`, cargo's default, keeps line tables: 28 MB, where a spawn
-  copies an image of at most 4 MiB less a page (`MAX_IMAGE_BYTES`). `release-lto`'s is 3.4 MiB.
+  takes an image of at most 16 MiB (`MAX_IMAGE_BYTES`), 4 MiB less a page when it was chosen.
+  `release-lto`'s is 3.4 MiB.
 - **What it is built from is held**: the published lockfile to `ports/ripgrep/Cargo.lock`, a copy,
   which also keys CI's cache; the copy's to that, unpinned at `ignore` alone; and `cargo tree -e
   normal` for our target to `ripgrep::CRATES`, the 37 crates `rg` links, whose licences are in
@@ -253,8 +254,8 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   by a reset, an abort or a TLS close with no `close_notify`, each of which may cut it short
   (`third_party/<crate>/PATCHES.md`).
 - **Its profile is the workspace's `release-small`**: opt-level `"s"`, LTO, one codegen unit,
-  stripped, 2.2 MB. At `release` it is 3.9 MB of the 4 MiB a spawn takes; graviola's work is in its
-  assembly, which the level does not touch. `cargo xtask ports` builds the other members at
+  stripped, 2.2 MB. At `release` it was 3.9 MB of the 4 MiB a spawn then took; graviola's work is in
+  its assembly, which the level does not touch. `cargo xtask ports` builds the other members at
   `release` and it here (`ports::SMALL`).
 - **It asks for graviola's CPU features first**, AES, PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2, and
   names those missing, rather than meet graviola's panic or an invalid opcode: graviola asserts six,
