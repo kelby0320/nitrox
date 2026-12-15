@@ -293,6 +293,9 @@ const TEST_QEMU_FACTS: &[&[&str]] = &[
     ],
     &["netstack: net-", " 52:54:00:4e:58:01 driven, link up, 1000 Mbit/s full duplex"],
     &["boot-probe: net: a restart of netstack is counted once, and both NICs are leased again within 5 s, in "],
+    // A socket's `Ready` the test kernel dropped, and netstack's look at every socket after it.
+    &["readiness: the test kernel dropped a Ready, as it does every 16th"],
+    &["netstack: a notification dropped; every socket looked at"],
     &[
         "boot-probe: net: 52:54:00:4e:58:02 answers its state, and is leased 10.0.2.15/24 through 10.0.2.2 with DNS 10.0.2.3 ok",
     ],
