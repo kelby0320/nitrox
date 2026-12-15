@@ -58,7 +58,11 @@ impl<T> SpinLock<T> {
     /// mid-section strands every spinner — forever when the spinner has interrupts masked (it
     /// cannot tick to reschedule the holder, nor ack a TLB shootdown) or when the holder is the
     /// idle thread. With preemption off, a spinner always waits on a *running* holder.
+    ///
+    /// **Never under `SCHED`**, which interrupts take (`lock-ordering.md` § The SMP corollary): asserted.
     pub fn lock(&self) -> SpinLockGuard<'_, T> {
+        #[cfg(any(test, debug_assertions))]
+        assert!(!crate::libkern::lockrank::sched_held_by_this_thread(), "{:?}: a plain lock under SCHED", self.rank);
         let off = crate::sched::preempt_disable();
         loop {
             if self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {

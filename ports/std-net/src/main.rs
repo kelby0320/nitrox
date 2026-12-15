@@ -1,11 +1,11 @@
 //! **`std::net`**, through `netstack`: a name looked up, a connection to the host's echo server, a
 //! port nothing listens on, a listener over loopback, two threads on one stream, a clone, UDP over
-//! loopback, and what is not supported. Each line printed is matched by boot-probe, and each check
-//! that fails panics.
+//! loopback, what is not supported, and a hundred connections at once. Each line printed is matched
+//! by boot-probe, and each check that fails panics.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Duration;
 
@@ -36,6 +36,33 @@ fn main() {
     cut_datagrams();
     turns_and_the_rest();
     bulk();
+    a_hundred_at_once();
+}
+
+/// **A hundred connections to the echo server at once**, each its own 4 KiB there and back: more
+/// sockets than netstack's wait once held, and more opens than the kernel holds for it at once.
+fn a_hundred_at_once() {
+    const N: usize = 100;
+    let start = Arc::new(Barrier::new(N));
+    let threads: Vec<_> = (0..N)
+        .map(|i| {
+            let start = start.clone();
+            thread::spawn(move || {
+                let mine: Vec<u8> = (0..4096).map(|j| (i * 31 + j / 7) as u8).collect();
+                start.wait();
+                let mut s = TcpStream::connect(ECHO).unwrap_or_else(|e| panic!("connection {i}: {e}"));
+                s.set_read_timeout(Some(Duration::from_secs(30))).expect("a read timeout");
+                s.write_all(&mine).expect("its bytes sent");
+                let mut back = vec![0u8; mine.len()];
+                s.read_exact(&mut back).unwrap_or_else(|e| panic!("connection {i}'s bytes back: {e}"));
+                assert!(back == mine, "connection {i}: its own bytes");
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().expect("a connection's thread");
+    }
+    println!("a hundred connections to the echo server at once, each its own bytes back");
 }
 
 /// The bytes the peer of `ours` reads to its end, read on a thread while `write` runs.

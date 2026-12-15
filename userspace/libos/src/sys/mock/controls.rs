@@ -278,6 +278,16 @@ pub fn threads() -> Vec<ThreadArgs> {
     with(|m| m.threads.clone())
 }
 
+/// Refuse the next `n` lookups of a server `WouldBlock`, as the kernel does past eight held.
+pub fn refuse_next_lookups(n: u32) {
+    with(|m| m.refused_lookups = n);
+}
+
+/// Each watch asked since the reset, `(handle, key)`.
+pub fn watches() -> Vec<(u64, u64)> {
+    with(|m| m.watches.clone())
+}
+
 /// Waits that slept until their deadline.
 pub fn sleeps() -> u32 {
     with(|m| m.sleeps)

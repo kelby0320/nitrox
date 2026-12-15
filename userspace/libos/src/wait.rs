@@ -10,6 +10,12 @@ use crate::handle::Ref;
 use crate::sys;
 use crate::time::Deadline;
 
+/// **Watch `h`** (`sys_handle_watch`): [`Notice::Ready`](crate::Notice::Ready) with `key` on this
+/// process's queue at its object's next signal, or at once; one-shot, ended with its handle.
+pub fn watch<'a, T: 'a, M: 'a>(h: impl Into<Ref<'a, T, M>>, key: u64) -> Result<()> {
+    crate::error::check(sys::handle_watch(h.into().raw().0, key)).map(drop)
+}
+
 /// Up to `N` handles, borrowed for `'a` so none closes while it is waited on.
 pub struct WaitSet<'a, const N: usize> {
     handles: [u64; N],
@@ -142,6 +148,18 @@ mod tests {
         drop(a2);
         let s = set.wait(Deadline::NEVER).unwrap();
         assert_eq!(s.len(), 2, "a closed peer signals too");
+    }
+
+    /// **A watch asks the kernel for this handle and key**, and needs `WAIT`, as a wait does.
+    #[test]
+    fn a_watch_names_its_handle_and_key_and_needs_wait() {
+        sys::reset();
+        let (a, _a2) = Handle::<Channel, Only>::pair(4).unwrap();
+        watch(&a, 0xA5_0000_0007).unwrap();
+        assert_eq!(sys::watches(), [(a.raw().0, 0xA5_0000_0007)]);
+        let blind = a.as_ref().raw().0;
+        sys::handle_restrict(blind, !Rights::WAIT.bits());
+        assert_eq!(watch(&a, 1).map_err(|e| e.code()), Err(KError::NoAccess));
     }
 
     fn read_op() -> Op {

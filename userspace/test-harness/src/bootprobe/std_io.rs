@@ -298,7 +298,8 @@ pub(super) fn std_process_test(root: Root<'_>, notify: Option<&Handle<Notify, On
 /// echo server, a refused port, loopback, two threads on one stream, a clone, UDP, and what is not
 /// supported (`ports/std-net`).
 pub(super) fn std_net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
-    const WHAT: &[u8] = b"std's sockets: looked up, connected, listened on, shared by threads, and datagrams";
+    const WHAT: &[u8] =
+        b"std's sockets: looked up, connected, listened on, shared by threads, datagrams, a hundred at once";
     let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
     let env = env_of(&[("PWD", "/system")], &["/bin"]);
     let Some(ran) = run_to_zero(root, notify, ("/bin/std-net", &["std-net"], &env), &Given::default()) else {
@@ -316,7 +317,8 @@ pub(super) fn std_net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>
         writes cut short: nonblocking and timed out, each sent only what it said it took\n\
         datagrams that cannot leave: refused nonblocking, and timed out\n\
         a second acceptor's turn, localhost, peek, a read shutdown, connect_timeout, an address in use, and UDP's timeouts\n\
-        256 KiB over loopback, whole\n";
+        256 KiB over loopback, whole\n\
+        a hundred connections to the echo server at once, each its own bytes back\n";
     judged(WHAT, &ran, want) & std_net_no_stack(root, notify)
 }
 

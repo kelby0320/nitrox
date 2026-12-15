@@ -104,7 +104,7 @@ struct HandleEntry {
     object:       AtomicPtr<()>,  // 8 bytes; type-erased; dispatch via the object's own header
     next_owned:   RawHandle,      // 8 bytes; intrusive list for per-process cleanup
     free_next:    u32,            // index of next free slot (valid only when free)
-    _pad2:        u32,
+    watched:      AtomicU32,      // nonzero while watched (`sys_handle_watch`); a close clears it
 }
 ```
 

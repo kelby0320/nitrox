@@ -125,12 +125,38 @@ pub struct HandleStat {
 /// `close` has waited out lookups and outside the rank-3 lock.
 #[must_use = "dropping it releases the handle's reference, which may destroy the object"]
 #[derive(Debug)]
-pub struct Closed(ObjectRef);
+pub struct Closed {
+    object: ObjectRef,
+    /// The handle, if it was watched, null if not: its watch ends as this drops.
+    watched: RawHandle,
+}
 
 impl Closed {
     /// The object the handle named.
     pub fn object(&self) -> &ObjectRef {
-        &self.0
+        &self.object
+    }
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        if !self.watched.is_null() {
+            drop(crate::sched::unwatch(&self.object, self.watched));
+        }
+    }
+}
+
+/// A handle marked watched by [`HandleTable::mark_watched`], its mark naming its generation.
+pub struct Marked<'a> {
+    watched: &'a AtomicU32,
+    mark: u32,
+}
+
+impl Marked<'_> {
+    /// Whether the mark stands, read under `SCHED` with no lock: a close clears it before its
+    /// `Closed` takes `SCHED`, and a reused slot's mark names another generation.
+    pub fn holds(&self) -> bool {
+        self.watched.load(Ordering::Relaxed) == self.mark
     }
 }
 
@@ -379,6 +405,7 @@ impl HandleTable {
                             entry.object_type.store(object_type as u32, Ordering::Relaxed);
                             entry.next_owned.store(RawHandle::NULL.bits(), Ordering::Relaxed);
                             entry.in_transit.store(0, Ordering::Relaxed);
+                            entry.watched.store(0, Ordering::Relaxed);
                             // Publish the object pointer LAST: the Release pairs
                             // with the Acquire in `lookup`, so a reader seeing
                             // `object != null` sees every metadata store above.
@@ -537,6 +564,19 @@ impl HandleTable {
         Ok((ok, Claim { table: self, handle: h, pid: caller_pid }))
     }
 
+    /// **Mark `h` watched** if it is still `caller_pid`'s and names `object`, before `SCHED`: its watch
+    /// installs only while the mark [`holds`](Marked::holds), so a close refuses the watch or ends it.
+    pub fn mark_watched(&self, h: RawHandle, caller_pid: u32, object: *mut ()) -> Option<Marked<'_>> {
+        let _guard = self.inner.lock();
+        let e = self.entry_of(h)?;
+        let held = e.owner_pid.load(Ordering::Relaxed) == caller_pid && e.object.load(Ordering::Relaxed) == object;
+        let mark = h.decode().2 | 1 << 31;
+        held.then(|| {
+            e.watched.store(mark, Ordering::Relaxed);
+            Marked { watched: &e.watched, mark }
+        })
+    }
+
     /// `h`'s entry if its generation is still `h`'s. Called with the rank-3 lock held.
     fn entry_of(&self, h: RawHandle) -> Option<&super::entry::HandleEntry> {
         let (seg_id, slot_id, generation) = h.decode();
@@ -586,6 +626,7 @@ impl HandleTable {
         if prev_obj.is_null() {
             return Err(HandleError::InvalidHandle);
         }
+        let watched = if entry.watched.swap(0, Ordering::Relaxed) != 0 { h } else { RawHandle::NULL };
 
         // Null the object under the seqlock; the generation is NOT bumped (spec
         // § "Generation counter behavior").
@@ -617,7 +658,7 @@ impl HandleTable {
         NET_INSTALLED.with(|n| n.set(n.get() - 1));
         // SAFETY: the entry held one reference to the live object at `prev_obj`, which nulling it
         // hands here, once.
-        Ok(Closed(unsafe { ObjectRef::from_raw(prev_obj) }))
+        Ok(Closed { object: unsafe { ObjectRef::from_raw(prev_obj) }, watched })
     }
 
     /// Attenuate a handle's rights in place to `existing & new_rights`; the spec
@@ -774,12 +815,13 @@ impl HandleTable {
                     let _wg = WriteGuard::new(entry);
                     entry.object.store(ptr::null_mut(), Ordering::Release);
                 }
+                let watched = if entry.watched.swap(0, Ordering::Relaxed) != 0 { handle } else { RawHandle::NULL };
                 #[cfg(test)]
                 NET_INSTALLED.with(|n| n.set(n.get() - 1));
                 // SAFETY: the entry held one reference to the live object at `obj`, which nulling
                 // it hands here, once; `close_owned_batch` waits out lookups before the caller
                 // can release it.
-                out[n] = Some(Closed(unsafe { ObjectRef::from_raw(obj) }));
+                out[n] = Some(Closed { object: unsafe { ObjectRef::from_raw(obj) }, watched });
                 n += 1;
                 cursor.slot += 1;
             }

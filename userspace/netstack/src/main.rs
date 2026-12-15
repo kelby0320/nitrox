@@ -33,8 +33,8 @@ use libos::entropy::Source;
 use libos::log::{self, Line};
 use libos::refused::{self, Next, Refusals, Submit};
 use libos::{
-    Carried, Channel, Deadline, Handle, MapReadWrite, Mapping, Memory, Msg, Namespace, NsReadOnly, Only, Op, ReadWrite,
-    Resource, Signalled, WaitSet, block_on, time,
+    Carried, Channel, Deadline, Handle, MapReadWrite, Mapping, Memory, Msg, Namespace, Notify, NsReadOnly, Only, Op,
+    ReadWrite, Resource, Signalled, WaitSet, block_on, time,
 };
 use librsproto::error::{ERROR_BODY_LEN, error_body};
 use librsproto::meta::DERIVE_TIMEOUT_NS;
@@ -49,6 +49,7 @@ use netstack::records::State;
 use netstack::settings;
 use netstack::sockets::{Answer, Out, Refusal, Sockets};
 use netstack::table;
+use netstack::watched;
 use netstack::{LOOPBACK, MAX_INTERFACES, MAX_NICS};
 use smoltcp::time::Instant;
 use smoltcp::wire::IpEndpoint;
@@ -82,11 +83,12 @@ const SOCKET_DEPTH: u32 = 8;
 const SESSION_ENDPOINTS: usize = 1;
 /// A held name's key: its request's id, this bit set for one asked on the session endpoint.
 const ON_SESSION: u64 = 1 << 63;
-/// **Every socket channel is in the one wait set**, beside the endpoint, the control channel, the
-/// subscription, two operations for each NIC and the session endpoint: a channel the set had no
-/// room for would never be woken.
-const MAX_SOCKETS: usize = MAX_WAIT_HANDLES - 3 - 2 * MAX_NICS - SESSION_ENDPOINTS;
-const _: () = assert!(MAX_SOCKETS == 20 && 3 + 2 * MAX_NICS + SESSION_ENDPOINTS + MAX_SOCKETS == MAX_WAIT_HANDLES);
+/// **Sockets are watched, not waited on**, so their count is set by memory: an open TCP socket costs
+/// about 200 KiB, its channel's two rings in the kernel and its two buffers here.
+const MAX_SOCKETS: usize = 128;
+/// The wait's fixed handles: the endpoint, the control channel, the subscription, two operations
+/// for each NIC, the session endpoint and the notification queue.
+const _: () = assert!(3 + 2 * MAX_NICS + SESSION_ENDPOINTS < MAX_WAIT_HANDLES);
 
 fn now_ns() -> u64 {
     time::now().unwrap_or(0)
@@ -245,7 +247,7 @@ enum Waited {
     Subscription,
     Read(usize),
     Write(usize),
-    Socket(usize),
+    Queue,
     Session,
 }
 
@@ -262,6 +264,12 @@ struct Server {
     sockets: Sockets,
     /// The server's end of each socket's channel, where [`Sockets`] says it is.
     chans: [Option<Endpoint>; MAX_SOCKETS],
+    /// Each slot's generation, moved on as a channel is put there, for its watch's key.
+    generations: [u32; MAX_SOCKETS],
+    /// Where each channel's watch posts its `Ready`.
+    notify: Option<Handle<Notify, Only>>,
+    /// Whether the first drop has been said.
+    dropped: bool,
     /// Our end of the session endpoint, which answers what a session may ask.
     session: Option<Endpoint>,
 }
@@ -539,7 +547,7 @@ impl Server {
             Ok(chan) => {
                 let answered = server::reply_channel(endpoint, id, client);
                 if answered {
-                    self.chans[chan] = Some(ours);
+                    self.place(chan, ours);
                 } else {
                     self.sockets.closed(chan, &mut Vec::new(), &mut nics(&mut self.slots, &mut self.lo), now);
                 }
@@ -551,6 +559,32 @@ impl Server {
                 server::reply_channel(endpoint, id, client)
             }
         }
+    }
+
+    /// Put `ours` in slot `i` and watch it, its key the slot's next generation.
+    fn place(&mut self, i: usize, ours: Endpoint) {
+        self.generations[i] = self.generations[i].wrapping_add(1);
+        self.chans[i] = Some(ours);
+        self.watch(i);
+    }
+
+    /// Watch slot `i`'s channel, after its requests are taken or as it is placed.
+    fn watch(&self, i: usize) {
+        if let Some(ch) = &self.chans[i]
+            && libos::watch(ch, watched::key(i, self.generations[i])).is_err()
+        {
+            log::write(b"netstack: a socket's watch FAILED\n");
+        }
+    }
+
+    /// **Read the queue whole**, marking the sockets each `Ready` names, or all on a drop: whether
+    /// one was dropped.
+    fn heard(&self, asked: &mut [bool; MAX_SOCKETS]) -> bool {
+        let mut dropped = false;
+        while let Some(Ok(Some(n))) = self.notify.as_ref().map(|q| q.recv()) {
+            dropped |= watched::mark(libos::Notice::of(&n), &self.generations, asked);
+        }
+        dropped
     }
 
     /// Take every request waiting on socket channel `i`, answering into `out`.
@@ -589,7 +623,7 @@ impl Server {
                 continue;
             };
             if let (Answer::Channel { at, .. }, Some(ours)) = (&o.answer, made) {
-                self.chans[*at] = Some(ours);
+                self.place(*at, ours);
             }
             self.sockets.sent(o, &mut nics(&mut self.slots, &mut self.lo), now);
         }
@@ -706,10 +740,8 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
                     watch(set.add_op(op), Waited::Write(i));
                 }
             }
-            for (i, ch) in srv.chans.iter().enumerate() {
-                if let Some(ch) = ch {
-                    watch(set.add(ch), Waited::Socket(i));
-                }
+            if let Some(q) = &srv.notify {
+                watch(set.add(q), Waited::Queue);
             }
             if let Some(s) = &srv.session {
                 watch(set.add(s), Waited::Session);
@@ -725,7 +757,7 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
                 continue;
             }
         };
-        let (mut serve, mut notices, mut sessions) = (false, false, false);
+        let (mut serve, mut notices, mut sessions, mut heard) = (false, false, false, false);
         let mut asked = [false; MAX_SOCKETS];
         for (i, _) in signalled.iter() {
             match names[i] {
@@ -748,7 +780,7 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
                         s.harvest_write(&signalled);
                     }
                 }
-                Waited::Socket(i) => asked[i] = true,
+                Waited::Queue => heard = true,
                 Waited::Session => sessions = true,
             }
         }
@@ -757,9 +789,14 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
             srv.take_notices();
         }
         srv.retry_arrivals(now_ns());
+        let dropped = heard && srv.heard(&mut asked);
         outs.clear();
         for i in (0..MAX_SOCKETS).filter(|&i| asked[i]) {
             srv.take_requests(i, &mut outs);
+            srv.watch(i);
+        }
+        if dropped && !core::mem::replace(&mut srv.dropped, true) {
+            log::write(b"netstack: a notification dropped; every socket looked at\n");
         }
         if serve && !srv.serve(endpoint, false) {
             log::write(b"netstack: its endpoint closed\n");
@@ -805,6 +842,7 @@ fn serve_loop(endpoint: &Endpoint, srv: &mut Server) -> ! {
 pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
     // SAFETY: the kernel's bootstrap registers, read once, here.
     let mut start = unsafe { Start::from_registers(notif, root_ns, ctrl, arg0) };
+    let notify = start.notify.take();
     log::write(b"netstack: up\n");
     let control: Option<Endpoint> = start.take_handle0();
     // **Ready before the NICs**, so bring-up waits on nothing the device manager or a NIC decides,
@@ -833,6 +871,9 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, ctrl: u64, arg0: u64) -> ! {
         retry_at: None,
         sockets: Sockets::new(MAX_SOCKETS, u64::from_le_bytes(seed)),
         chans: [const { None }; MAX_SOCKETS],
+        generations: [0; MAX_SOCKETS],
+        notify,
+        dropped: false,
         session: None,
     };
     srv.sockets.name_servers(name_servers(root));

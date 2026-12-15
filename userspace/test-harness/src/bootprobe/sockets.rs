@@ -26,7 +26,7 @@ const BYTES: usize = 256 * 1024;
 /// `test-qemu`'s DNS server, asked through `dns-via`: QEMU's own forwards to the host's resolver.
 const DNS: NetEndpoint = NetEndpoint { addr: [10, 0, 2, 2], port: 47_053 };
 /// The sockets the server holds at most.
-const CAP: usize = 20;
+const CAP: usize = 128;
 
 fn path(p: &str) -> String {
     alloc::format!("{ROOT}/{p}")
@@ -50,7 +50,7 @@ pub(super) fn sockets_test(root: Root<'_>) -> bool {
         b"a connection to a port nothing listens on is refused, REFUSED",
         refused == Some(Error { kerror: KError::PeerClosed, code: NET_ERR_REFUSED }),
     );
-    let capped = say(b"the 21st socket is refused, TOO_MANY", capped(root));
+    let capped = say(b"the 129th socket is refused, TOO_MANY", capped(root));
     let named = say(
         b"names through dns-via: an address, an alias followed, three over TCP after an answer cut short, and none NotFound",
         names(root),

@@ -175,9 +175,28 @@ fn rights() -> Rights {
     Rights::SEND | Rights::RECV | Rights::WAIT | Rights::TRANSFER
 }
 
+/// How long a name lookup, which takes no deadline, waits out its refusals: past a held name's 6 s.
+const NAME_RETRY_NS: u64 = 12_000_000_000;
+
+/// **A lookup refused `WouldBlock`, asked again** until `deadline`, 1 ms and doubling to 16 ms
+/// apart: the kernel holds 8 forwarded lookups an endpoint and refuses a ninth so.
+fn retried<T>(deadline: Deadline, mut look: impl FnMut() -> libos::Result<T>) -> Result<T, Error> {
+    let mut wait = 1_000_000;
+    loop {
+        match look() {
+            Err(e) if e.code() == KError::WouldBlock && libos::time::now().is_ok_and(|now| now < deadline.ns()) => {
+                let _ = libos::time::sleep(wait);
+                wait = (wait * 2).min(16_000_000);
+            }
+            r => return r.map_err(|e| Error::kernel(e.code())),
+        }
+    }
+}
+
 /// **`name`'s addresses**, each with the seconds it is good for, asked of the lease's servers through
 /// the endpoint at `base`, or of `server` alone. A name whose path is longer than the server can be
-/// asked is refused `TooLarge` here, before the kernel refuses it without saying why.
+/// asked is refused `TooLarge` here, before the kernel refuses it without saying why. A refused
+/// lookup, the kernel's or netstack's past six held names, which say the same, is asked for 12 s.
 pub fn lookup<'a, M: CanLookup + 'a>(
     ns: impl Into<Ref<'a, Namespace, M>>,
     base: &str,
@@ -185,9 +204,9 @@ pub fn lookup<'a, M: CanLookup + 'a>(
     server: Option<NetEndpoint>,
 ) -> Result<Vec<([u8; 4], u32)>, Error> {
     let suffix = name_suffix(name, server)?;
-    let rights = Rights::MAP_READ | Rights::INSPECT;
-    let file: Handle<File, MapRead> =
-        block_on(ns.into().lookup(&format!("{base}/{suffix}"), rights)).map_err(|e| Error::kernel(e.code()))?;
+    let (ns, path, rights) = (ns.into(), format!("{base}/{suffix}"), Rights::MAP_READ | Rights::INSPECT);
+    let until = Deadline::after(NAME_RETRY_NS).unwrap_or(Deadline::POLL);
+    let file: Handle<File, MapRead> = retried(until, || block_on(ns.lookup(&path, rights)))?;
     let bad = Error::kernel(KError::InvalidArgument);
     let size = file.stat().map_err(|e| Error::kernel(e.code()))?.size as usize;
     let mut bytes = alloc::vec![0u8; size];
@@ -227,13 +246,14 @@ pub fn endpoint_text(e: NetEndpoint) -> String {
 
 impl Socket {
     /// **Look up `path`** in `ns`, as `tcp/10.0.2.2:7`'s whole path, and wait until `deadline` for
-    /// its outcome.
+    /// its outcome, through the kernel's refusals of the lookup; netstack's own is the outcome's.
     pub fn open<'a, M: CanLookup + 'a>(
         ns: impl Into<Ref<'a, Namespace, M>>,
         path: &str,
         deadline: Deadline,
     ) -> Result<(Socket, Addresses), Error> {
-        let ch = block_on(ns.into().lookup(path, rights())).map_err(|e| Error::kernel(e.code()))?;
+        let ns = ns.into();
+        let ch = retried(deadline, || block_on(ns.lookup(path, rights())))?;
         let mut s = Socket::from_channel(ch);
         let (body, _) = s.answer(OP_NET_OUTCOME, 0, deadline, false).into_result()?;
         let (local, peer) = parse_addresses(&body).ok_or(Error::kernel(KError::InvalidArgument))?;

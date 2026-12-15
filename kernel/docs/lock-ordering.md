@@ -510,7 +510,10 @@ from IRQ context, any plain `SpinLock` transitively acquirable **while holding
 `SCHED`** becomes deadlock-bait — the plain lock's ordinary holders run with
 IF=1 and can be interrupted into a spin on `SCHED`. Freeing is acquiring: an
 `ObjectRef` drop can reach the slab/buddy locks, so the no-allocation rule under
-`SCHED` (and in IRQ context) extends to **no `ObjectRef` drops** there.
+`SCHED` (and in IRQ context) extends to **no `ObjectRef` drops** there. **Debug
+builds hold the first half too**: `SpinLock::lock` asserts that its thread holds
+no `SCHED`, on every acquire, so a plain lock reached under it fails the first
+test or boot that reaches it, not only the rare one where a tick meets its holder.
 
 **Debug builds hold it**: `ObjectRef::drop` asserts that its thread holds no `SCHED`, on
 every drop, not only the last, which is the last whenever another CPU lets go first.
@@ -558,7 +561,11 @@ question and the wait/wakeup race:
   signals for one multi-handle wait and is the SMP-future backstop.
 - **Handle resolution stays sequential.** `sys_wait` resolves handles under the
   rank-3 handle-table lock **first** (releasing it), then takes `SCHED` to
-  register + block — never nested, no inversion.
+  register + block — never nested, no inversion. **A watch does the same**
+  (`sched::watch`): it marks the handle's entry under the rank-3 lock and lets
+  it go, then installs under `SCHED` only while a lock-free read finds the mark
+  still standing; a close clears the mark under the rank-3 lock before its
+  `Closed` takes `SCHED` to end the watch, so it refuses the watch or ends it.
 
 Rank 2 stays **reserved** for the SMP split, where the wait queues and the
 deadline heap move to their own rank-2 lock (and `sys_wait`'s register-then-block

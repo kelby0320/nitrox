@@ -50,6 +50,8 @@ pub const KIND_TERMINATE_REQUESTED: u32 = 0x0202;
 pub const KIND_HANDLE_INVALIDATED: u32 = 0x0400;
 /// Resource: notifications were dropped due to queue overflow (synthetic).
 pub const KIND_NOTIFICATIONS_DROPPED: u32 = 0x0401;
+/// `Ready { key }` — a watched handle's object was signalled (`sys_handle_watch`).
+pub const KIND_READY: u32 = 0x0402;
 
 /// Inclusive-exclusive bounds of the hardware-exception category (`0x0100` range).
 /// Exception notifications get priority on overflow.
@@ -186,6 +188,13 @@ impl Notification {
     pub fn notifications_dropped(count: u32) -> Self {
         let mut n = Self::zeroed(KIND_NOTIFICATIONS_DROPPED);
         n.body[0..4].copy_from_slice(&count.to_le_bytes());
+        n
+    }
+
+    /// `Ready { key }` — the watch's key at body+4.
+    pub fn ready(key: u64) -> Self {
+        let mut n = Self::zeroed(KIND_READY);
+        n.body[4..12].copy_from_slice(&key.to_le_bytes());
         n
     }
 

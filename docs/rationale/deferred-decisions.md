@@ -1531,11 +1531,17 @@ queue already exists and is the architecture's answer to async events, so this i
 extension rather than a new concept. The sharp edge is that the queue drops on overflow
 (`KIND_NOTIFICATIONS_DROPPED`), and a dropped readiness wakeup is a permanently stuck
 client unless the server treats that notification as "rescan everything" — which means the
-mechanism has to be designed with the fallback, not have it bolted on. Trigger: Phase 9's
-browser, which needs more than netstack's 20 sockets at once (Phase 8 Part C, 2026-12-11, caps a
-socket's channels at its wait set until then), or the first time a stalled client starving others
-is observed rather than theorised — most likely the desktop, where a compositor holds a channel
-per window rather than per short-lived listing.
+mechanism has to be designed with the fallback, not have it bolted on.
+
+**The mechanism exists since Phase 9 Part B (2026-12-15), and netstack is on it**: a
+`sys_handle_watch` posts `Ready { key }` to the watcher's queue at its handle's next signal, an
+eviction counts as a drop, and netstack waits on its queue and 12 fixed handles, its 128 sockets
+watched with a slot and a generation as the key, a drop marking every socket asked
+(`notifications.md` § Readiness). **This entry stays for the servers below**, each still bounded
+by the width. Trigger, for each: the first time a stalled client starving others is observed
+rather than theorised — most likely the desktop, where a compositor holds a channel per window
+rather than per short-lived listing — or a server's own count met in use. Moving one is netstack's
+pattern: watch each client's channel, wait on the queue, and drain and watch everything on a drop.
 
 **The bug bash found the class** (2026-10-20: sec-4, sup-6, and the rest in pre-Phase-7 Part H's
 detail). Every server a session reaches is one pool for the machine:

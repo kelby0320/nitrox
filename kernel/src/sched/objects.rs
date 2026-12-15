@@ -1,6 +1,11 @@
 //! Waitable objects: waiters added and removed, and objects signalled.
 
 use super::*;
+use crate::handle::HandleTable;
+use crate::libkern::handle::RawHandle;
+use crate::object::WaitQueue;
+use crate::object::wait_queue::{Ready, Watch};
+use crate::syscall::error::KError;
 
 /// One of the kinds a thread can wait on, borrowed from the reference that pins it.
 enum Waitable<'a> {
@@ -83,8 +88,8 @@ pub fn request_terminate(process: &Process) -> bool {
 }
 
 /// Wake every thread in `waiters`, just taken from `target`'s queue: mark `target` signalled in
-/// each one's wait, and make runnable each that this wake is the first to claim. Whether any was.
-/// Caller holds `SCHED`. No allocation, no blocking — safe from the fault path and the tick.
+/// each one's wait, make runnable each that this wake is the first to claim, and post its watch.
+/// Whether any was. Caller holds `SCHED`. No allocation, no blocking — safe from the fault path and the tick.
 pub(super) fn wake_all<const N: usize>(g: &mut SchedState, waiters: Waiters<N>, target: *mut ()) -> bool {
     let mut woke = false;
     for &th in waiters.iter() {
@@ -98,7 +103,86 @@ pub(super) fn wake_all<const N: usize>(g: &mut SchedState, waiters: Waiters<N>, 
             woke = true;
         }
     }
+    if let Some(ready) = waiters.ready() {
+        woke |= post_ready(g, ready);
+    }
     woke
+}
+
+/// Post a watch's `Ready` to its queue and wake the queue's waiters; whether any was.
+fn post_ready(g: &mut SchedState, ready: Ready) -> bool {
+    // SAFETY: the queue is the watch's, which keeps a reference to it that only a system call takes
+    // out, under `SCHED`, which the caller holds; the object the watch is in is pinned by its signaller.
+    let queue = unsafe { ready.queue.as_ref() };
+    let _edge = queue.enqueue(&mut g.tok, Notification::ready(ready.key));
+    signal_channel(g, queue)
+}
+
+/// The wait queue a watch on `obj` lives in: none for a queue, whose watch posts into what it watches.
+fn watch_queue<'a>(tok: &'a mut SchedToken, obj: &'a ObjectRef) -> Option<&'a mut WaitQueue<4>> {
+    Some(match waitable(obj)? {
+        Waitable::Timer(t) => t.wait_queue(tok),
+        Waitable::Endpoint(e) => e.wait_queue(tok),
+        Waitable::Op(p) => p.wait_queue(tok),
+        Waitable::Interrupt(i) => i.wait_queue(tok),
+        Waitable::Thread(t) => t.wait_queue(tok),
+        Waitable::Channel(_) => return None,
+    })
+}
+
+/// **Watch `obj` through `pid`'s `handle` in `table`** (`sys_handle_watch`), marked before `SCHED`,
+/// posting at once if signalled at `now`; `AlreadyExists` over another handle's unspent watch.
+pub fn watch(
+    table: &HandleTable,
+    obj: &ObjectRef,
+    (handle, pid): (RawHandle, u32),
+    key: u64,
+    queue: Ref<NotificationChannel>,
+    now: u64,
+) -> Watched {
+    let Some(mark) = table.mark_watched(handle, pid, obj.as_ptr()) else {
+        return Err((KError::InvalidHandle, queue));
+    };
+    watch_in(&mut SCHED.lock(), obj, handle, key, queue, now, || mark.holds())
+}
+
+/// A replaced watch's reference, or a refused watch's queue, to let go outside `SCHED`.
+pub type Watched = Result<Option<Ref<NotificationChannel>>, (KError, Ref<NotificationChannel>)>;
+
+/// [`watch`] under a hold of `SCHED`, while `held`, which takes no lock.
+pub(super) fn watch_in(
+    g: &mut SchedState,
+    obj: &ObjectRef,
+    handle: RawHandle,
+    key: u64,
+    queue: Ref<NotificationChannel>,
+    now: u64,
+    held: impl FnOnce() -> bool,
+) -> Watched {
+    let signalled = obj_already_signaled(&g.tok, obj, now);
+    let Some(waiters) = watch_queue(&mut g.tok, obj) else { return Err((KError::Unsupported, queue)) };
+    if !held() {
+        return Err((KError::InvalidHandle, queue));
+    }
+    let (replaced, ready) = match waiters.watch(Watch::new(queue, handle, key), signalled) {
+        Ok(installed) => installed,
+        Err(queue) => return Err((KError::AlreadyExists, queue)),
+    };
+    if let Some(ready) = ready {
+        post_ready(g, ready);
+    }
+    Ok(replaced)
+}
+
+/// End the watch on `obj` if it is `handle`'s, giving back its queue's reference to let go outside
+/// `SCHED`: a handle leaving its table, by [`Closed`](crate::handle::table::Closed)'s drop.
+pub fn unwatch(obj: &ObjectRef, handle: RawHandle) -> Option<Ref<NotificationChannel>> {
+    unwatch_in(&mut SCHED.lock(), obj, handle)
+}
+
+/// [`unwatch`] under a hold of `SCHED`.
+pub(super) fn unwatch_in(g: &mut SchedState, obj: &ObjectRef, handle: RawHandle) -> Option<Ref<NotificationChannel>> {
+    watch_queue(&mut g.tok, obj)?.unwatch(handle)
 }
 
 /// Wake every thread blocked on `channel` (its queue just went non-empty). Caller holds

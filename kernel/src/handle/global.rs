@@ -85,7 +85,7 @@ impl GlobalTable {
     }
 }
 
-/// Handles closed per batch by [`close_all_owned_by`]; each entry is one pointer, an
+/// Handles closed per batch by [`close_all_owned_by`]; each entry is two words, an
 /// `Option<Closed>` its niche keeps that size, so a batch is small on the sweeping thread's kernel
 /// stack.
 const SWEEP_BATCH: usize = 16;

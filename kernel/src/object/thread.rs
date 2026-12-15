@@ -31,12 +31,12 @@ use crate::sched::{SchedCell, SchedToken};
 /// Maximum number of handles one `sys_wait` call may block on. Bounds the per-thread wait
 /// arrays (so registration never allocates under the scheduler lock) and a caller's `count`.
 ///
-/// **This is the fan-out limit of every resource server**: a server waiting on its serving
-/// endpoint plus one slot per client serves at most `MAX_WAIT_HANDLES - 1` clients at once.
+/// **The fan-out limit of a resource server that waits on its clients**, at most
+/// `MAX_WAIT_HANDLES - 1`; one that watches them (`sys_handle_watch`) waits on its queue instead.
 /// Userspace mirrors it as `libkern::abi::MAX_WAIT_HANDLES`, and both fan-out servers derive
 /// their caps from it (decision log, 2026-07-29). The arrays are fixed, paid per thread: at 32
-/// they are 288 B, against the 1 KiB `ArchFpuState` every thread carries. Escaping the limit
-/// rather than raising it is `TODO(server-fanout)` in `docs/rationale/deferred-decisions.md`.
+/// they are 288 B, against the 1 KiB `ArchFpuState` every thread carries. The servers still bounded
+/// by it are `TODO(server-fanout)` in `docs/rationale/deferred-decisions.md`.
 pub const MAX_WAIT_HANDLES: usize = 32;
 
 /// The second cost of raising [`MAX_WAIT_HANDLES`]: `sys_wait` and the scheduler hold
@@ -436,6 +436,11 @@ impl Thread {
     /// Unregister a waiter (idempotent).
     pub(crate) fn remove_waiter(&self, tok: &mut SchedToken, thread: *mut ()) {
         self.sched.get(tok).waiters.remove(thread);
+    }
+
+    /// The queue its waiters and its watch are in, for a watch to be installed or ended.
+    pub(crate) fn wait_queue<'a>(&'a self, tok: &'a mut SchedToken) -> &'a mut WaitQueue<{ Thread::MAX_WAITERS }> {
+        &mut self.sched.get(tok).waiters
     }
 
     /// Mark it ended, taking every thread that waits for that.

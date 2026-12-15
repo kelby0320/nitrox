@@ -214,6 +214,10 @@ pub enum Notice {
         /// Its exit code, or what crashed it.
         code: i32,
     },
+    /// A watched handle's object was signalled: its watch's key ([`watch`](crate::wait::watch)).
+    Ready(u64),
+    /// Notifications were dropped, this many: a server looks at everything it watches.
+    Dropped(u32),
     /// Anything else, by its kind.
     Other(u32),
 }
@@ -228,6 +232,8 @@ impl Notice {
             libkern::abi::KIND_CHILD_EXITED => {
                 Notice::ChildExited { pid: word(0), kind: word(4), code: word(8) as i32 }
             }
+            libkern::abi::KIND_READY => Notice::Ready(u64::from(word(4)) | u64::from(word(8)) << 32),
+            libkern::abi::KIND_NOTIFICATIONS_DROPPED => Notice::Dropped(word(0)),
             kind => Notice::Other(kind),
         }
     }
@@ -252,6 +258,17 @@ mod tests {
         let image = Handle::<Memory, MapReadWrite>::create(4096).unwrap();
         ns.bind("/bin/x", &image).unwrap();
         (ns, image)
+    }
+
+    /// **A watch's `Ready` says its whole key, and a drop its count.**
+    #[test]
+    fn a_ready_says_its_key_and_a_drop_its_count() {
+        let mut n = libkern::Notification { kind: libkern::abi::KIND_READY, body: [0; 60] };
+        n.body[4..12].copy_from_slice(&0x1234_5678_9ABC_DEF0u64.to_le_bytes());
+        assert_eq!(Notice::of(&n), Notice::Ready(0x1234_5678_9ABC_DEF0));
+        let mut n = libkern::Notification { kind: libkern::abi::KIND_NOTIFICATIONS_DROPPED, body: [0; 60] };
+        n.body[0..4].copy_from_slice(&16u32.to_le_bytes());
+        assert_eq!(Notice::of(&n), Notice::Dropped(16));
     }
 
     /// **A child's handle says its pid**, each its own, as its `ChildExited` will.

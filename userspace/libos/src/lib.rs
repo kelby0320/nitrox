@@ -57,7 +57,7 @@ pub use ns::{Bindings, FLUSH_TIMEOUT_NS, Lookup};
 pub use process::{Notice, Refused, Spawn, crash, exit, spawn};
 pub use thread::thread_create;
 pub use time::Deadline;
-pub use wait::{Signalled, WaitSet};
+pub use wait::{Signalled, WaitSet, watch};
 
 /// The model of the kernel libos's calls reach in an unwinding build under the `mock` feature,
 /// and its test controls: a crate's host tests take it as a dev-dependency, so a path through

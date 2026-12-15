@@ -205,6 +205,10 @@ struct Mock {
     realtime: Option<u64>,
     clock_answer: Option<i64>,
     clock: u64,
+    /// Each watch asked, `(handle, key)`; the model posts no `Ready` of its own.
+    watches: Vec<(u64, u64)>,
+    /// Lookups of a server left to refuse `WouldBlock`, as the kernel does past eight held.
+    refused_lookups: u32,
     sleeps: u32,
     enumerates: u32,
     submits: u32,
@@ -454,7 +458,9 @@ pub(super) fn wait_exact(handles: &[u64], results: &mut [IoResult], deadline: u6
         }
         let mut n = 0usize;
         if deadline != 0 && !objs.iter().any(|&o| m.signalled(o).is_some()) {
-            m.clock = time::next_fire(m, &objs, deadline).unwrap_or(m.clock).max(m.clock);
+            // A sleep, on no handles, runs to its deadline, as a word's wait does.
+            let to = if objs.is_empty() { Some(deadline) } else { time::next_fire(m, &objs, deadline) };
+            m.clock = to.unwrap_or(m.clock).max(m.clock);
         }
         for (&h, &obj) in handles.iter().zip(&objs) {
             let Some(mut res) = m.signalled(obj) else { continue };
@@ -794,6 +800,10 @@ fn plain_lookup(ns: u64, path: &[u8], rights: u64) -> i64 {
             return e(KError::InvalidArgument);
         }
         if let Some(server) = m.server_for(ns, path) {
+            if m.refused_lookups > 0 {
+                m.refused_lookups -= 1;
+                return m.lookup_po(Err(KError::WouldBlock));
+            }
             if let Object::Answers(target) = m.objects[server] {
                 return m.lookup_po(Ok((target, rights)));
             }
@@ -980,7 +990,9 @@ mod file_io;
 mod resolve;
 mod thread;
 mod time;
+mod watch;
 pub use controls::*;
 pub use resolve::ns_lookup;
 pub use thread::*;
 pub use time::*;
+pub use watch::*;

@@ -93,6 +93,7 @@ fn the_numbers_are_dense_and_in_the_specs_order() {
         SYS_THREAD_SET_TLS,
         SYS_WAKE,
         SYS_THREAD_YIELD,
+        SYS_HANDLE_WATCH,
     ];
     assert!(order.iter().copied().eq(0..SYSCALLS));
 }
