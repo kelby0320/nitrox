@@ -1,9 +1,9 @@
 //! **A watch's `Ready`s on boot-probe's own queue**: 80 past its 64 behind a drop, none once drained
-//! and watched again, none after a handle's close or send, and a timer's at its deadline.
+//! and watched again, none after a close or send, a second refused, and a timer's at its deadline.
 
 use super::words::{verdict_line, within};
 use super::*;
-use libos::{Notice, Notify, Timer, watch};
+use libos::{ErrorKind, Notice, Notify, Timer, watch};
 
 /// The keys of each `Ready` on `q`, and the count of a drop, every other record passed over.
 fn heard(q: &Handle<Notify, Only>) -> (Vec<u64>, u32) {
@@ -77,6 +77,9 @@ fn steps(q: &Handle<Notify, Only>) -> Result<(), &'static [u8]> {
     let (closed, theirs) = pair()?;
     let other = closed.duplicate(Rights::RECV | Rights::WAIT).map_err(|_| b"a duplicate".as_slice())?;
     watched(&closed, 100)?;
+    if !watch(&other, 102).is_err_and(|e| e.kind() == ErrorKind::AlreadyExists) {
+        return Err(b"a watch through another handle took one standing unspent");
+    }
     drop(closed);
     gone(q, &other, &theirs, 101, b"a watch on a closed handle posted, or the live one did not")?;
     let ((sent, theirs), (carrier, far)) = (pair()?, pair()?);

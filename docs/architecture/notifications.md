@@ -23,12 +23,14 @@ layouts and the `Unknown`-fallback forward-compatibility rule.
   memory — a copy model, not shared memory.
 - Waitable: enqueueing into an empty queue wakes any `sys_wait`ers, exactly like
   a `Timer` firing (the kernel reuses the same wait-queue machinery).
-- **Overflow / exception-priority eviction:** when the queue is full, an
-  **exception** notification (the `0x0100` category) evicts the oldest
-  *non-exception* entry so fault information is never lost under pressure; any
-  other notification (or a full-of-exceptions queue) is dropped and a counter
-  increments. **An eviction counts as a drop too.** The next `sys_notif_recv`
-  returns a synthetic `NotificationsDropped { count }` before further entries.
+- **Overflow / eviction:** when the queue is full, any notification but a
+  `Ready` evicts the oldest `Ready`, which its watcher recovers by looking at
+  everything, so a `Ready` flood loses no exit or fault. Failing one, an
+  **exception** (the `0x0100` category) evicts the oldest *non-exception* entry
+  so fault information is never lost under pressure; any other notification is
+  dropped and a counter increments. **An eviction counts as a drop too.** The
+  next `sys_notif_recv` returns a synthetic `NotificationsDropped { count }`
+  before further entries.
 
 ## Readiness: a server watching its handles
 
@@ -46,9 +48,12 @@ signalled posts at once.
 - **It ends with its handle.** A handle's table entry marks it watched; every way a handle leaves
   the table (a close, a move's commit, the exit's sweep) reads and clears the mark under the
   table's lock, and the `Closed` it makes takes the watch out under `SCHED` as it drops, letting the
-  queue's reference go after. A watch takes `SCHED`, then the table's lock, and marks the entry
-  only if it still holds the object at the handle's generation, so a close falls before the whole
-  watch, which it then refuses, or after it, which it ends.
+  queue's reference go after. A watch marks the entry, naming the handle's generation, under the
+  table's lock and only if it still holds the object; it lets that lock go before taking `SCHED`,
+  where no plain lock is taken, and installs only while a read without the lock still finds its
+  mark. So a close falls before the whole watch, which it then refuses, or after it, which it ends.
+- **One watch an object**, which no other holder takes: a watch through another handle is
+  `AlreadyExists` while the object's watch stands unspent, and replaces it once spent.
 - **A drop means "look at everything"**: a server meeting `NotificationsDropped` drains every handle
   it watches, then watches each again. The test kernel (`test-harness`) drops every 16th `Ready` a
   queue is posted, so that path runs in every gate.

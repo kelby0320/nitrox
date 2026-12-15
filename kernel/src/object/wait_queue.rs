@@ -33,6 +33,9 @@ impl Watch {
     }
 }
 
+/// An installed watch's replaced queue reference, and its post if it was spent at once.
+pub(crate) type Installed = (Option<Ref<NotificationChannel>>, Option<Ready>);
+
 /// A watch's post, for the wake loop: the queue a watch keeps alive, and its key.
 #[derive(Clone, Copy)]
 pub(crate) struct Ready {
@@ -41,6 +44,7 @@ pub(crate) struct Ready {
 }
 
 impl<const N: usize> WaitQueue<N> {
+    /// No waiters and no watch.
     pub(crate) const fn new() -> Self {
         Self { threads: ArrayVec::new(), watch: None }
     }
@@ -66,16 +70,15 @@ impl<const N: usize> WaitQueue<N> {
         Waiters { threads: core::mem::take(&mut self.threads), ready }
     }
 
-    /// Install `watch`, in place of any other, whose queue's reference comes back to be let go
-    /// outside `SCHED`; spent at once, with its post, if the object is `signalled` already.
-    pub(crate) fn watch(
-        &mut self,
-        mut watch: Watch,
-        signalled: bool,
-    ) -> (Option<Ref<NotificationChannel>>, Option<Ready>) {
+    /// Install `watch` over its handle's or a spent one, the replaced queue reference back to let go
+    /// outside `SCHED`; spent at once if `signalled`. Refused, its queue back, over another's unspent.
+    pub(crate) fn watch(&mut self, mut watch: Watch, signalled: bool) -> Result<Installed, Ref<NotificationChannel>> {
+        if self.watch.as_ref().is_some_and(|w| !w.spent && w.handle != watch.handle) {
+            return Err(watch.queue);
+        }
         watch.spent = signalled;
         let ready = signalled.then(|| Ready { queue: NonNull::from(&*watch.queue), key: watch.key });
-        (self.watch.replace(watch).map(|old| old.queue), ready)
+        Ok((self.watch.replace(watch).map(|old| old.queue), ready))
     }
 
     /// End the watch if it is `handle`'s, giving back its queue's reference.
@@ -104,6 +107,7 @@ pub(crate) struct Waiters<const N: usize> {
 }
 
 impl<const N: usize> Waiters<N> {
+    /// The watch's post, if this take spent it.
     pub(crate) fn ready(&self) -> Option<Ready> {
         self.ready
     }

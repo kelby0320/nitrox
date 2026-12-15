@@ -122,11 +122,12 @@ impl Timer {
         inner.deadline_ns != 0 && (inner.deadline_ns <= now_ns || fired)
     }
 
-    /// Take every waiter, leaving none.
+    /// The queue its waiters and its watch are in, for a watch to be installed or ended.
     pub(crate) fn wait_queue<'a>(&'a self, tok: &'a mut SchedToken) -> &'a mut WaitQueue<{ Timer::MAX_WAITERS }> {
         &mut self.inner.get(tok).waiters
     }
 
+    /// Take every waiter, leaving none.
     pub(crate) fn take_waiters(&self, tok: &mut SchedToken) -> Waiters<{ Timer::MAX_WAITERS }> {
         let inner = self.inner.get(tok);
         inner.waiters.take()

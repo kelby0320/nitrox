@@ -146,6 +146,20 @@ impl Drop for Closed {
     }
 }
 
+/// A handle marked watched by [`HandleTable::mark_watched`], its mark naming its generation.
+pub struct Marked<'a> {
+    watched: &'a AtomicU32,
+    mark: u32,
+}
+
+impl Marked<'_> {
+    /// Whether the mark stands, read under `SCHED` with no lock: a close clears it before its
+    /// `Closed` takes `SCHED`, and a reused slot's mark names another generation.
+    pub fn holds(&self) -> bool {
+        self.watched.load(Ordering::Relaxed) == self.mark
+    }
+}
+
 /// Where a [`HandleTable::close_owned_batch`] sweep resumes: it stops mid-scan
 /// so references are dropped outside the rank-3 lock. Start at
 /// [`SweepCursor::START`].
@@ -550,16 +564,17 @@ impl HandleTable {
         Ok((ok, Claim { table: self, handle: h, pid: caller_pid }))
     }
 
-    /// **Mark `h` watched**, if it is still `caller_pid`'s and names `object`, under `SCHED`, which
-    /// its watch installs under, so a close, reading the mark under this lock, falls either side.
-    pub fn mark_watched(&self, h: RawHandle, caller_pid: u32, object: *mut ()) -> bool {
+    /// **Mark `h` watched** if it is still `caller_pid`'s and names `object`, before `SCHED`: its watch
+    /// installs only while the mark [`holds`](Marked::holds), so a close refuses the watch or ends it.
+    pub fn mark_watched(&self, h: RawHandle, caller_pid: u32, object: *mut ()) -> Option<Marked<'_>> {
         let _guard = self.inner.lock();
-        let Some(e) = self.entry_of(h) else { return false };
+        let e = self.entry_of(h)?;
         let held = e.owner_pid.load(Ordering::Relaxed) == caller_pid && e.object.load(Ordering::Relaxed) == object;
-        if held {
-            e.watched.store(1, Ordering::Relaxed);
-        }
-        held
+        let mark = h.decode().2 | 1 << 31;
+        held.then(|| {
+            e.watched.store(mark, Ordering::Relaxed);
+            Marked { watched: &e.watched, mark }
+        })
     }
 
     /// `h`'s entry if its generation is still `h`'s. Called with the rank-3 lock held.

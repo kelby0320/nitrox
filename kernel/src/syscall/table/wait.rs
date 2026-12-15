@@ -154,9 +154,7 @@ pub(super) fn sys_handle_watch(h: u64, key: u64) -> SysResult {
     let ok = global::get().lookup(RawHandle(h), pid, Rights::WAIT).map_err(map_handle_err)?;
     let process = crate::sched::current_process().ok_or(KError::KernelError)?;
     let queue = process.notification_channel_ref().ok_or(KError::InvalidArgument)?;
-    let object = ok.object.as_ptr();
-    let held = || global::get().mark_watched(RawHandle(h), pid, object);
-    match crate::sched::watch(&ok.object, RawHandle(h), key, queue, Timer::read_ns(), held) {
+    match crate::sched::watch(global::get(), &ok.object, (RawHandle(h), pid), key, queue, Timer::read_ns()) {
         Ok(replaced) => {
             drop(replaced);
             Ok(0)

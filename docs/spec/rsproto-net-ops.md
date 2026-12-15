@@ -114,7 +114,7 @@ and `RS_FLAG_REPLY`, but for the replies to requests asked before it:
 | no handshake within 30 s | `TimedOut` | 0 |
 | the port of a `tcp-listen` or `udp-bind` taken, a `udp-bind`'s by a name's lookup too | `AlreadyExists` | `ADDR_IN_USE` (4) |
 | a `tcp-listen` or `udp-bind` address no interface holds | `NotFound` | `UNREACHABLE` (3) |
-| the server holds as many channels as it waits on | `WouldBlock` | `TOO_MANY` (5) |
+| the server holds 128 socket channels, its cap | `WouldBlock` | `TOO_MANY` (5) |
 
 A listener, a UDP socket and a ping channel are ready at once; a connection once its handshake
 completes. **The server holds at most 128 socket channels**, set by memory, each watched rather than

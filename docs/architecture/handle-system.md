@@ -230,7 +230,9 @@ The returned `Closed` holds the handle's one reference, handed to the
 caller; `close` itself does **not** decrement. **It also ends the handle's watch**
 (`sys_handle_watch`): `close`, and the exit's sweep, read and clear the entry's
 `watched` mark under the lock, and a `Closed` that found it takes the watch out of
-its object under `SCHED` as it drops (`notifications.md` § Readiness). The caller releases it
+its object under `SCHED` as it drops (`notifications.md` § Readiness). The watch set the mark,
+naming the handle's generation, under the lock before taking `SCHED`, and installs only while a
+read without the lock still finds it. The caller releases it
 by dropping the `Closed` (it is `#[must_use]`) after `close` returns;
 the destructor is the one the object's header names, not the entry's
 recorded type. Keeping the decrement out of `close` keeps object

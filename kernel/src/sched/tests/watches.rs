@@ -1,5 +1,5 @@
 use super::*;
-use crate::handle::global;
+use crate::handle::{HandleTable, global};
 use crate::libkern::handle::RawHandle;
 use crate::libkern::notification::{KIND_NOTIFICATIONS_DROPPED, KIND_READY};
 use crate::syscall::error::KError;
@@ -65,6 +65,45 @@ fn every_kind_posts_its_watchs_key_at_a_signal_and_then_none() {
     }
 }
 
+/// **A watch that posts at once is spent**: a signal after posts nothing more.
+#[test]
+fn a_watch_on_a_signalled_object_is_spent_as_it_posts() {
+    init_global_heap();
+    super::online_set::force(0b1);
+    let irq = ObjectRef::new(InterruptObject::try_new().unwrap());
+    let thread = inert_ref(7);
+    let thread_obj = thread.clone().erase();
+    type Signal<'a> = &'a dyn Fn(&mut SchedState, &ObjectRef);
+    let signals: [(&ObjectRef, Signal<'_>); 2] = [
+        (&irq, &|g, o| signal_interrupt_in(g, o.downcast_ref().unwrap())),
+        (&thread_obj, &|g, _| thread_ended(g, &thread)),
+    ];
+    for (key, (obj, signal)) in (1..).zip(signals) {
+        let (mut st, q) = (reserved_state(), queue());
+        signal(&mut st, obj);
+        assert!(obj_already_signaled(&st.tok, obj, 0), "{:?}: signalled", obj.object_type());
+        watch(&mut st, obj, H, key, &q);
+        signal(&mut st, obj);
+        assert_eq!(heard(&mut st, &q), ready(&[key]), "{:?}: once", obj.object_type());
+        drop(unwatch_in(&mut st, obj, H));
+    }
+}
+
+/// **A watch takes nothing**: an interrupt's latch stays a wait's to take, each watch posting at once.
+#[test]
+fn a_watch_leaves_an_interrupts_latch_for_a_wait() {
+    init_global_heap();
+    let (mut st, q) = (reserved_state(), queue());
+    let irq = ObjectRef::new(InterruptObject::try_new().unwrap());
+    signal_interrupt_in(&mut st, irq.downcast_ref().unwrap());
+    watch(&mut st, &irq, H, 1, &q);
+    watch(&mut st, &irq, H, 2, &q);
+    irq.downcast_ref::<InterruptObject>().unwrap().consume(&mut st.tok);
+    watch(&mut st, &irq, H, 3, &q);
+    assert_eq!(heard(&mut st, &q), ready(&[1, 2]));
+    drop(unwatch_in(&mut st, &irq, H));
+}
+
 /// **A watch on what is signalled posts at once**, and each watch after posts again.
 #[test]
 fn a_watch_on_a_signalled_object_posts_at_once() {
@@ -78,20 +117,26 @@ fn a_watch_on_a_signalled_object_posts_at_once() {
     drop(unwatch_in(&mut st, &po, H));
 }
 
-/// **A key replaced posts nothing**; **a watch through another handle moves it**.
+/// **A replaced key posts nothing; another handle's watch is refused until the first is spent.**
 #[test]
-fn a_watch_again_replaces_its_key_and_another_handles_moves_it() {
+fn a_watch_through_another_handle_waits_for_the_first_to_be_spent() {
     init_global_heap();
-    let (mut st, q) = (reserved_state(), queue());
+    let (mut st, q, theirs) = (reserved_state(), queue(), queue());
     let po = ObjectRef::new(PendingOperation::try_new().unwrap());
     watch(&mut st, &po, H, 1, &q);
     watch(&mut st, &po, H, 2, &q);
     assert_eq!(heard(&mut st, &q), [], "a replaced key posts nothing");
     let other = RawHandle(0x20_0001);
-    watch(&mut st, &po, other, 3, &q);
-    assert!(unwatch_in(&mut st, &po, H).is_none(), "moved, it is not the first handle's to end");
+    let refused = watch_in(&mut st, &po, other, 3, theirs.clone(), 0, || true).map(drop);
+    assert!(matches!(refused, Err((KError::AlreadyExists, _))));
+    drop(refused);
+    assert!(theirs.as_object().refcount_is_one(), "nothing of theirs kept");
     signal_pending_op(&mut st, po.downcast_ref().unwrap(), 0);
-    assert_eq!(heard(&mut st, &q), ready(&[3]));
+    assert_eq!(heard(&mut st, &q), ready(&[2]), "the first's key, not taken");
+    watch(&mut st, &po, other, 4, &theirs);
+    assert_eq!(heard(&mut st, &theirs), ready(&[4]));
+    assert!(q.as_object().refcount_is_one(), "the spent watch replaced");
+    assert!(unwatch_in(&mut st, &po, H).is_none(), "replaced, it is not the first handle's to end");
     drop(unwatch_in(&mut st, &po, other));
 }
 
@@ -135,16 +180,21 @@ fn a_post_under_the_scheduler_lock_keeps_the_watchs_reference() {
     let q = queue();
     let po = ObjectRef::new(PendingOperation::try_new().unwrap());
     let irq = ObjectRef::new(InterruptObject::try_new().unwrap());
+    global::init_for_tests();
+    let pid = 0x7700_0004;
+    let mut handles = [RawHandle::NULL; 2];
     for (key, obj) in [(1, &po), (2, &irq)] {
-        drop(crate::sched::watch(obj, H, key, q.clone(), 0, || true).map_err(|(e, _)| e).unwrap());
+        let h = global::get().install(pid, obj.clone(), Rights::WAIT).unwrap();
+        drop(crate::sched::watch(global::get(), obj, (h, pid), key, q.clone(), 0).map_err(|(e, _)| e).unwrap());
+        handles[key as usize - 1] = h;
     }
     complete_pending_op(po.downcast_ref().unwrap(), 0, 0);
     signal_interrupt(irq.downcast_ref().unwrap());
     let keys: std::vec::Vec<_> = core::iter::from_fn(|| notif_try_recv(&q)).map(|n| n.kind()).collect();
     assert_eq!(keys, [KIND_READY, KIND_READY]);
     assert!(!q.as_object().refcount_is_one(), "both spent watches keep it");
-    for obj in [&po, &irq] {
-        drop(unwatch(obj, H));
+    for h in handles {
+        drop(global::get().close(h, pid).unwrap());
     }
     assert!(q.as_object().refcount_is_one());
 }
@@ -154,8 +204,7 @@ fn watched_handle(pid: u32, key: u64, q: &Ref<NotificationChannel>) -> (ObjectRe
     global::init_for_tests();
     let po = ObjectRef::new(PendingOperation::try_new().unwrap());
     let h = global::get().install(pid, po.clone(), Rights::WAIT | Rights::TRANSFER | Rights::DUPLICATE).unwrap();
-    let ptr = po.as_ptr();
-    drop(crate::sched::watch(&po, h, key, q.clone(), 0, || global::get().mark_watched(h, pid, ptr)).unwrap());
+    drop(crate::sched::watch(global::get(), &po, (h, pid), key, q.clone(), 0).unwrap());
     (po, h)
 }
 
@@ -201,9 +250,29 @@ fn a_watch_on_a_handle_closed_since_its_lookup_is_refused() {
     let h = global::get().install(pid, po.clone(), Rights::WAIT).unwrap();
     let looked = global::get().lookup(h, pid, Rights::WAIT).unwrap().object;
     drop(global::get().close(h, pid).unwrap());
-    let ptr = looked.as_ptr();
-    let watched = crate::sched::watch(&looked, h, 1, q.clone(), 0, || global::get().mark_watched(h, pid, ptr));
+    let watched = crate::sched::watch(global::get(), &looked, (h, pid), 1, q.clone(), 0);
     assert!(matches!(watched, Err((KError::InvalidHandle, _))));
     drop(watched);
     assert!(q.as_object().refcount_is_one() && !posts(&looked, &q), "nothing installed");
+}
+
+/// **A mark is its owner's, on its object, and its generation's**, cleared by a close.
+#[test]
+fn a_mark_is_its_owners_and_its_generations() {
+    init_global_heap();
+    let t = HandleTable::try_new(0x5EED).unwrap();
+    let pid = 0x7700_0005;
+    let (po, other) = (ObjectRef::new(PendingOperation::try_new().unwrap()), queue());
+    let h = t.install(pid, po.clone(), Rights::WAIT).unwrap();
+    assert!(t.mark_watched(h, pid + 1, po.as_ptr()).is_none(), "another process");
+    assert!(t.mark_watched(h, pid, other.as_object().as_ptr()).is_none(), "another object");
+    let mark = t.mark_watched(h, pid, po.as_ptr()).unwrap();
+    assert!(mark.holds());
+    drop(t.close(h, pid).unwrap());
+    assert!(!mark.holds(), "a close clears it");
+    let reused = t.install(pid, po.clone(), Rights::WAIT).unwrap();
+    assert_eq!(reused.decode().1, h.decode().1, "the slot reused");
+    let again = t.mark_watched(reused, pid, po.as_ptr()).unwrap();
+    assert!(again.holds() && !mark.holds(), "the reuse's mark is not the first handle's");
+    drop(t.close(reused, pid).unwrap());
 }

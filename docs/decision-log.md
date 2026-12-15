@@ -40958,8 +40958,12 @@ netstack's loop and `libnet`'s open. One PR, two sub-parts and a gate:
 a sub-part:
 - **B.1, a watch**: `sys_handle_watch`, number 31, and `Ready` (`0x0402`), a watch in its object's
   wait queue posted by the one wake loop, spent but not ended by its post, ended with its handle
-  through `Closed`; a handle's entry marks it watched, and a watch takes `SCHED`, then the table's
-  lock, so a close refuses it or ends it. An eviction counts as a drop; the test kernel drops every
+  through `Closed`; a handle's entry is marked with its generation under the table's lock, let go
+  before the watch takes `SCHED`, which installs only while a read without the lock finds the mark,
+  so a close refuses it or ends it; debug builds assert that no plain lock is taken under `SCHED`.
+  One watch an object: another handle's is `AlreadyExists` while it stands unspent, so no holder of
+  a shared object takes another's. A full queue gives up its oldest `Ready` for any other kind, so
+  readiness loses no exit or fault, and an eviction counts as a drop; the test kernel drops every
   16th `Ready`, saying the first. A watch is named by its `RawHandle` alone, the table being one for
   the machine. `abi-sync-check` gains the notification kinds.
 - **B.2, netstack on its queue**: 13 fixed handles and its queue in one wait, 128 sockets each

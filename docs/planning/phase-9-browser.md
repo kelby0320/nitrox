@@ -534,6 +534,14 @@ departs:
   the kernel's, which is why the rule says one of its own.
 - **`kernel/src/sched`'s `unsafe` rises from 24 blocks to 25**: the wake loop's read of a watch's
   queue through the pointer its `Ready` carries.
+- **A watch marks its handle before `SCHED`, not under it**: the table's lock is plain, and a plain
+  lock taken under `SCHED` deadlocks against a tick on the CPU of its holder. The mark names the
+  handle's generation and is read under `SCHED` without the lock. Debug builds now assert that no
+  plain lock is taken under `SCHED`.
+- **A watch through another handle is refused while the object's watch stands unspent**, not
+  moved: a move let any holder of a shared object take another's watch unseen.
+- **A full queue gives up its oldest `Ready` for any other kind**: a queue of `Ready`s dropped an
+  arriving `ChildExited`, which nothing recovers.
 
 ---
 

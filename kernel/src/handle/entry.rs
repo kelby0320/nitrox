@@ -46,7 +46,7 @@ pub(crate) struct HandleEntry {
     pub next_owned: AtomicU64,
     /// Next free slot in the segment freelist ([`u32::MAX`] = tail).
     pub free_next: AtomicU32,
-    /// Nonzero while the handle is watched; read and cleared by its close, under the rank-3 lock.
+    /// A watch's mark, naming its generation, or 0; read and cleared by a close, under the rank-3 lock.
     pub watched: AtomicU32,
 }
 

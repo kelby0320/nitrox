@@ -175,7 +175,7 @@ pub const SYSCALLS: u64 = 32;
 /// Debug: write a user byte buffer to the kernel serial log. Not ABI-stable.
 pub const SYS_DEBUG_KPRINT: u64 = 0xFFFF_0000;
 
-/// Test builds only (`test-harness`): end the emulator with the low byte as a verdict (`isa-debug-exit`).
+/// Integration-test only (`test-harness`), absent from production: end QEMU with the low byte as verdict.
 #[cfg(feature = "test-harness")]
 pub const SYS_TEST_EXIT: u64 = 0xFFFF_0002;
 
@@ -185,7 +185,8 @@ const KPRINT_MAX: usize = 4096;
 /// Route a decoded syscall to its handler: `nr` is the number (RAX), `a0..a5` the argument
 /// registers (RDI, RSI, RDX, R10, R8, R9); returns the `isize` handed back in RAX.
 pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> isize {
-    // A handle syscall's read guard marks the context quiescent, for the next allocate or close.
+    // A handle syscall's read guard marks the context quiescent: the next allocate or close reclaims
+    // deferred closes.
     // TODO(smp): a non-lookup syscall, or SMP, may need `global::get().quiesce(current_ctx_id())`.
     match nr {
         SYS_HANDLE_CLOSE => encode(sys_handle_close(a0)),
@@ -219,9 +220,8 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         SYS_WAKE => encode(sys_wake(a0, a1)),
         SYS_HANDLE_WATCH => encode(sys_handle_watch(a0, a1)),
         SYS_DEBUG_KPRINT => encode(sys_kprint(a0, a1 as usize)),
-        // Test build only: end the QEMU run with the caller's verdict. Without `isa-debug-exit`
-        // the write is ignored and this **returns `Unsupported`**; parking the CPU instead
-        // deadlocked every later TLB shootdown.
+        // Without `isa-debug-exit` the write is ignored and this **returns `Unsupported`**: parking the
+        // CPU instead deadlocked every later TLB shootdown.
         #[cfg(feature = "test-harness")]
         SYS_TEST_EXIT => {
             report_fill_stats();

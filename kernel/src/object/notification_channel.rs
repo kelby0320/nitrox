@@ -77,9 +77,7 @@ impl NotificationChannel {
     }
 
     /// Enqueue `n`; `true` iff the channel went empty→signaled (the caller then wakes its
-    /// waiters). Overflow (`docs/spec/notification-format.md`): on a full queue an exception
-    /// notification evicts the oldest non-exception entry, counted as a drop, as a lost `Ready` would
-    /// stall its server; any other (or any into a queue all exceptions) is dropped.
+    /// waiters). A full queue gives up [`given_up_for`](Self::given_up_for)'s entry or drops `n`, a drop.
     pub(crate) fn enqueue(&self, tok: &mut SchedToken, n: Notification) -> bool {
         let inner = self.inner.get(tok);
         // "Signaled" is queue non-empty or a drop pending; report the edge to avoid a double wake.
@@ -89,20 +87,24 @@ impl NotificationChannel {
         } else if inner.queue.len() < Self::QUEUE_CAP {
             // `QUEUE_CAP` is reserved at construction, so this cannot refuse.
             let _ = inner.queue.push(n);
-        } else if n.is_exception() {
-            // Evict the oldest non-exception entry to keep fault info.
-            if let Some(i) = inner.queue.iter().position(|e| !e.is_exception()) {
-                inner.queue.remove(i);
-                let _ = inner.queue.push(n);
-                inner.dropped = inner.dropped.saturating_add(1);
-            } else {
-                // All exceptions and full: count the drop rather than grow or lose it silently.
-                inner.dropped = inner.dropped.saturating_add(1);
-            }
+        } else if let Some(i) = Self::given_up_for(&inner.queue, &n) {
+            inner.queue.remove(i);
+            let _ = inner.queue.push(n);
+            inner.dropped = inner.dropped.saturating_add(1);
         } else {
             inner.dropped = inner.dropped.saturating_add(1);
         }
         !was_signaled
+    }
+
+    /// What a full queue gives up for `n`: its oldest `Ready` for any other kind, else a fault's oldest not one.
+    fn given_up_for(queue: &[Notification], n: &Notification) -> Option<usize> {
+        use crate::libkern::notification::KIND_READY;
+        if n.kind() == KIND_READY {
+            return None;
+        }
+        let ready = queue.iter().position(|e| e.kind() == KIND_READY);
+        ready.or_else(|| n.is_exception().then(|| queue.iter().position(|e| !e.is_exception())).flatten())
     }
 
     /// **The test kernel's rule**: every 16th `Ready` is dropped, so a server's drop path runs in every
@@ -261,6 +263,32 @@ mod tests {
         assert_eq!(rest.len(), NotificationChannel::QUEUE_CAP, "stayed at capacity");
         assert_eq!(u64::from_le_bytes(rest[0].as_bytes()[8..16].try_into().unwrap()), 1, "the oldest evicted");
         assert!(rest.last().unwrap().is_exception(), "the seg_fault survived");
+    }
+
+    /// **A full queue gives up its oldest `Ready` for an exit or a fault**, and drops a `Ready`.
+    #[test]
+    fn a_full_queue_gives_up_a_ready_for_an_exit_or_a_fault_and_drops_a_ready() {
+        use crate::libkern::notification::{KIND_CHILD_EXITED, KIND_READY};
+        use crate::libkern::{ExitKind, ExitStatus};
+        init_global_heap();
+        let (obj, mut tok) = new_chan();
+        let tok = &mut tok;
+        let exit = |child| Notification::child_exited(child, ExitStatus { kind: ExitKind::Normal as u32, code: 0 });
+        obj.enqueue(tok, exit(1));
+        for key in 0..NotificationChannel::QUEUE_CAP as u64 - 1 {
+            obj.enqueue(tok, Notification::ready(key));
+        }
+        obj.enqueue(tok, exit(2));
+        obj.enqueue(tok, Notification::ready(99));
+        obj.enqueue(tok, Notification::seg_fault(7, 0x1000, FaultKind::NotMapped));
+        let first = obj.try_recv(tok).unwrap();
+        assert_eq!(u32::from_le_bytes(first.as_bytes()[4..8].try_into().unwrap()), 3, "each counted");
+        let rest: std::vec::Vec<_> = core::iter::from_fn(|| obj.try_recv(tok)).collect();
+        let key = |n: &Notification| u64::from_le_bytes(n.as_bytes()[8..16].try_into().unwrap());
+        let readies: std::vec::Vec<_> = rest.iter().filter(|n| n.kind() == KIND_READY).map(key).collect();
+        assert_eq!(readies, (2..63).collect::<std::vec::Vec<_>>(), "the two oldest given up, the last refused");
+        assert_eq!(rest.iter().filter(|n| n.kind() == KIND_CHILD_EXITED).count(), 2, "both exits kept");
+        assert!(rest.last().unwrap().is_exception(), "the fault kept");
     }
 
     /// **The rule drops in `enqueue`, after the edge is read**, so a drop into an empty queue

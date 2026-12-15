@@ -415,6 +415,7 @@ impl IpcChannel {
         self.inner.get(tok).recv_waiters.remove(thread);
     }
 
+    /// The queue its waiters and its watch are in, for a watch to be installed or ended.
     pub(crate) fn wait_queue<'a>(&'a self, tok: &'a mut SchedToken) -> &'a mut WaitQueue<{ IpcChannel::MAX_WAITERS }> {
         &mut self.inner.get(tok).recv_waiters
     }

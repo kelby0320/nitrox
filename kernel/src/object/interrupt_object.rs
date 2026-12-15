@@ -85,7 +85,7 @@ impl InterruptObject {
         inner.waiters.remove(thread);
     }
 
-    /// Take every waiter, leaving none.
+    /// The queue its waiters and its watch are in, for a watch to be installed or ended.
     pub(crate) fn wait_queue<'a>(
         &'a self,
         tok: &'a mut SchedToken,
@@ -93,6 +93,7 @@ impl InterruptObject {
         &mut self.inner.get(tok).waiters
     }
 
+    /// Take every waiter, leaving none.
     pub(crate) fn take_waiters(&self, tok: &mut SchedToken) -> Waiters<{ InterruptObject::MAX_WAITERS }> {
         let inner = self.inner.get(tok);
         inner.waiters.take()

@@ -438,6 +438,7 @@ impl Thread {
         self.sched.get(tok).waiters.remove(thread);
     }
 
+    /// The queue its waiters and its watch are in, for a watch to be installed or ended.
     pub(crate) fn wait_queue<'a>(&'a self, tok: &'a mut SchedToken) -> &'a mut WaitQueue<{ Thread::MAX_WAITERS }> {
         &mut self.sched.get(tok).waiters
     }

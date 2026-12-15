@@ -1,6 +1,7 @@
 //! Waitable objects: waiters added and removed, and objects signalled.
 
 use super::*;
+use crate::handle::HandleTable;
 use crate::libkern::handle::RawHandle;
 use crate::object::WaitQueue;
 use crate::object::wait_queue::{Ready, Watch};
@@ -88,7 +89,7 @@ pub fn request_terminate(process: &Process) -> bool {
 
 /// Wake every thread in `waiters`, just taken from `target`'s queue: mark `target` signalled in
 /// each one's wait, make runnable each that this wake is the first to claim, and post its watch.
-/// Whether any was. Caller holds `SCHED`. No allocation, no blocking — safe from the tick.
+/// Whether any was. Caller holds `SCHED`. No allocation, no blocking — safe from the fault path and the tick.
 pub(super) fn wake_all<const N: usize>(g: &mut SchedState, waiters: Waiters<N>, target: *mut ()) -> bool {
     let mut woke = false;
     for &th in waiters.iter() {
@@ -129,24 +130,26 @@ fn watch_queue<'a>(tok: &'a mut SchedToken, obj: &'a ObjectRef) -> Option<&'a mu
     })
 }
 
-/// **Watch `obj` through `handle`** (`sys_handle_watch`), posting at once if it is signalled at
-/// `now`. `held` runs under `SCHED`, marking the handle watched if it is still the caller's, so a
-/// close's read of the mark falls before the whole watch or after it.
+/// **Watch `obj` through `pid`'s `handle` in `table`** (`sys_handle_watch`), marked before `SCHED`,
+/// posting at once if signalled at `now`; `AlreadyExists` over another handle's unspent watch.
 pub fn watch(
+    table: &HandleTable,
     obj: &ObjectRef,
-    handle: RawHandle,
+    (handle, pid): (RawHandle, u32),
     key: u64,
     queue: Ref<NotificationChannel>,
     now: u64,
-    held: impl FnOnce() -> bool,
 ) -> Watched {
-    watch_in(&mut SCHED.lock(), obj, handle, key, queue, now, held)
+    let Some(mark) = table.mark_watched(handle, pid, obj.as_ptr()) else {
+        return Err((KError::InvalidHandle, queue));
+    };
+    watch_in(&mut SCHED.lock(), obj, handle, key, queue, now, || mark.holds())
 }
 
 /// A replaced watch's reference, or a refused watch's queue, to let go outside `SCHED`.
 pub type Watched = Result<Option<Ref<NotificationChannel>>, (KError, Ref<NotificationChannel>)>;
 
-/// [`watch`] under a hold of `SCHED`.
+/// [`watch`] under a hold of `SCHED`, while `held`, which takes no lock.
 pub(super) fn watch_in(
     g: &mut SchedState,
     obj: &ObjectRef,
@@ -161,7 +164,10 @@ pub(super) fn watch_in(
     if !held() {
         return Err((KError::InvalidHandle, queue));
     }
-    let (replaced, ready) = waiters.watch(Watch::new(queue, handle, key), signalled);
+    let (replaced, ready) = match waiters.watch(Watch::new(queue, handle, key), signalled) {
+        Ok(installed) => installed,
+        Err(queue) => return Err((KError::AlreadyExists, queue)),
+    };
     if let Some(ready) = ready {
         post_ready(g, ready);
     }

@@ -234,8 +234,10 @@ pub enum PressureLevel {
 
 The per-process notification queue has a default capacity of 64 entries. When the queue is full at delivery time:
 
-- **Exception variants** (`0x0100` range) evict the oldest non-exception entry and enqueue the new exception. This ensures fault information is preserved even under pressure. **The eviction counts as a drop**, so the next receive returns `NotificationsDropped` first: an evicted `Ready` lost unseen would stall the server waiting on it.
-- **Other variants** are dropped, and the queue's overflow counter is incremented. The next `sys_notif_recv` returns a synthetic `NotificationsDropped { count }` notification.
+- **Any variant but `Ready`** evicts the oldest `Ready` and is enqueued. A watcher recovers a lost `Ready` by looking at everything it watches; nothing recovers a lost `ChildExited` or fault, so a flood of `Ready`s loses neither.
+- **Exception variants** (`0x0100` range), meeting no `Ready`, evict the oldest non-exception entry and enqueue the new exception. This ensures fault information is preserved even under pressure.
+- **Every eviction counts as a drop**, so the next receive returns `NotificationsDropped` first: an evicted `Ready` lost unseen would stall the server waiting on it.
+- **Other variants**, and a `Ready` into a full queue, are dropped, and the queue's overflow counter is incremented. The next `sys_notif_recv` returns a synthetic `NotificationsDropped { count }` notification.
 
 The capacity is tunable per-process via spawn flags (deferred — not in initial implementation).
 

@@ -194,9 +194,12 @@ signalled posts at once, so nothing that lands between the drain and the watch i
 - **What may be watched** is what a wait takes, and its signal is the same: an IPC channel's end,
   a `PendingOperation`, a `Timer`, an `InterruptObject`, a `Thread`. A `NotificationChannel` is
   `Unsupported`, as a watch on one's own queue would post into what it watches; so is any kind
-  `sys_wait` refuses.
-- **One watch an object.** Watching it again through the same handle replaces the key and posts
-  nothing more; watching it through another handle moves the watch there.
+  `sys_wait` refuses. **A watch takes nothing**: an `InterruptObject`'s latched interrupt is a
+  wait's to take, so its watcher drains it by waiting, and a watch posts at once while one is latched.
+- **One watch an object.** Watching it again through the same handle replaces the key, and the old
+  key posts nothing; the new watch posts at once if the object is signalled, as any does. Watching
+  it through another handle replaces a spent watch, and is `AlreadyExists` while one stands unspent,
+  so no holder of a handle to a shared object takes another's watch.
 - **A watch belongs to its handle**: a close, a move by `sys_channel_send` or a spawn's grant, and
   the process's exit each end it. A duplicate is not watched, and `sys_ns_bind`, which leaves the
   handle, leaves its watch. A handle closed between its lookup and its watch is `InvalidHandle`.
