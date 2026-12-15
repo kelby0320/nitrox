@@ -359,7 +359,10 @@ hardware MMU's actual translations (the page tables): `map_vma`
 updates both atomically; `unmap_covering` does the inverse, returning
 what it took out as an `Unmapped`, which is shot down on every CPU
 before any frame, or the VMA holding the object that owns them, is
-released. `map_object`'s rollback is shot down before its object comes
+released. An anonymous mapping's frames are freed **in batches of a fixed array** of 64, each shot
+down before its frames are freed and the lock let go for it, so an unmap takes no allocation and is
+never refused for memory: a list of every present page, reserved first, was refused when memory was
+short, leaving freed memory mapped. `map_object`'s rollback is shot down before its object comes
 back. `map_vma` and `install_page` take `&mut self`: only a space no CPU has loaded, the
 ELF loader's, is filled eagerly, so neither takes the lock, and a rollback frees without a
 shootdown.

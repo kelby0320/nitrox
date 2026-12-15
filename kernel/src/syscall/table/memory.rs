@@ -130,7 +130,8 @@ fn protection(req: Rights) -> Protection {
 
 /// `sys_memory_unmap(addr, size)` — unmap the region at `addr` from the caller's address
 /// space. Unmaps the **whole** VMA covering `addr`; `size` is not yet honored for partial
-/// unmaps (TODO(mm)). Returns 0, or `InvalidArgument` if nothing is mapped at `addr`.
+/// unmaps (TODO(mm)). Returns 0, or `InvalidArgument` if nothing is mapped at `addr`; never
+/// refused for memory, as an anonymous mapping's frames are freed in batches of a fixed array.
 pub fn sys_memory_unmap(addr: u64, _size: u64) -> SysResult {
     let va = VirtAddr::new(addr);
     if !va.is_page_aligned() || addr >= USER_VIRT_END {
@@ -138,18 +139,8 @@ pub fn sys_memory_unmap(addr: u64, _size: u64) -> SysResult {
     }
     let proc_ref = crate::sched::current_process().ok_or(KError::KernelError)?;
     let asp = current_address_space(&proc_ref).ok_or(KError::KernelError)?;
-    let mut frames = crate::libkern::KVec::new();
-    let unmapped = loop {
-        match asp.unmap_covering(va, frames) {
-            Ok(Some(unmapped)) => break unmapped,
-            Ok(None) => return Err(KError::InvalidArgument),
-            Err((mut f, pages)) => {
-                f.try_reserve(pages as usize).map_err(|_| KError::OutOfMemory)?;
-                frames = f;
-            }
-        }
-    };
-    // Shot down on every CPU, then freed. IF-masked; `shootdown_all` is IF-robust.
+    let unmapped = asp.unmap_covering(va).ok_or(KError::InvalidArgument)?;
+    // Its last batch shot down on every CPU, then freed. IF-masked; `shootdown_all` is IF-robust.
     drop(unmapped);
     Ok(0)
 }

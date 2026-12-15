@@ -16,7 +16,7 @@ use crate::arch::Paging;
 use crate::arch::abi::{DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_MAP_END, USER_STACK_GUARD_SIZE};
 use crate::arch::paging::{ArchPaging, MapError as ArchMapError, PageFlags};
 use crate::libkern::lockrank::LockRank;
-use crate::libkern::{AllocError, KBox, KVec, SpinLock, SpinLockGuard};
+use crate::libkern::{AllocError, KBox, SpinLock, SpinLockGuard};
 use crate::mm::frame::Frame;
 use crate::mm::page_tables::UserTables;
 use crate::mm::vmm::{Backing, FaultAccess, Protection, VAddrRange, Vma, VmaTree};
@@ -550,62 +550,70 @@ impl AddressSpace {
         start < USER_STACK_BOTTOM && end > USER_STACK_GUARD_BOTTOM
     }
 
-    /// [`unmap_covering`](Self::unmap_covering), reserving as it asks. **Host tests only.**
+    /// [`unmap_covering`](Self::unmap_covering). **Host tests only.**
     #[cfg(test)]
     pub fn unmap_at(&self, addr: VirtAddr) -> Option<Unmapped> {
-        let mut frames = KVec::new();
-        loop {
-            match self.unmap_covering(addr, frames) {
-                Ok(unmapped) => return unmapped,
-                Err((mut f, pages)) => {
-                    f.try_reserve(pages as usize).expect("a host test's reserve");
-                    frames = f;
-                }
-            }
-        }
+        self.unmap_covering(addr)
     }
 
-    /// Remove the VMA covering `addr` and uninstall its PTEs. The anonymous frames, collected in
-    /// `frames`, and the VMA, keeping its backing object, come back as an [`Unmapped`], released
-    /// only after a shootdown. The production unmap (`sys_memory_unmap`).
+    /// Remove the VMA covering `addr` and uninstall its PTEs. The production unmap
+    /// (`sys_memory_unmap`).
     ///
-    /// `frames`' spare capacity must hold the frames, as nothing grows under the lock: if it is
-    /// too small, `frames` comes back with the pages needed, tree and PTEs untouched, to reserve
-    /// outside the lock and retry.
-    pub fn unmap_covering(
-        &self,
-        addr: VirtAddr,
-        mut frames: KVec<Frame>,
-    ) -> Result<Option<Unmapped>, (KVec<Frame>, u64)> {
+    /// **An anonymous mapping's frames are freed in batches of a fixed array**, each shot down
+    /// before its frames are freed, so an unmap takes no allocation and is never refused for
+    /// memory: a list of every present page, reserved first, was refused when memory was short,
+    /// leaving freed memory mapped. Each full batch is shot down and freed here, the lock let go
+    /// for it; the last comes back in the [`Unmapped`], with the VMA, which keeps its backing
+    /// object until the caller drops it, outside every lock. The VMA leaves the tree first, so a
+    /// page past a batch is reached by no new fault.
+    pub fn unmap_covering(&self, addr: VirtAddr) -> Option<Unmapped> {
         let mut guard = self.inner.lock();
-        // Only an anonymous mapping's frames come back, and only those its pages hold: reserving
-        // for a mapped 2 GiB file, or a stack's untouched pages, would ask for more than the
-        // largest allocation and refuse the unmap.
-        let pages = match guard.vma_tree.find_covering(addr) {
-            Some(v) if matches!(v.backing, Backing::Anonymous) => {
-                let page = |i: u64| VirtAddr::new(v.range.start().as_u64() + i * PAGE_SIZE as u64);
-                (0..v.range.pages()).filter(|&i| guard.tables.translate(page(i)).is_some()).count() as u64
-            }
-            Some(_) => 0,
-            None => return Ok(None),
-        };
-        if ((frames.capacity() - frames.len()) as u64) < pages {
-            return Err((frames, pages));
-        }
-        let boxed = guard.vma_tree.remove_covering(addr).expect("find_covering matched under the same hold");
+        let boxed = guard.vma_tree.remove_covering(addr)?;
+        let anonymous = matches!(boxed.backing, Backing::Anonymous);
+        let mut batch = Batch::new();
         for i in 0..boxed.range.pages() {
             let virt = VirtAddr::new(boxed.range.start().as_u64() + i * (PAGE_SIZE as u64));
-            let r = guard.tables.unmap(virt);
-            if let Ok(phys) = r
-                && matches!(boxed.backing, Backing::Anonymous)
-            {
-                // SAFETY: an anonymous page's frame, its PTE just cleared; freed after `Unmapped`'s shootdown.
-                let frame = unsafe { Frame::from_pte(phys) };
-                frames.try_push(frame).expect("within the spare capacity checked above");
-                guard.held.lost(1);
+            let Ok(phys) = guard.tables.unmap(virt) else { continue };
+            if !anonymous {
+                continue;
             }
+            if batch.is_full() {
+                drop(guard);
+                crate::tlb::shootdown_all();
+                batch = Batch::new();
+                guard = self.inner.lock();
+            }
+            // SAFETY: an anonymous page's frame, its PTE just cleared; freed after its batch's
+            // shootdown.
+            batch.push(unsafe { Frame::from_pte(phys) });
+            guard.held.lost(1);
         }
-        Ok(Some(Unmapped { _frames: frames, vma: Some(boxed) }))
+        Some(Unmapped { _frames: batch, vma: Some(boxed) })
+    }
+}
+
+/// The most anonymous frames an unmap holds at once, awaiting their shootdown: 1 KiB of stack.
+const UNMAP_BATCH: usize = 64;
+
+/// **Frames unmapped and not yet shot down**, a fixed array: freed, as it drops, only once the
+/// shootdown that must precede it has run.
+struct Batch {
+    frames: [Option<Frame>; UNMAP_BATCH],
+    len: usize,
+}
+
+impl Batch {
+    fn new() -> Self {
+        Batch { frames: [const { None }; UNMAP_BATCH], len: 0 }
+    }
+
+    fn is_full(&self) -> bool {
+        self.len == UNMAP_BATCH
+    }
+
+    fn push(&mut self, frame: Frame) {
+        self.frames[self.len] = Some(frame);
+        self.len += 1;
     }
 }
 
@@ -613,7 +621,7 @@ impl AddressSpace {
 /// whose drop can free its object's. Dropping it shoots them down on every CPU, then releases
 /// them, so it must be dropped outside every lock, as a shootdown requires.
 pub struct Unmapped {
-    _frames: KVec<Frame>,
+    _frames: Batch,
     vma: Option<KBox<Vma>>,
 }
 
@@ -745,7 +753,7 @@ fn rollback_object_map(mut guard: SpinLockGuard<'_, Inner>, start: VirtAddr, ins
         let virt = VirtAddr::new(start.as_u64() + i * (PAGE_SIZE as u64));
         let _ = guard.tables.unmap(virt);
     }
-    let unmapped = (installed > 0).then(|| Unmapped { _frames: KVec::new(), vma: None });
+    let unmapped = (installed > 0).then(|| Unmapped { _frames: Batch::new(), vma: None });
     drop(guard);
     drop(unmapped);
 }

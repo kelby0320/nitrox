@@ -193,15 +193,35 @@ fn uprot() -> Protection {
     Protection::WRITE | Protection::USER
 }
 
+/// **An anonymous unmap frees its frames a batch at a time, each after its shootdown**, taking no
+/// allocation: 200 pages are three full batches, shot down and freed inside the unmap, and a last
+/// one the caller's drop shoots down and frees.
 #[test]
-fn unmapping_an_object_needs_no_room_for_frames_and_an_anonymous_mapping_does() {
+fn an_anonymous_unmap_frees_each_batch_after_its_shootdown() {
     init_global_heap();
-    let mut asp = AddressSpace::new().unwrap();
+    let asp = AddressSpace::new().unwrap();
+    let r = range(PAGE * 1024, PAGE * 1224);
+    asp.map_vma_lazy(anon_box(r, uprot())).unwrap();
+    for i in 0..200 {
+        assert_eq!(asp.fault_in(va(PAGE * (1024 + i)), FaultAccess::Write), FaultIn::Mapped);
+    }
+    let (freed, shots) = (heap::frames_freed_by_this_thread(), crate::tlb::shootdowns_by_this_thread().0);
+    let unmapped = asp.unmap_at(r.start()).expect("unmapped whole");
+    let full = 200 / UNMAP_BATCH;
+    assert_eq!(crate::tlb::shootdowns_by_this_thread().0 - shots, full, "a shootdown a full batch");
+    assert_eq!(heap::frames_freed_by_this_thread() - freed, full * UNMAP_BATCH, "each full batch freed");
+    let at_last = crate::tlb::shootdowns_by_this_thread().1;
+    assert_eq!(at_last - freed, (full - 1) * UNMAP_BATCH, "the last batch freed after its shootdown");
+    assert_eq!(asp.held().now, 0);
+    drop(unmapped);
+    assert_eq!(heap::frames_freed_by_this_thread() - freed, 200, "every page");
+    assert_eq!(crate::tlb::shootdowns_by_this_thread().0 - shots, full + 1);
+
     let obj = into_obj(MemoryObject::try_new(PAGE as usize * 3).unwrap());
     asp.map_object(range(PAGE * 4, PAGE * 7), uprot(), obj, 0).unwrap();
-    asp.map_vma(anon_box(range(PAGE * 16, PAGE * 18), uprot())).unwrap();
-    assert!(matches!(asp.unmap_covering(va(PAGE * 5), KVec::new()), Ok(Some(_))));
-    assert_eq!(asp.unmap_covering(va(PAGE * 16), KVec::new()).err().map(|(_, pages)| pages), Some(2));
+    let freed = heap::frames_freed_by_this_thread();
+    drop(asp.unmap_at(va(PAGE * 5)).expect("an object's mapping"));
+    assert_eq!(heap::frames_freed_by_this_thread(), freed + 3, "the object's, as its last reference drops");
 }
 
 #[test]
@@ -512,11 +532,7 @@ fn an_anonymous_mapping_is_placed_and_backed_on_first_touch() {
     assert_eq!(asp.fault_in(touched, FaultAccess::Write), FaultIn::Mapped);
     assert!(is_mapped(&asp, touched) && !is_mapped(&asp, first.start()));
     let freed = heap::frames_freed_by_this_thread();
-    let asked = asp.unmap_covering(first.start(), KVec::new()).err().map(|(_, pages)| pages);
-    assert_eq!(asked, Some(1), "room for the page it holds, not its four");
-    let mut room = KVec::new();
-    room.try_reserve(1).unwrap();
-    drop(asp.unmap_covering(first.start(), room).ok().flatten().expect("unmapped whole"));
+    drop(asp.unmap_at(first.start()).expect("unmapped whole"));
     assert_eq!(heap::frames_freed_by_this_thread() - freed, 1, "the one page touched");
     let past = VAddrRange::new(va(USER_MAP_END - PAGE), va(USER_MAP_END + PAGE)).unwrap();
     assert_eq!(asp.map_anonymous(past, rw), Err(MapError::NotUserHalf));
@@ -706,8 +722,6 @@ fn an_unmap_is_shot_down_before_its_frames_or_its_object_are_freed() {
     }
 }
 
-/// **`copy_in` writes only anonymous memory present where it writes**: it refuses anything else,
-/// having written what came before.
 fn anywhere(asp: &AddressSpace, pages: u64) -> VAddrRange {
     let obj = into_obj(MemoryObject::try_new((pages * PAGE) as usize).unwrap());
     asp.map_object(Placement::Anywhere(pages * PAGE), uprot(), obj, 0).expect("room in the window")
