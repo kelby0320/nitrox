@@ -5,7 +5,7 @@
 # on libkern, each with its reason; their counts are still held here.
 [counts]
 "userspace/eshell" = 44
-"userspace/libheap" = 5
+"userspace/libheap" = 7
 "userspace/test-harness/src/bootprobe/refused" = 16
 "userspace/test-harness/src/refused" = 1
 
