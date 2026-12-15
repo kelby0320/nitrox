@@ -139,8 +139,9 @@ pub fn sys_memory_unmap(addr: u64, _size: u64) -> SysResult {
     }
     let proc_ref = crate::sched::current_process().ok_or(KError::KernelError)?;
     let asp = current_address_space(&proc_ref).ok_or(KError::KernelError)?;
+    // Shot down on every CPU as it goes, IF-masked; `shootdown_all` is IF-robust. The VMA, and
+    // with it perhaps its object's last reference, drops here, outside every lock.
     let unmapped = asp.unmap_covering(va).ok_or(KError::InvalidArgument)?;
-    // Its last batch shot down on every CPU, then freed. IF-masked; `shootdown_all` is IF-robust.
     drop(unmapped);
     Ok(0)
 }

@@ -93,7 +93,7 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `fs` | `fs/nitrox.rs`: a path in the program's namespace, a relative one against `PWD` (`pal/nitrox/names.rs`). A file is read and written through `sys_io_submit`, 64 KiB at most a call by way of a thread's bounce buffer, a memory object kept for the thread's life; a write past its end grows it first. It is grown, cut and made exclusively by resolves of the path it was opened by, which it keeps; a cut's size is read back (`libfs::cut`), a failed write cut back to the length it had, and its own handle kept, so a file moved or replaced while open fails the write rather than follow its old name (`TODO(file-resize-by-handle)`). A memory object, as the kernel's synthetic files are, is read as copied when opened; a directory opens, and is not read | `libos::fs`, `libfs`'s listing and copy, `librsproto`'s directory sessions; times from the parent's listing, on asking |
 | `paths` | `paths/nitrox.rs`: the working directory is `PWD`, which `set_current_dir` sets to a directory it has found; `:` joins a list, as `PATH` reads | `std::env`'s copy of the environment; `temp_dir` is `TMPDIR`'s or `/tmp`, `home_dir` `HOME`'s, `current_exe` `Unsupported` |
 | `time` | `time/nitrox.rs`: `Instant`, and `SystemTime` | `libos::time::now`, the monotonic clock, and `libos::time::wall`; the epoch on a machine whose wall clock could not be read |
-| `alloc` | `alloc/nitrox.rs` | `libheap::Heap`, the engine every program's heap is |
+| `alloc` | `alloc/nitrox.rs` | `libheap::LazyHeap`, the engine every program's heap is, over lazy anonymous mappings: 1 MiB arenas and classes to 64 KiB |
 | `io::error` | `io/error/nitrox.rs`: a code is a `KError`'s wire value | its kind is `libos::Error::kind()`'s |
 | `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | a spawned thread's run ends with them |
 | `random` | `random/nitrox.rs` | `libos::entropy`, the `/dev/entropy` the namespace binds, waiting while the generator is unseeded; with none, `fill_bytes` panics and `HashMap`'s keys are addresses, as `unsupported`'s are |
@@ -162,7 +162,7 @@ to `ports::CRATES`, as `rg`'s is to its list, and the image's licence check take
 lockfile names more, for other systems, which nothing builds.
 
 **The test ports**, `std-hello`, `std-panic`, `std-overflow`, `std-stop`, `std-threads`, `std-files`,
-`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process` and `std-net`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
+`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process`, `std-net` and `std-big`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
 ports` first. boot-probe runs each as a stage (`std_programs.rs`): `std-hello` prints its arguments,
 its environment and a thread-local starting at 100, then returns 72 from `main`; `std-panic` says
 why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs into its stack's guard and
@@ -186,7 +186,9 @@ moves through the working directory. `std-clock` sleeps 30 ms on an `Instant` an
 clock, held within 5 s of boot-probe's. `std-random` runs twice, and must hash one string
 differently each time; it fills two buffers through `getrandom`, which must differ from each other
 and from the other run's, neither all zeros. Run in a namespace with no generator, `getrandom` must
-refuse it, `NotFound`, read back as `std` reads the code.
+refuse it, `NotFound`, read back as `std` reads the code. `std-big` loads a 6 MiB table in its
+text and 32 MiB of `.bss`, grows a 40 MiB vector in place and frees it, and makes a 64 MiB zeroed
+one; boot-probe holds what `/proc/self/status` says it held to the memory each should cost.
 
 `std-process` starts `std-child` by name through `PATH` and by path, reads its output, feeds its
 stdin and reads its stdout and stderr, passes it an environment and a directory, lets it inherit

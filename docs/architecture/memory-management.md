@@ -234,8 +234,8 @@ bytes through the HHDM:
   mapping or another CPU may write the frame meanwhile, and a `&[u8]` over such bytes, a
   non-atomic copy, or atomics of two sizes over one word race. Relaxed loads and stores are plain
   moves on x86_64. Owners lend views: `MemoryObject::page` (with `copy_in` and `copy_out` over
-  it), a `FileObject`'s cache pages, and `AddressSpace::copy_in`, which writes the anonymous
-  memory mapped at an address. The RAM disk, whose copies stand in for a device's, reaches an I/O
+  it), a `FileObject`'s cache pages, and a fresh `Frame`'s own, which the ELF loader fills with a
+  segment's file bytes before `AddressSpace::install_page` maps it. The RAM disk, whose copies stand in for a device's, reaches an I/O
   request's frames through views too.
 - **`hhdm`**: the address of memory no owner lends, which its caller reaches in its own `unsafe`:
   ACPI's tables, the page tables, a DMA buffer's memory. The slab reaches its own pages through
@@ -356,14 +356,15 @@ tree with a top-level page-table root under a single
 [kernel/docs/lock-ordering.md](../../kernel/docs/lock-ordering.md)).
 It is the bridge between the VMM's bookkeeping (the tree) and the
 hardware MMU's actual translations (the page tables): `map_vma`
-updates both atomically; `unmap_covering` does the inverse, returning
-what it took out as an `Unmapped`, which is shot down on every CPU
-before any frame, or the VMA holding the object that owns them, is
-released. An anonymous mapping's frames are freed **in batches of a fixed array** of 64, each shot
-down before its frames are freed and the lock let go for it, so an unmap takes no allocation and is
-never refused for memory: a list of every present page, reserved first, was refused when memory was
-short, leaving freed memory mapped. `map_object`'s rollback is shot down before its object comes
-back. `map_vma` and `install_page` take `&mut self`: only a space no CPU has loaded, the
+updates both under one hold. `unmap_covering` takes a VMA's pages down with the lock let go for
+each shootdown, and the VMA stays in the tree, marked **unmapping**, until after the last: nothing is
+placed over its range while a CPU may still hold a translation into it, and a fault, a file fill or a
+second unmap there is refused as if it were gone. Only then is it removed and handed back, for the
+caller to drop outside every lock, as it may hold its object's last reference. An anonymous
+mapping's frames are freed **in batches of a fixed array** of 64, each after its shootdown, so an
+unmap takes no allocation and is never refused for memory: a list of every present page, reserved
+first, was refused when memory was short, leaving freed memory mapped. `map_object`'s rollback holds
+its range the same way while it is shot down, before its object comes back. `map_vma` and `install_page` take `&mut self`: only a space no CPU has loaded, the
 ELF loader's, is filled eagerly, so neither takes the lock, and a rollback frees without a
 shootdown.
 
@@ -419,9 +420,7 @@ shootdown.
   `UserTables::unmap` returns the `PhysAddr` it cleared;
   `unmap_covering` and `Drop` branch on `Vma.backing`: for
   `Backing::Anonymous` the frame was owned by the mapping, and is
-  taken back as a `Frame` (`from_pte`) and freed as it drops, an unmap's after its shootdown.
-  An unmap reserves room for the frames its pages hold, counted under the hold, not for every
-  page of the range, which for a lazy mapping may be mostly untouched;
+  taken back as a `Frame` (`from_pte`) and freed as it drops, an unmap's after its shootdown;
   for `Backing::Object` the frame is owned by
   the `MemoryObject` (kept alive by the reference the backing holds) and is
   **not** freed — the object frees its frames when its last reference drops.

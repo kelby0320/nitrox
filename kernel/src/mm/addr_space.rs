@@ -1,7 +1,8 @@
 //! Per-process virtual address space.
 //!
 //! [`AddressSpace`] pairs a [`VmaTree`] with a top-level page-table root (the PML4 on x86_64)
-//! under one [`SpinLock`]: `map_vma` updates both atomically, `unmap_covering` does the inverse.
+//! under one [`SpinLock`]: `map_vma` updates both under one hold. `unmap_covering` lets it go for
+//! each shootdown, its VMA keeping the range in the tree until the last, so none is placed over it.
 //!
 //! - **Eager vs lazy anonymous allocation.** `map_vma` allocates a frame per page up front;
 //!   `map_vma_lazy` reserves the range and [`fault_in`](AddressSpace::fault_in) backs each page
@@ -310,7 +311,7 @@ impl AddressSpace {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
 
-        let Some(vma) = inner.vma_tree.find_covering(addr) else {
+        let Some(vma) = live_covering(&inner.vma_tree, addr) else {
             return FaultIn::NoVma;
         };
         // A kernel copy, unlike the CPU, checks no page's user bit.
@@ -405,13 +406,13 @@ impl AddressSpace {
             let virt = VirtAddr::new(range.start().as_u64() + i * (PAGE_SIZE as u64));
             let frame = object.frame_to_map(first + i as usize).expect("an object as large as the range");
             // SAFETY: `frame` is owned by the `MemoryObject` the VMA will keep alive until an
-            // unmap's shootdown (`Unmapped`), or a rollback's; aliasing a frame already
+            // unmap's last shootdown, or a rollback's; aliasing a frame already
             // mapped elsewhere is intended (shared memory). No frame is
             // allocated or zeroed here — the object owns them.
             match unsafe { guard.tables.map(virt, frame, flags) } {
                 Ok(()) => installed += 1,
                 Err(ArchMapError::OutOfMemory) => {
-                    rollback_object_map(guard, range.start(), installed);
+                    self.rollback_object_map(guard, boxed, installed);
                     return Err((object, MapError::OutOfMemory));
                 }
                 Err(ArchMapError::AlreadyMapped) => {
@@ -429,8 +430,8 @@ impl AddressSpace {
         match guard.vma_tree.insert(boxed) {
             Ok(()) => Ok(range),
             Err(mut b) => {
-                rollback_object_map(guard, range.start(), installed);
                 let Backing::Object(object) = b.take_backing() else { unreachable!("an object-backed VMA") };
+                self.rollback_object_map(guard, b, installed);
                 Err((object, MapError::Overlap))
             }
         }
@@ -499,7 +500,7 @@ impl AddressSpace {
     /// only **outside** this AS lock.
     pub fn file_backing(&self, addr: VirtAddr) -> Option<(Ref<FileObject>, usize)> {
         let guard = self.inner.lock();
-        let vma = guard.vma_tree.find_covering(addr)?;
+        let vma = live_covering(&guard.vma_tree, addr)?;
         let (file, index) = file_page(vma, addr)?;
         Some((file.clone(), index))
     }
@@ -518,7 +519,7 @@ impl AddressSpace {
     ) -> FilePage {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
-        let Some(vma) = inner.vma_tree.find_covering(addr) else {
+        let Some(vma) = live_covering(&inner.vma_tree, addr) else {
             return FilePage::Changed;
         };
         if file_page(vma, addr).is_none_or(|(file, at)| file.as_ptr() != object.as_ptr() || at != index) {
@@ -550,21 +551,23 @@ impl AddressSpace {
 
     /// [`unmap_covering`](Self::unmap_covering). **Host tests only.**
     #[cfg(test)]
-    pub fn unmap_at(&self, addr: VirtAddr) -> Option<Unmapped> {
+    pub fn unmap_at(&self, addr: VirtAddr) -> Option<KBox<Vma>> {
         self.unmap_covering(addr)
     }
 
-    /// Remove the VMA covering `addr` and uninstall its PTEs (`sys_memory_unmap`). **An anonymous
-    /// mapping's frames are freed in batches of a fixed array**, each shot down first, so an unmap
-    /// takes no allocation and is never refused for memory. The last batch, and the VMA, which keeps
-    /// its object, come back in the [`Unmapped`], for the caller to drop outside every lock.
-    pub fn unmap_covering(&self, addr: VirtAddr) -> Option<Unmapped> {
+    /// Unmap the VMA covering `addr` (`sys_memory_unmap`), with no lock held, and hand it back to be
+    /// dropped outside every lock, as it may hold its object's last reference. **An anonymous
+    /// mapping's frames are freed in batches of a fixed array**, each after its shootdown, so an
+    /// unmap is never refused for memory; the VMA, [unmapping](Vma::unmapping), holds its range in
+    /// the tree until the last.
+    pub fn unmap_covering(&self, addr: VirtAddr) -> Option<KBox<Vma>> {
         let mut guard = self.inner.lock();
-        let boxed = guard.vma_tree.remove_covering(addr)?;
-        let anonymous = matches!(boxed.backing, Backing::Anonymous);
+        let vma = live_covering(&guard.vma_tree, addr)?;
+        vma.begin_unmap();
+        let (range, anonymous) = (vma.range, matches!(vma.backing, Backing::Anonymous));
         let mut batch = Batch::new();
-        for i in 0..boxed.range.pages() {
-            let virt = VirtAddr::new(boxed.range.start().as_u64() + i * (PAGE_SIZE as u64));
+        for i in 0..range.pages() {
+            let virt = VirtAddr::new(range.start().as_u64() + i * (PAGE_SIZE as u64));
             let Ok(phys) = guard.tables.unmap(virt) else { continue };
             if !anonymous {
                 continue;
@@ -575,12 +578,37 @@ impl AddressSpace {
                 batch = Batch::new();
                 guard = self.inner.lock();
             }
-            // SAFETY: an anonymous page's frame, its PTE just cleared; freed after its batch's
-            // shootdown.
+            // SAFETY: an anonymous page's frame, its PTE just cleared, freed after its batch's
+            // shootdown; the VMA, unmapping, keeps any other mapping off its range until the last.
             batch.push(unsafe { Frame::from_pte(phys) });
             guard.held.lost(1);
         }
-        Some(Unmapped { _frames: batch, vma: Some(boxed) })
+        drop(guard);
+        crate::tlb::shootdown_all();
+        drop(batch);
+        self.inner.lock().vma_tree.remove_covering(range.start())
+    }
+
+    /// Roll back a partial `map_object`: uninstall `installed` PTEs from its range's start, the
+    /// object's frames, none freed. If any was mapped, `boxed`, unmapping, holds the range in the
+    /// tree while they are shot down; the object may be released once this returns.
+    fn rollback_object_map(&self, mut guard: SpinLockGuard<'_, Inner>, boxed: KBox<Vma>, installed: u64) {
+        let start = boxed.range.start();
+        for i in 0..installed {
+            let _ = guard.tables.unmap(VirtAddr::new(start.as_u64() + i * (PAGE_SIZE as u64)));
+        }
+        if installed == 0 {
+            drop(guard);
+            return;
+        }
+        boxed.begin_unmap();
+        let held = guard.vma_tree.insert(boxed);
+        drop(guard);
+        crate::tlb::shootdown_all();
+        if held.is_ok() {
+            let removed = self.inner.lock().vma_tree.remove_covering(start);
+            drop(removed);
+        }
     }
 }
 
@@ -605,27 +633,6 @@ impl Batch {
     fn push(&mut self, frame: Frame) {
         self.frames[self.len] = Some(frame);
         self.len += 1;
-    }
-}
-
-/// What an unmap took out of a live address space's page tables: anonymous frames, and a VMA
-/// whose drop can free its object's. Dropping it shoots them down on every CPU, then releases
-/// them, so it must be dropped outside every lock, as a shootdown requires.
-pub struct Unmapped {
-    _frames: Batch,
-    vma: Option<KBox<Vma>>,
-}
-
-impl Unmapped {
-    /// The VMA unmapped, if a VMA was.
-    pub fn vma(&self) -> Option<&Vma> {
-        self.vma.as_deref()
-    }
-}
-
-impl Drop for Unmapped {
-    fn drop(&mut self) {
-        crate::tlb::shootdown_all();
     }
 }
 
@@ -716,6 +723,11 @@ fn place(tree: &VmaTree, at: Placement) -> Result<VAddrRange, MapError> {
     }
 }
 
+/// The VMA covering `addr`, unless its pages are coming down: then it only holds its range.
+fn live_covering(tree: &VmaTree, addr: VirtAddr) -> Option<&Vma> {
+    tree.find_covering(addr).filter(|v| !v.unmapping())
+}
+
 /// The file `vma` maps and the page of it at `addr`, which `vma` covers; `None` for another backing.
 fn file_page(vma: &Vma, addr: VirtAddr) -> Option<(&Ref<FileObject>, usize)> {
     let Backing::File { file, first } = &vma.backing else { return None };
@@ -734,19 +746,6 @@ fn rollback_partial_map(inner: &mut Inner, start: VirtAddr, installed: u64) {
             inner.held.lost(1);
         }
     }
-}
-
-/// Roll back a partial `map_object`: uninstall `installed` PTEs from `start` but **do not free
-/// the frames** (the `MemoryObject` owns them), then release the lock and shoot them down, if any
-/// page was mapped. The space is live, so the object may be released only once this returns.
-fn rollback_object_map(mut guard: SpinLockGuard<'_, Inner>, start: VirtAddr, installed: u64) {
-    for i in 0..installed {
-        let virt = VirtAddr::new(start.as_u64() + i * (PAGE_SIZE as u64));
-        let _ = guard.tables.unmap(virt);
-    }
-    let unmapped = (installed > 0).then(|| Unmapped { _frames: Batch::new(), vma: None });
-    drop(guard);
-    drop(unmapped);
 }
 
 /// Translate the VMA-level [`Protection`] and [`Caching`] into hardware [`PageFlags`].

@@ -293,6 +293,11 @@ gate by eight boots. Where it departs:
   bytes where 61.1 MB of images were copied. The load is still most of a spawn, a word at a time,
   as a racing writer needs.
 - **An unmap's batch is 64 frames** (A.3), 1 KiB of stack, as an `Option<Frame>` is 16 bytes.
+- **An unmapping VMA holds its range until its last shootdown.** The unmap lets its lock go for each
+  batch's shootdown; with the VMA out of the tree first, as built, a map placed in that gap went over
+  pages not yet cleared, and the walk then freed the new mapping's frames (the review of #509). The
+  VMA now stays in the tree, marked, refusing a fault, a file fill and a second unmap, and leaves
+  after the last shootdown; `map_object`'s rollback holds its range the same way.
 - **`libheap`'s raw system calls rise from 5 to 7**, the lazy source's map and unmap, in a commit
   of their own, as `raw-syscalls.toml` asks.
 - **The kernel heap has no failure hook**, so a load's sweep refuses its frames; its two heap
@@ -300,7 +305,10 @@ gate by eight boots. Where it departs:
 - **The gate's sizes are the plan's halved** against what was free: a 40 MiB vector and a 64 MiB
   zeroed one, so a control fails at its own line, not by running out. `std-big`'s image is
   6,492,176 bytes, its `.bss` 32 MiB. On `test-qemu`'s machine: 6 MiB resident at its start, 40 MiB
-  given back on the drop, the peak raised 0 KiB by the zeroed vector.
+  given back on the drop.
+- **The zeroed vector's cost is read by `resident=` while it lives**, at most 1 MiB. Read by
+  `peak=`, as built, it was weighed against a peak the 40 MiB vector had already raised, and a
+  32 MiB fill passed (the review of #509); that fill now reads 32,776 KiB, and fails.
 - **Two of the gate's controls first missed**: `std` moved to `Heap` for `alloc` alone, which
   `alloc_zeroed` passed around; and a page read one off in every program, which timed the boot
   out. Moved whole, and narrowed to a segment past 4 MiB, each fails `std-big`'s line.

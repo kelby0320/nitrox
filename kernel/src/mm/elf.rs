@@ -168,8 +168,8 @@ pub fn load_elf<I: Image + ?Sized>(asp: &mut AddressSpace, image: &I) -> Result<
 
     // The stack VMA is reserved **lazily**: no frames now, each page is faulted in zeroed by
     // `AddressSpace::fault_in` on first touch. It is pure zero-fill with no loader-written
-    // content (entry is register-based). PT_LOAD segments stay eager because the loader copies
-    // file bytes into their frames.
+    // content (entry is register-based). A PT_LOAD segment is lazy too, but for its pages holding
+    // file bytes, which the loader makes and fills.
     let stack_range = VAddrRange::new(VirtAddr::new(STACK_TOP - STACK_SIZE), VirtAddr::new(STACK_TOP))
         .expect("stack range constants are valid by construction");
     let stack_vma = KBox::try_new(Vma::new(stack_range, Protection::WRITE | Protection::USER))
@@ -732,7 +732,7 @@ mod tests {
             let mut asp = AddressSpace::new().unwrap();
             let bytes = ElfBuilder::new().load_segment(0x400000, flags, vec![0u8; 4], 4).build();
             load_elf(&mut asp, &bytes).unwrap();
-            let prot = asp.unmap_at(VirtAddr::new(0x400000)).unwrap().vma().unwrap().prot;
+            let prot = asp.unmap_at(VirtAddr::new(0x400000)).unwrap().prot;
             assert_eq!(prot.contains(Protection::WRITE), write, "flags {flags:#x}");
             assert_eq!(prot.contains(Protection::EXEC), exec, "flags {flags:#x}");
         }
@@ -831,6 +831,40 @@ mod tests {
         assert_eq!(load_elf(&mut asp, &small(MAX_LOADS + 1)), Err(ElfLoadError::TooLarge));
     }
 
+    /// Two segments' bound is the image's four pages and one each: six, two naming one file page.
+    #[test]
+    fn the_pages_made_at_load_reach_the_bound_and_not_a_page_past_it() {
+        init_global_heap();
+        let data = pattern(3 * PAGE_SIZE);
+        let second = |pages: u64| {
+            let mut bytes = ElfBuilder::new()
+                .load_segment(0x1000_0000, PF_R, data.clone(), data.len() as u64)
+                .load_segment(0x2000_0000, PF_R, vec![], 4 * PAGE_SIZE as u64)
+                .build();
+            assert_eq!(bytes.len(), 4 * PAGE_SIZE, "headers, then the data's three pages");
+            patch_phdr(&mut bytes, 1, 8, 0);
+            patch_phdr(&mut bytes, 1, 32, pages * PAGE_SIZE as u64);
+            bytes
+        };
+        let mut asp = AddressSpace::new().unwrap();
+        load_elf(&mut asp, &second(3)).expect("three and three: at the bound");
+        let mut asp = AddressSpace::new().unwrap();
+        assert_eq!(load_elf(&mut asp, &second(4)), Err(ElfLoadError::TooLarge), "three and four");
+    }
+
+    /// From inside a page, a segment of no file bytes would end in that page, and makes none.
+    #[test]
+    fn a_segment_of_no_file_bytes_makes_no_page_at_load() {
+        init_global_heap();
+        let bytes = ElfBuilder::new()
+            .load_segment(0x40_0000, PF_R | PF_X, pattern(64), 64)
+            .load_segment(0x60_0010, PF_R | PF_W, vec![], 4 * PAGE_SIZE as u64)
+            .build();
+        let mut asp = AddressSpace::new().unwrap();
+        assert_eq!(load_elf(&mut asp, &bytes).map(|info| info.file_bytes), Ok(64));
+        assert_eq!(asp.held().now, 1, "the text's page alone");
+    }
+
     /// As the link script makes one: its headers inside its first segment, for `__ehdr_start`.
     #[test]
     fn an_image_with_its_headers_inside_its_text_loads() {
@@ -889,7 +923,7 @@ mod tests {
 
     #[test]
     fn a_load_refused_at_each_frame_frees_what_it_made() {
-        use crate::mm::frame::fail_frames_after;
+        use crate::mm::frame::{self, fail_frames_after};
         init_global_heap();
         let bytes = ElfBuilder::new()
             .load_segment(0x40_0000, PF_R | PF_X, pattern(2 * PAGE_SIZE), 2 * PAGE_SIZE as u64)
@@ -897,6 +931,9 @@ mod tests {
             .build();
         let mut refusals = 0;
         for n in 0.. {
+            let taken = frame::frames_taken_by_this_thread();
+            let (freed, tables) =
+                (frame::frames_dropped_by_this_thread(), crate::arch::page_tables_made_by_this_thread());
             let mut asp = AddressSpace::new().unwrap();
             fail_frames_after(Some(n));
             let loaded = load_elf(&mut asp, &bytes);
@@ -906,10 +943,11 @@ mod tests {
             }
             assert_eq!(loaded, Err(ElfLoadError::OutOfMemory), "refused at frame {n}");
             refusals += 1;
-            let made = asp.held().now;
-            let freed = heap::frames_freed_by_this_thread();
             drop(asp);
-            assert!(heap::frames_freed_by_this_thread() - freed > made, "refused at frame {n}: its {made} pages freed");
+            let kept = crate::arch::page_tables_made_by_this_thread() - tables;
+            let freed = frame::frames_dropped_by_this_thread() - freed;
+            let taken = frame::frames_taken_by_this_thread() - taken;
+            assert_eq!(taken, freed + kept, "refused at frame {n}: all freed but the {kept} page tables kept");
         }
         assert!(refusals >= 4, "each data page and the tables were refused in turn: {refusals}");
     }

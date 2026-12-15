@@ -63,18 +63,18 @@ fn main() {
     drop(big);
     let fell = held.saturating_sub(status("resident="));
 
-    let before = status("peak=");
+    let before = status("resident=");
     let zeroed = vec![0u8; 64 * MIB];
     if [0, zeroed.len() / 2, zeroed.len() - 1].iter().any(|&i| black_box(&zeroed)[i] != 0) {
         fail("the zeroed vector is not zero");
     }
-    let rose = status("peak=") - before;
+    let cost = status("resident=").saturating_sub(before);
     drop(zeroed);
     println!("a 64 MiB zeroed vector, zero where read");
     println!(
-        "resident {} MiB at start; fell {} MiB on the drop; the zeroed vector raised the peak {} KiB",
+        "resident {} MiB at start; fell {} MiB on the drop; the zeroed vector cost {} KiB",
         start / MIB,
         fell / MIB,
-        rose >> 10
+        cost >> 10
     );
 }

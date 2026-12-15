@@ -499,14 +499,23 @@ mod tests {
     std::thread_local! {
         /// Mappings this thread's sources have made, to tell a slot from a mapping of its own.
         static MAPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+        static UNMAPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     }
 
     fn maps() -> usize {
         MAPS.with(core::cell::Cell::get)
     }
 
-    /// Page-aligned, zeroed `std::alloc` regions, as both target sources' read zero.
-    fn host_map(size: usize) -> Option<Mapping> {
+    fn unmaps() -> usize {
+        UNMAPS.with(core::cell::Cell::get)
+    }
+
+    /// Page-aligned, zeroed `std::alloc` regions, as both target sources' read zero, refused past
+    /// `most`, as theirs are.
+    fn host_map(size: usize, most: usize) -> Option<Mapping> {
+        if size > most {
+            return None;
+        }
         let layout = std::alloc::Layout::from_size_align(size, PAGE_SIZE).ok()?;
         // SAFETY: non-zero `size` (arenas/large maps are always > 0).
         let p = unsafe { std::alloc::alloc_zeroed(layout) };
@@ -518,6 +527,7 @@ mod tests {
         let layout = std::alloc::Layout::from_size_align(size, PAGE_SIZE).unwrap();
         // SAFETY: `m.ptr`/`layout` match the `map` allocation.
         unsafe { std::alloc::dealloc(m.ptr, layout) };
+        UNMAPS.with(|u| u.set(u.get() + 1));
     }
 
     /// Host [`ArenaSource`] with the committed source's sizes.
@@ -530,7 +540,7 @@ mod tests {
         const MAP_MAX: usize = MEMOBJ_MAX_SIZE;
         const HEADROOM: bool = false;
         fn map(size: usize) -> Option<Mapping> {
-            host_map(size)
+            host_map(size, Self::MAP_MAX)
         }
         unsafe fn unmap(m: Mapping, size: usize) {
             host_unmap(m, size)
@@ -546,7 +556,7 @@ mod tests {
         const MAP_MAX: usize = 4 * 1024 * 1024;
         const HEADROOM: bool = true;
         fn map(size: usize) -> Option<Mapping> {
-            host_map(size)
+            host_map(size, Self::MAP_MAX)
         }
         unsafe fn unmap(m: Mapping, size: usize) {
             host_unmap(m, size)
@@ -643,6 +653,84 @@ mod tests {
         assert_ne!(moved, p, "past its mapping");
         // SAFETY: `moved` is a live 500 KiB allocation, its first 100 KiB copied.
         assert!(unsafe { core::slice::from_raw_parts(moved, 100 * 1024) }.iter().all(|&b| b == 0x5A));
+        // SAFETY: `moved`/`at(500 KiB)` a matching pair, freed once.
+        unsafe { l.dealloc(moved, at(500 * 1024)) };
+    }
+
+    /// The mapping `alloc_large` made for `p`: its base and length, from the header below `p`.
+    fn mapping_of(p: *mut u8) -> (usize, usize) {
+        // SAFETY: `p` is a live large allocation, its header just below it in its mapping.
+        let hdr = unsafe { &*p.cast::<LargeHeader>().sub(1) };
+        (hdr.base.addr(), hdr.map_len)
+    }
+
+    #[test]
+    fn a_large_allocation_grows_in_place_to_its_mappings_end_and_no_further() {
+        let l = lazy();
+        let at = |n| Layout::from_size_align(n, 8).unwrap();
+        let p = l.alloc(at(100 * 1024));
+        let (base, len) = mapping_of(p);
+        let room = base + len - p.addr();
+        // SAFETY: `p`/`at(100 KiB)` a matching pair; a non-zero size.
+        let grown = unsafe { l.realloc(p, at(100 * 1024), room) };
+        assert_eq!(grown, p, "to its mapping's last byte");
+        // SAFETY: `grown`/`at(room)` a matching pair; a non-zero size.
+        let moved = unsafe { l.realloc(grown, at(room), room + 1) };
+        assert_ne!(moved, p, "a byte past it");
+        // SAFETY: `moved`/`at(room + 1)` a matching pair, freed once.
+        unsafe { l.dealloc(moved, at(room + 1)) };
+    }
+
+    /// The rule is half its mapping, kept or given back: a mapping is never unmapped in part.
+    #[test]
+    fn a_shrink_to_half_its_mapping_stays_in_place_and_below_it_moves() {
+        let c = engine();
+        let at = |n| Layout::from_size_align(n, 8).unwrap();
+        let p = c.alloc(at(5000));
+        let half = mapping_of(p).1 / 2;
+        assert!(half > SMALL_MAX, "both sizes past the classes' top");
+        // SAFETY: `p`/`at(5000)` a matching pair; a non-zero size.
+        let kept = unsafe { c.realloc(p, at(5000), half) };
+        assert_eq!(kept, p, "half its mapping");
+        // SAFETY: `kept`/`at(half)` a matching pair; a non-zero size.
+        let moved = unsafe { c.realloc(kept, at(half), half - 1) };
+        assert_ne!(moved, p, "less than half");
+        // SAFETY: `moved`/`at(half - 1)` a matching pair, freed once.
+        unsafe { c.dealloc(moved, at(half - 1)) };
+    }
+
+    /// A slot grown past the classes' top moves with its bytes and is freed; so is a mapping.
+    #[test]
+    fn a_moving_resize_copies_its_bytes_and_frees_what_it_left() {
+        fn from_the_top_slot<S: ArenaSource>(e: &HeapEngine<S>) {
+            let at = |n| Layout::from_size_align(n, 8).unwrap();
+            let (from, to) = (S::CLASS_MAX, S::CLASS_MAX * 3);
+            let p = e.alloc(at(from));
+            // SAFETY: `p` is a live slot of `from` bytes.
+            unsafe { core::ptr::write_bytes(p, 0x3C, from) };
+            // SAFETY: `p`/`at(from)` a matching pair; a non-zero size.
+            let moved = unsafe { e.realloc(p, at(from), to) };
+            assert_ne!(moved, p, "a mapping of its own");
+            // SAFETY: `moved` is a live allocation of `to` bytes, its first `from` copied.
+            assert!(unsafe { core::slice::from_raw_parts(moved, from) }.iter().all(|&b| b == 0x3C));
+            let again = e.alloc(at(from));
+            assert_eq!(again, p, "the slot freed, and handed out again");
+            // SAFETY: each a matching pair from just above, freed once.
+            unsafe {
+                e.dealloc(again, at(from));
+                e.dealloc(moved, at(to));
+            }
+        }
+        from_the_top_slot(&engine());
+        let l = lazy();
+        from_the_top_slot(&l);
+
+        let at = |n| Layout::from_size_align(n, 8).unwrap();
+        let p = l.alloc(at(100 * 1024));
+        let before = unmaps();
+        // SAFETY: `p`/`at(100 KiB)` a matching pair; a non-zero size.
+        let moved = unsafe { l.realloc(p, at(100 * 1024), 500 * 1024) };
+        assert_eq!(unmaps() - before, 1, "the mapping it left");
         // SAFETY: `moved`/`at(500 KiB)` a matching pair, freed once.
         unsafe { l.dealloc(moved, at(500 * 1024)) };
     }

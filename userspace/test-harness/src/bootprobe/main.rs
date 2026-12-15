@@ -247,8 +247,8 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & restart_test(root)
         & services_test(root)
         & power_endpoint_test(root)
-        & logs_test(root);
-    memory_line(root);
+        & logs_test(root)
+        & memory_line(root);
     verdict(ok);
     // **Reached only where the verdict device is absent** — every gate except `test-qemu`
     // boots this image without `isa-debug-exit`, so `SYS_TEST_EXIT` returns `Unsupported`.

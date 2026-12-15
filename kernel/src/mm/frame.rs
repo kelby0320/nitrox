@@ -37,12 +37,20 @@ fn take(order: usize, zero: bool) -> Option<PhysAddr> {
 std::thread_local! {
     static FRAMES_LEFT: core::cell::Cell<Option<usize>> = const { core::cell::Cell::new(None) };
     static TAKEN: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static DROPPED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 /// Frames this thread has taken as a `Frame` or `FrameBlock`, to weigh against those it freed.
 #[cfg(test)]
 pub fn frames_taken_by_this_thread() -> usize {
     TAKEN.with(core::cell::Cell::get)
+}
+
+/// Frames this thread has freed by dropping a `Frame` or `FrameBlock`, unlike the heap's count
+/// of every free, which takes in the kernel heap's own blocks.
+#[cfg(test)]
+pub fn frames_dropped_by_this_thread() -> usize {
+    DROPPED.with(core::cell::Cell::get)
 }
 
 /// Let this thread take `n` more frames or blocks, failing every one after, or any with `None`.
@@ -103,6 +111,8 @@ impl Frame {
 
 impl Drop for Frame {
     fn drop(&mut self) {
+        #[cfg(test)]
+        DROPPED.with(|d| d.set(d.get() + 1));
         // SAFETY: a frame `take` made at order 0, which this value alone owned.
         unsafe { heap::buddy_free(self.0, 0) }
     }
@@ -134,6 +144,8 @@ impl FrameBlock {
 
 impl Drop for FrameBlock {
     fn drop(&mut self) {
+        #[cfg(test)]
+        DROPPED.with(|d| d.set(d.get() + (1 << self.order)));
         // SAFETY: a block `take` made at `order`, which this value alone owned.
         unsafe { heap::buddy_free(self.phys, self.order) }
     }

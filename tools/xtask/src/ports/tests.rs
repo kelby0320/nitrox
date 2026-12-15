@@ -146,6 +146,10 @@ fn what_the_kernels_loader_refuses_is_refused() {
     let headers = |n| [TEXT, DATA, TLS].into_iter().chain(again(n)).collect::<Vec<_>>();
     takes(&headers(1)).unwrap();
     refuses(&headers(2), "fill more pages");
+    // At the bound: two pages more, and a segment; a segment of no file bytes, one more and none.
+    takes(&[headers(1), vec![(PT_LOAD, 4, 0, 0x1000_8000, 0x2000, 0x2000)]].concat()).unwrap();
+    let bss = (PT_LOAD, 6, 0x10, 0x2000_0010, 0, 0x4000);
+    takes(&[TEXT, DATA, TLS, bss].into_iter().chain(again(2)).collect::<Vec<_>>()).unwrap();
     let one_page = |n: u64| (0..n).map(|i| (PT_LOAD, 4, 0, 0x1000_0000 + i * 0x2000, 0x10, 0x10));
     let pages = |n| [TEXT, DATA, TLS].into_iter().chain(one_page(n)).collect::<Vec<_>>();
     takes(&pages(MAX_LOADS - 2)).unwrap();

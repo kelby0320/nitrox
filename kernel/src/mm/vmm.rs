@@ -8,6 +8,7 @@
 //! This file holds the leaf data types ([`VAddrRange`], [`Protection`], [`Backing`], [`Vma`])
 //! and the [`VmaTree`], an intrusive red-black tree of `Vma`s.
 
+use core::cell::Cell;
 use core::ptr::NonNull;
 
 use crate::libkern::KBox;
@@ -211,12 +212,15 @@ pub struct Vma {
     pub range: VAddrRange,
     pub prot: Protection,
     pub backing: Backing,
+    /// Set as its pages come down: it keeps its range in the tree, so nothing is placed there
+    /// before their shootdown, and is faulted in, filled and unmapped no more.
+    unmapping: Cell<bool>,
     link: RbLink,
 }
 
 impl Drop for Vma {
     /// A file mapping lowers its file's mapping counts as it goes, whichever path frees it: an
-    /// unmap, after its shootdown (`Unmapped`), or an address space's teardown, which none loads.
+    /// unmap, after its shootdown, or an address space's teardown, which none loads.
     /// Lock-free, since a VMA drops wherever those do. The object's dirty pin is untouched: what
     /// was written through this mapping is still unwritten, and a later write-back decides.
     fn drop(&mut self) {
@@ -232,7 +236,17 @@ impl Drop for Vma {
 impl Vma {
     /// An anonymous VMA; a mapping of an object takes its [`backing`](Self::backing) once made.
     pub const fn new(range: VAddrRange, prot: Protection) -> Self {
-        Self { range, prot, backing: Backing::Anonymous, link: RbLink::new() }
+        Self { range, prot, backing: Backing::Anonymous, unmapping: Cell::new(false), link: RbLink::new() }
+    }
+
+    /// Whether its pages are coming down.
+    pub fn unmapping(&self) -> bool {
+        self.unmapping.get()
+    }
+
+    /// Mark its pages as coming down, under the lock of the space whose tree holds it.
+    pub fn begin_unmap(&self) {
+        self.unmapping.set(true);
     }
 
     /// The backing object's reference, the VMA left anonymous: a refused mapping hands it back.

@@ -163,7 +163,7 @@ pub(super) fn std_clock_test(root: Root<'_>, notify: Option<&Handle<Notify, Only
 /// **A `std` program past the limits a spawn and a heap had**: `std-big`'s 6 MiB table in its
 /// image and 32 MiB `.bss`, a 40 MiB vector grown in place, and a 64 MiB zeroed one. Its memory is
 /// judged here: little resident at its start, as a `.bss` made at load would not be; its drop
-/// giving the vector's pages back; and the zeroed vector costing what is touched of it.
+/// giving the vector's pages back; and the zeroed vector holding only the pages read of it.
 pub(super) fn std_big_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>) -> bool {
     const WHAT: &[u8] = b"std-big: an image past 4 MiB, segments past 16 MiB, a lazy heap past 16 MiB";
     let Some(notify) = notify else { return words::verdict_line(WHAT, Some(b"no notifications")) };
@@ -174,7 +174,7 @@ pub(super) fn std_big_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>
     if !ran.ours {
         return failed(WHAT, b"no normal exit with 0", &ran);
     }
-    let Some((start, fell, rose)) = big_memory(&ran.out) else {
+    let Some((start, fell, cost)) = big_memory(&ran.out) else {
         return failed(WHAT, b"no line of its memory", &ran);
     };
     let mut want = b"a 6 MiB table in its image, every word where it belongs\n\
@@ -183,25 +183,26 @@ pub(super) fn std_big_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>
         a 64 MiB zeroed vector, zero where read\n"
         .to_vec();
     let memory = alloc::format!(
-        "resident {start} MiB at start; fell {fell} MiB on the drop; the zeroed vector raised the peak {rose} KiB\n"
+        "resident {start} MiB at start; fell {fell} MiB on the drop; the zeroed vector cost {cost} KiB\n"
     );
     want.extend_from_slice(memory.as_bytes());
     match () {
         _ if start >= 16 => failed(WHAT, b"16 MiB or more resident at its start: its .bss made at load", &ran),
         _ if fell < 36 => failed(WHAT, b"its 40 MiB vector's drop gave back under 36 MiB", &ran),
-        _ if rose > 4096 => failed(WHAT, b"its zeroed vector raised its peak past 4 MiB", &ran),
+        _ if cost > 1024 => failed(WHAT, b"its zeroed vector held over 1 MiB, three pages read of it", &ran),
         _ => judged(WHAT, &ran, &want),
     }
 }
 
-/// `std-big`'s last line: MiB resident at its start, MiB given back on the drop, KiB the peak rose.
+/// `std-big`'s last line: MiB resident at its start, MiB given back on the drop, KiB the zeroed
+/// vector held.
 fn big_memory(out: &[u8]) -> Option<(u64, u64, u64)> {
     let text = core::str::from_utf8(out).ok()?;
     let line = text.lines().find_map(|l| l.strip_prefix("resident "))?;
     let (start, rest) = line.split_once(" MiB at start; fell ")?;
-    let (fell, rest) = rest.split_once(" MiB on the drop; the zeroed vector raised the peak ")?;
-    let rose = rest.strip_suffix(" KiB")?;
-    Some((start.parse().ok()?, fell.parse().ok()?, rose.parse().ok()?))
+    let (fell, rest) = rest.split_once(" MiB on the drop; the zeroed vector cost ")?;
+    let cost = rest.strip_suffix(" KiB")?;
+    Some((start.parse().ok()?, fell.parse().ok()?, cost.parse().ok()?))
 }
 
 fn seconds(out: &[u8]) -> Option<u64> {

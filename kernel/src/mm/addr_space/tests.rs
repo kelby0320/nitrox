@@ -105,7 +105,7 @@ fn map_then_unmap_removes_the_ptes() {
     asp.map_vma(anon_box(r, Protection::WRITE | Protection::USER)).expect("map must succeed");
 
     let removed = asp.unmap_at(va(PAGE * 5)).expect("unmap must find covering vma");
-    assert_eq!(removed.vma().unwrap().range, r);
+    assert_eq!(removed.range, r);
     assert!(asp.is_empty());
 
     for i in 4..8 {
@@ -193,7 +193,7 @@ fn uprot() -> Protection {
     Protection::WRITE | Protection::USER
 }
 
-/// 200 pages: three full batches freed inside the unmap, the last at the caller's drop.
+/// 200 pages: three full batches, then the last, each freed after its own shootdown.
 #[test]
 fn an_anonymous_unmap_frees_each_batch_after_its_shootdown() {
     init_global_heap();
@@ -204,16 +204,19 @@ fn an_anonymous_unmap_frees_each_batch_after_its_shootdown() {
         assert_eq!(asp.fault_in(va(PAGE * (1024 + i)), FaultAccess::Write), FaultIn::Mapped);
     }
     let (freed, shots) = (heap::frames_freed_by_this_thread(), crate::tlb::shootdowns_by_this_thread().0);
+    let at_first = Rc::new(core::cell::Cell::new(None));
+    let log = at_first.clone();
+    during_the_next_shootdown(move || log.set(Some(heap::frames_freed_by_this_thread())));
     let unmapped = asp.unmap_at(r.start()).expect("unmapped whole");
     let full = 200 / UNMAP_BATCH;
-    assert_eq!(crate::tlb::shootdowns_by_this_thread().0 - shots, full, "a shootdown a full batch");
-    assert_eq!(heap::frames_freed_by_this_thread() - freed, full * UNMAP_BATCH, "each full batch freed");
+    assert_eq!(at_first.get(), Some(freed), "the first batch freed after its shootdown");
+    assert_eq!(crate::tlb::shootdowns_by_this_thread().0 - shots, full + 1, "a shootdown a batch");
+    assert_eq!(heap::frames_freed_by_this_thread() - freed, 200, "every page");
     let at_last = crate::tlb::shootdowns_by_this_thread().1;
-    assert_eq!(at_last - freed, (full - 1) * UNMAP_BATCH, "the last batch freed after its shootdown");
+    assert_eq!(at_last - freed, full * UNMAP_BATCH, "the last batch freed after its shootdown");
     assert_eq!(asp.held().now, 0);
     drop(unmapped);
-    assert_eq!(heap::frames_freed_by_this_thread() - freed, 200, "every page");
-    assert_eq!(crate::tlb::shootdowns_by_this_thread().0 - shots, full + 1);
+    assert_eq!(heap::frames_freed_by_this_thread() - freed, 200);
 
     let obj = into_obj(MemoryObject::try_new(PAGE as usize * 3).unwrap());
     asp.map_object(range(PAGE * 4, PAGE * 7), uprot(), obj, 0).unwrap();
@@ -573,7 +576,7 @@ fn dropping_a_partially_faulted_lazy_as_frees_only_backed_frames() {
     assert_eq!(asp.fault_in(va(PAGE * 6), FaultAccess::Write), FaultIn::Mapped);
 
     let removed = asp.unmap_at(va(PAGE * 5)).expect("covering vma");
-    assert_eq!(removed.vma().unwrap().range, r);
+    assert_eq!(removed.range, r);
     assert!(asp.is_empty());
     for i in 4..8 {
         assert!(!is_mapped(&asp, va(PAGE * i)), "page {i} still mapped");
@@ -712,9 +715,8 @@ fn an_unmap_is_shot_down_before_its_frames_or_its_object_are_freed() {
     asp.map_object(range(PAGE * 4, PAGE * 7), uprot(), into_obj(MemoryObject::try_new(PAGE as usize * 3).unwrap()), 0)
         .unwrap();
     for (at, frames) in [(PAGE * 16, 2), (PAGE * 4, 3)] {
-        let unmapped = asp.unmap_at(va(at)).unwrap();
         let freed = heap::frames_freed_by_this_thread();
-        drop(unmapped);
+        drop(asp.unmap_at(va(at)).unwrap());
         assert_eq!(crate::tlb::shootdowns_by_this_thread().1, freed, "{at:#x}: none freed before it");
         assert_eq!(heap::frames_freed_by_this_thread() - freed, frames, "{at:#x}");
     }
@@ -851,4 +853,106 @@ fn a_refused_mapping_counts_down_what_it_rolled_back() {
     assert_eq!(held.now, 0, "everything installed was given back");
     assert!(held.peak >= 1, "the refusal came after a page was installed");
     assert_eq!(heap::frames_freed_by_this_thread() - freed, held.peak, "each installed page freed once");
+}
+
+use core::cell::RefCell;
+use std::rc::Rc;
+
+std::thread_local! {
+    static RACE: RefCell<Option<std::boxed::Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// Run `other_cpu`, a test's stand-in for another thread of the space, in this thread's next
+/// shootdown, when the space's lock is let go.
+fn during_the_next_shootdown(other_cpu: impl FnOnce() + 'static) {
+    RACE.with(|r| *r.borrow_mut() = Some(std::boxed::Box::new(other_cpu)));
+    crate::tlb::during_next_shootdown(|| RACE.with(|r| r.borrow_mut().take()).expect("a race to run")());
+}
+
+/// What a map onto `r` from another thread, in the next shootdown, came to.
+fn race_a_map_onto(asp: &Rc<AddressSpace>, r: VAddrRange) -> Rc<RefCell<std::string::String>> {
+    let (racer, seen) = (asp.clone(), Rc::new(RefCell::new(std::string::String::new())));
+    let log = seen.clone();
+    during_the_next_shootdown(move || *log.borrow_mut() = format!("{:?}", racer.map_anonymous(r, uprot())));
+    seen
+}
+
+/// **An unmap lets its lock go between batches, and its range stays taken**: no map lands on a page
+/// it has not yet cleared or freed, no fault backs one it has, and no second unmap walks it again.
+#[test]
+fn a_range_an_unmap_has_not_shot_down_is_not_taken_between_its_batches() {
+    init_global_heap();
+    let asp = Rc::new(AddressSpace::new().unwrap());
+    let r = asp.map_anonymous(Placement::Anywhere(128 * PAGE), uprot()).unwrap();
+    let base = r.start().as_u64();
+    for i in 0..70 {
+        assert_eq!(asp.fault_in(va(base + i * PAGE), FaultAccess::Write), FaultIn::Mapped);
+    }
+    let (racer, seen) = (asp.clone(), Rc::new(RefCell::new(std::vec::Vec::new())));
+    let log = seen.clone();
+    during_the_next_shootdown(move || {
+        let page = |i: u64| range(base + i * PAGE, base + (i + 1) * PAGE);
+        let object = |at| racer.map_object(at, uprot(), into_obj(MemoryObject::try_new(PAGE as usize).unwrap()), 0);
+        let mut log = log.borrow_mut();
+        log.push(format!("{:?}", object(page(100)).err().map(|(_, e)| e)));
+        log.push(format!(
+            "{:?}",
+            racer.map_anonymous(Placement::Anywhere(100 * PAGE), uprot()).map(|n| n.start() >= r.end())
+        ));
+        log.push(format!("{:?}", racer.fault_in(va(base + 10 * PAGE), FaultAccess::Write)));
+        log.push(format!("{}", racer.unmap_covering(r.start()).is_none()));
+        log.push(format!("{:?}", object(page(66)).err().map(|(_, e)| e)));
+    });
+    let freed = heap::frames_freed_by_this_thread();
+    drop(asp.unmap_at(r.start()));
+    assert_eq!(*seen.borrow(), ["Some(Overlap)", "Ok(true)", "NoVma", "true", "Some(Overlap)"]);
+    assert_eq!(heap::frames_freed_by_this_thread() - freed, 70 + 2, "its own pages, and each refused object's");
+    assert_eq!(asp.held(), Held { now: 0, peak: 70 });
+    assert_eq!(asp.len(), 1, "the racer's mapping, above it");
+}
+
+/// **Nor before its last shootdown, whatever it maps**: an anonymous mapping's last batch, an
+/// object's pages, a file's, and a map refused with pages made.
+#[test]
+fn a_range_is_not_taken_before_its_last_shootdown() {
+    init_global_heap();
+    let asp = Rc::new(AddressSpace::new().unwrap());
+    let r = range(PAGE * 1024, PAGE * 1034);
+    asp.map_vma_lazy(anon_box(r, uprot())).unwrap();
+    assert_eq!(asp.fault_in(va(PAGE * 1030), FaultAccess::Write), FaultIn::Mapped);
+    let seen = race_a_map_onto(&asp, r);
+    drop(asp.unmap_at(r.start()));
+    assert_eq!(*seen.borrow(), "Err(Overlap)", "an anonymous mapping");
+
+    let r = range(PAGE * 4, PAGE * 7);
+    asp.map_object(r, uprot(), into_obj(MemoryObject::try_new(PAGE as usize * 3).unwrap()), 0).unwrap();
+    let seen = race_a_map_onto(&asp, r);
+    drop(asp.unmap_at(r.start()));
+    assert_eq!(*seen.borrow(), "Err(Overlap)", "an object's");
+
+    let f = FileObject::try_new(4 * PAGE as usize, Producer::Stub { base: 0 }).unwrap();
+    let Reserve::New(frame) = f.reserve(2) else { panic!("a new page") };
+    f.mark_ready(2);
+    let file = into_file(f);
+    let r = range(PAGE * 40, PAGE * 44);
+    asp.map_file(r, uprot(), file.clone(), 0).unwrap();
+    let (racer, filled) = (asp.clone(), Rc::new(RefCell::new(None)));
+    let log = filled.clone();
+    during_the_next_shootdown(move || {
+        let backing = racer.file_backing(va(PAGE * 42)).map(|(_, index)| index);
+        *log.borrow_mut() = Some((backing, racer.map_file_page(va(PAGE * 42), &file, 2, frame, &file.running())));
+    });
+    drop(asp.unmap_at(r.start()));
+    assert_eq!(*filled.borrow(), Some((None, FilePage::Changed)), "a file's page, faulted as it goes");
+    assert!(!is_mapped(&asp, va(PAGE * 42)));
+
+    let fresh = Rc::new(AddressSpace::new().unwrap());
+    let r = range(0x20_0000 - 2 * PAGE, 0x20_0000 + 2 * PAGE);
+    let seen = race_a_map_onto(&fresh, r);
+    crate::arch::fail_page_tables_after(Some(3));
+    let refused = fresh.map_object(r, uprot(), into_obj(MemoryObject::try_new(PAGE as usize * 4).unwrap()), 0);
+    crate::arch::fail_page_tables_after(None);
+    assert!(matches!(refused, Err((_, MapError::OutOfMemory))));
+    assert_eq!(*seen.borrow(), "Err(Overlap)", "a refused object map's");
+    assert!(fresh.is_empty());
 }

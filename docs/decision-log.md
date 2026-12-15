@@ -40911,7 +40911,8 @@ sub-part:
   image may be 16 MiB, its segments 256 MiB. `test-qemu`'s spawns are 30 % faster.
   `TODO(spawn-image-kvec)` resolved.
 - **A.3, a `std` program's heap on lazy memory**: an anonymous unmap in batches of 64 frames, never
-  refused for memory; `libheap`'s engine sized by its source, the lazy one `std`'s, classes to
+  refused for memory, its VMA kept in the tree, unmapping, until its last shootdown, so nothing is
+  placed over pages a CPU may still reach while the lock is let go between batches; `libheap`'s engine sized by its source, the lazy one `std`'s, classes to
   64 KiB, a large zeroed allocation unwritten, growth in place past the classes' top. Its raw
   system calls rise from 5 to 7, in a commit of their own.
 - **The gate**: `std-big` in `test-qemu`, its sizes halved against what was free; eight controls, a
