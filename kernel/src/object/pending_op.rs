@@ -149,6 +149,13 @@ impl PendingOperation {
     }
 
     /// Take every waiter, leaving none.
+    pub(crate) fn wait_queue<'a>(
+        &'a self,
+        tok: &'a mut SchedToken,
+    ) -> &'a mut WaitQueue<{ PendingOperation::MAX_WAITERS }> {
+        &mut self.inner.get(tok).waiters
+    }
+
     pub(crate) fn take_waiters(&self, tok: &mut SchedToken) -> Waiters<{ PendingOperation::MAX_WAITERS }> {
         let inner = self.inner.get(tok);
         inner.waiters.take()

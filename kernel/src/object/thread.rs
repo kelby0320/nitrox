@@ -438,6 +438,10 @@ impl Thread {
         self.sched.get(tok).waiters.remove(thread);
     }
 
+    pub(crate) fn wait_queue<'a>(&'a self, tok: &'a mut SchedToken) -> &'a mut WaitQueue<{ Thread::MAX_WAITERS }> {
+        &mut self.sched.get(tok).waiters
+    }
+
     /// Mark it ended, taking every thread that waits for that.
     pub(crate) fn end(&self, tok: &mut SchedToken) -> Waiters<{ Thread::MAX_WAITERS }> {
         let s = self.sched.get(tok);

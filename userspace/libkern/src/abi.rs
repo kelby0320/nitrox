@@ -125,6 +125,8 @@ pub const KIND_TERMINATE_REQUESTED: u32 = 0x0202;
 pub const KIND_HANDLE_INVALIDATED: u32 = 0x0400;
 /// Resource: notifications were dropped due to queue overflow (synthetic).
 pub const KIND_NOTIFICATIONS_DROPPED: u32 = 0x0401;
+/// Resource: a watched handle's object was signalled; its watch's key, a `u64`, at offset 8.
+pub const KIND_READY: u32 = 0x0402;
 
 /// `ExitStatus.kind`: voluntary exit; the code is in `code`.
 pub const EXIT_NORMAL: u32 = 0;

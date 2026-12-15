@@ -70,9 +70,9 @@ Syscall numbers are not yet stabilized; stable assignments are made before the v
 Userspace code references syscalls by name through `libkern`, not by number, and both copies are
 held equal by `cargo xtask abi-sync-check`.
 
-**The numbers are `0` to `30`, dense**, the first 28 in family order: the handles, memory, the clock
+**The numbers are `0` to `31`, dense**, the first 28 in family order: the handles, memory, the clock
 and timers, waits and notifications, the channels, processes and threads, namespaces, and I/O.
-Those added since follow in the order they came. `SYSCALLS` (`31`) is how many there are, and **every other number below the debug calls'
+Those added since follow in the order they came. `SYSCALLS` (`32`) is how many there are, and **every other number below the debug calls'
 (§ *Debug syscalls*) answers `Unsupported`**, as one past the last does:
 
 | Number | Syscall |
@@ -108,6 +108,7 @@ Those added since follow in the order they came. `SYSCALLS` (`31`) is how many t
 | `28` | `sys_thread_set_tls` |
 | `29` | `sys_wake` |
 | `30` | `sys_thread_yield` |
+| `31` | `sys_handle_watch` |
 
 A new syscall takes the next number, `SYSCALLS`, whatever its family, and `SYSCALLS` moves past it.
 
@@ -180,6 +181,28 @@ have had the kernel write eight bytes past it (PR #307 review). The kernel and `
 layout assertions, which is why the drift was invisible.
 
 `owner_pid` is intentionally not reported: a process can only `stat` handles it owns (the table enforces `owner_pid == caller`), so it would always equal the caller's pid.
+
+```rust
+fn sys_handle_watch(h: RawHandle, key: u64) -> isize
+```
+**Watches `h`**: when its object is next signalled, or at once if it is already, the kernel posts
+`Ready { key }` (`KIND_READY`, `notification-format.md`) to the caller's notification queue, and
+the watch is **spent**. The caller watches again once it has drained the handle; a watch on what is
+signalled posts at once, so nothing that lands between the drain and the watch is lost. Requires
+`WAIT`. Returns `0`.
+
+- **What may be watched** is what a wait takes, and its signal is the same: an IPC channel's end,
+  a `PendingOperation`, a `Timer`, an `InterruptObject`, a `Thread`. A `NotificationChannel` is
+  `Unsupported`, as a watch on one's own queue would post into what it watches; so is any kind
+  `sys_wait` refuses.
+- **One watch an object.** Watching it again through the same handle replaces the key and posts
+  nothing more; watching it through another handle moves the watch there.
+- **A watch belongs to its handle**: a close, a move by `sys_channel_send` or a spawn's grant, and
+  the process's exit each end it. A duplicate is not watched, and `sys_ns_bind`, which leaves the
+  handle, leaves its watch. A handle closed between its lookup and its watch is `InvalidHandle`.
+- **A post into a full queue counts a drop** (`NotificationsDropped`), as any notification's does:
+  a server that meets one drains everything it watches, then watches each again.
+- A process with no notification queue is `InvalidArgument`.
 
 ### I/O Core
 
@@ -283,8 +306,9 @@ on its serving endpoint plus one slot per client, so it serves at most `MAX_WAIT
 of them at once. It is a fixed per-thread array (so registering a wait never allocates under
 the scheduler lock) and the wait path holds several arrays of that width on the 16 KiB kernel
 stack, so it cannot simply keep growing — a compile-time budget check fails the build well
-before the stack does. Escaping the limit rather than raising it (a readiness mechanism, one
-wait slot for any number of clients) is `TODO(server-fanout)` in
+before the stack does. **A server escapes it by watching** (`sys_handle_watch`): it waits on its
+notification queue and its fixed handles, and each client's channel posts a `Ready` there, as
+netstack does. The servers still bounded by the width are `TODO(server-fanout)` in
 [`docs/rationale/deferred-decisions.md`](../rationale/deferred-decisions.md). Deadlines resolve on the periodic scheduler tick (~10 ms granularity), not exactly. `IoResult` carries a `result: u64` payload word (added with the namespace slice, at a stable offset past `status`/`reserved`) for completions that return a value rather than just a status — e.g. a namespace lookup's resolved handle; edge-style waitables report `result = 0`.
 
 ### Namespace

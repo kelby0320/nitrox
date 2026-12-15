@@ -27,8 +27,31 @@ layouts and the `Unknown`-fallback forward-compatibility rule.
   **exception** notification (the `0x0100` category) evicts the oldest
   *non-exception* entry so fault information is never lost under pressure; any
   other notification (or a full-of-exceptions queue) is dropped and a counter
-  increments. The next `sys_notif_recv` returns a synthetic
-  `NotificationsDropped { count }` before further entries.
+  increments. **An eviction counts as a drop too.** The next `sys_notif_recv`
+  returns a synthetic `NotificationsDropped { count }` before further entries.
+
+## Readiness: a server watching its handles
+
+A server with more clients than a wait has slots (`MAX_WAIT_HANDLES`) **watches** each client's
+handle (`sys_handle_watch`): when its object is next signalled, the kernel posts `Ready { key }` to
+the server's queue, and the server waits on the queue beside its fixed handles. A watch is
+one-shot: the server drains the handle, then watches it again, and a watch on what is already
+signalled posts at once.
+
+- **It lives in its object's wait queue**, beside the threads waiting there. Every signal of every
+  waitable kind takes that queue in the scheduler's one wake loop, under `SCHED`, which posts the
+  watch's `Ready`; nothing is allocated. **Spent is not ended**: the post marks the watch spent and
+  it keeps its reference to the queue, as the loop runs in the tick and DPCs, where no reference
+  may be let go.
+- **It ends with its handle.** A handle's table entry marks it watched; every way a handle leaves
+  the table (a close, a move's commit, the exit's sweep) reads and clears the mark under the
+  table's lock, and the `Closed` it makes takes the watch out under `SCHED` as it drops, letting the
+  queue's reference go after. A watch takes `SCHED`, then the table's lock, and marks the entry
+  only if it still holds the object at the handle's generation, so a close falls before the whole
+  watch, which it then refuses, or after it, which it ends.
+- **A drop means "look at everything"**: a server meeting `NotificationsDropped` drains every handle
+  it watches, then watches each again. The test kernel (`test-harness`) drops every 16th `Ready` a
+  queue is posted, so that path runs in every gate.
 - All channel state lives under the single rank-1 scheduler lock for Phase 1
   (single-CPU); see `kernel/docs/lock-ordering.md`.
 
@@ -67,7 +90,7 @@ exception-channel priority chain.
 
 - **Implemented:** `NotificationChannel`, the `Notification` value type +
   exception variants, `sys_notif_recv`, `sys_wait` over a channel, the overflow
-  / exception-priority-eviction policy, and **suspend + supervised
+  / exception-priority-eviction policy, `sys_handle_watch`'s `Ready`, and **suspend + supervised
   resume/terminate** exception delivery (`sys_thread_get_registers` /
   `sys_exception_resume`, dispositions Resume + Terminate).
 - **`ChildExited`:** `sys_process_exit` / `sys_thread_exit` deliver

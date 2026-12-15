@@ -52,6 +52,12 @@ pub fn handle_restrict(h: u64, mask: u64) -> i64 {
     unsafe { syscall2(libkern::SYS_HANDLE_RESTRICT, h, mask) }
 }
 
+/// `sys_handle_watch(h, key)` — `KIND_READY` with `key` at `h`'s next signal.
+pub fn handle_watch(h: u64, key: u64) -> i64 {
+    // SAFETY: a register-only call.
+    unsafe { syscall2(libkern::SYS_HANDLE_WATCH, h, key) }
+}
+
 /// `sys_handle_duplicate(h, rights)` — a second handle to `h`'s object, with at most `rights`.
 pub fn handle_duplicate(h: u64, rights: u64) -> i64 {
     // SAFETY: a register-only call.

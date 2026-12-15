@@ -581,6 +581,7 @@ fn entry(deadline_ns: u64, target: usize) -> deadline::Entry {
 mod joins;
 mod plumbing;
 mod timers;
+mod watches;
 mod word_waits;
 
 fn new_timer() -> Ref<Timer> {

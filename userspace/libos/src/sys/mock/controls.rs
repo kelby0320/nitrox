@@ -278,6 +278,11 @@ pub fn threads() -> Vec<ThreadArgs> {
     with(|m| m.threads.clone())
 }
 
+/// Each watch asked since the reset, `(handle, key)`.
+pub fn watches() -> Vec<(u64, u64)> {
+    with(|m| m.watches.clone())
+}
+
 /// Waits that slept until their deadline.
 pub fn sleeps() -> u32 {
     with(|m| m.sleeps)

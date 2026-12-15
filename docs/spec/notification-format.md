@@ -36,7 +36,7 @@ Discriminants are 32-bit, organized into 256-value ranges per category:
 | `0x0000` – `0x00FF` | Reserved | `Unknown` (forward-compat fallback) |
 | `0x0100` – `0x01FE` | Hardware exceptions | Faults caused by user code; `0x01FF` is no notification's, but `CRASH_ABORTED`, an abort's crash code beside the exceptions' |
 | `0x0200` – `0x02FF` | Process lifecycle | Child exits, peer disconnects |
-| `0x0300` – `0x03FF` | External | Termination requests, user-initiated events |
+| `0x0300` – `0x03FF` | External | User-initiated events (none yet) |
 | `0x0400` – `0x04FF` | Resource | Handle invalidation, resource-related events |
 | `0x0500` – `0x05FF` | Power and system | Power events, memory pressure |
 | `0x0600` – `0xFEFF` | Reserved | Future categories |
@@ -118,7 +118,14 @@ PeerClosed {
     handle: RawHandle,   // 8 bytes; the channel handle whose peer closed
     _pad:   [u8; 52],
 } = 0x0201,
+
+TerminateRequested = 0x0202,
+// Body is all zero padding (60 bytes).
 ```
+
+`TerminateRequested` is delivered when a holder of the process's handle asks it to exit
+(`sys_process_terminate`), typically the service manager or a session manager: a request, which a
+process that does not listen leaves unanswered.
 
 `ExitStatus`:
 ```rust
@@ -145,12 +152,8 @@ supervisor's `Terminate` of a faulted thread passes the `code` it chooses.
 
 ### External (`0x0300` range)
 
-```rust
-TermRequest = 0x0300,
-// Body is all zero padding (60 bytes).
-```
-
-Delivered when a privileged party (typically the service manager or session manager) requests cooperative termination.
+No kind is sent in this range yet. Until 2026-12-15 this document gave a termination request here as
+`TermRequest = 0x0300`; the code's has always been `TerminateRequested`, `0x0202`, above.
 
 ### Resource (`0x0400` range)
 
@@ -164,11 +167,22 @@ NotificationsDropped {
     count:  u32,         // 4 bytes; number of notifications dropped due to overflow
     _pad:   [u8; 56],
 } = 0x0401,
+
+Ready {
+    _pad0:  u32,         // 4 bytes
+    key:    u64,         // 8 bytes, at offset 8; the watch's key
+    _pad:   [u8; 48],
+} = 0x0402,
 ```
 
 `HandleInvalidated` is delivered when a handle becomes invalid through some action other than the process's own close — e.g., the underlying object was destroyed by another holder, or the handle was revoked.
 
 `NotificationsDropped` is delivered when the per-process notification queue overflowed and dropped notifications. The count is approximate (the kernel may coalesce multiple drops into a single notification).
+
+`Ready` is delivered when a watched handle's object is signalled (`sys_handle_watch`, `syscall-abi.md`),
+carrying the key its watch was given; a watch is one-shot, so one is posted for each watch. A server
+whose keys name slots it reuses carries a generation in them, so a `Ready` queued for a handle it
+has since closed is known stale.
 
 ### Power and System (`0x0500` range)
 
@@ -220,7 +234,7 @@ pub enum PressureLevel {
 
 The per-process notification queue has a default capacity of 64 entries. When the queue is full at delivery time:
 
-- **Exception variants** (`0x0100` range) evict the oldest non-exception entry and enqueue the new exception. This ensures fault information is preserved even under pressure.
+- **Exception variants** (`0x0100` range) evict the oldest non-exception entry and enqueue the new exception. This ensures fault information is preserved even under pressure. **The eviction counts as a drop**, so the next receive returns `NotificationsDropped` first: an evicted `Ready` lost unseen would stall the server waiting on it.
 - **Other variants** are dropped, and the queue's overflow counter is incremented. The next `sys_notif_recv` returns a synthetic `NotificationsDropped { count }` notification.
 
 The capacity is tunable per-process via spawn flags (deferred — not in initial implementation).

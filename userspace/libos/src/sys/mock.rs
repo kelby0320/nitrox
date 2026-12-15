@@ -205,6 +205,8 @@ struct Mock {
     realtime: Option<u64>,
     clock_answer: Option<i64>,
     clock: u64,
+    /// Each watch asked, `(handle, key)`; the model posts no `Ready` of its own.
+    watches: Vec<(u64, u64)>,
     sleeps: u32,
     enumerates: u32,
     submits: u32,
@@ -526,6 +528,17 @@ pub fn handle_restrict(h: u64, mask: u64) -> i64 {
             0
         }
         None => e(KError::InvalidHandle),
+    })
+}
+
+/// A watch on a handle the caller may wait on, kept for [`watches`](super::watches).
+pub fn handle_watch(h: u64, key: u64) -> i64 {
+    with(|m| match m.get(h, Rights::WAIT) {
+        Ok(_) => {
+            m.watches.push((h, key));
+            0
+        }
+        Err(r) => r,
     })
 }
 

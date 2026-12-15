@@ -147,6 +147,27 @@ pub(super) fn sys_wake(word_ptr: u64, count: u64) -> SysResult {
     Ok(crate::sched::wake_word(word, count) as isize)
 }
 
+/// `sys_handle_watch(handle, key)` — `Ready { key }` to the caller's queue at the handle's next
+/// signal, or at once (`docs/spec/syscall-abi.md`). Needs `WAIT`.
+pub(super) fn sys_handle_watch(h: u64, key: u64) -> SysResult {
+    let pid = crate::sched::current_owner_pid();
+    let ok = global::get().lookup(RawHandle(h), pid, Rights::WAIT).map_err(map_handle_err)?;
+    let process = crate::sched::current_process().ok_or(KError::KernelError)?;
+    let queue = process.notification_channel_ref().ok_or(KError::InvalidArgument)?;
+    let object = ok.object.as_ptr();
+    let held = || global::get().mark_watched(RawHandle(h), pid, object);
+    match crate::sched::watch(&ok.object, RawHandle(h), key, queue, Timer::read_ns(), held) {
+        Ok(replaced) => {
+            drop(replaced);
+            Ok(0)
+        }
+        Err((e, queue)) => {
+            drop(queue);
+            Err(e)
+        }
+    }
+}
+
 /// `sys_notif_recv(channel, out)` — copy the oldest notification on `channel` to the 64-byte
 /// [`Notification`] at `out`, remove it, return 0. `WouldBlock` if the queue is empty.
 ///
@@ -157,6 +178,10 @@ pub(super) fn sys_notif_recv(channel_h: u64, out: u64) -> SysResult {
     let ok = lookup_as::<NotificationChannel>(channel_h, pid, Rights::empty())?;
     // Copied out after the lock is released (never hold the IrqSpinLock across a user copy).
     let n = crate::sched::notif_try_recv(&ok).ok_or(KError::WouldBlock)?;
+    #[cfg(feature = "test-harness")]
+    if crate::object::notification_channel::test_drop_to_say() {
+        crate::kprintln!("readiness: the test kernel dropped a Ready, as it does every 16th");
+    }
     copy_to_user(uptr, &n).map_err(from_user_access)?;
     Ok(0)
 }

@@ -1,42 +1,92 @@
-//! [`WaitQueue`]: the threads blocked on one waitable object.
+//! [`WaitQueue`]: the threads blocked on one waitable object, and the one watch on it.
 
 use core::ops::Deref;
+use core::ptr::NonNull;
 
 use crate::libkern::ArrayVec;
+use crate::libkern::handle::RawHandle;
+use crate::object::NotificationChannel;
+use crate::object::header::Ref;
 
 /// At most `N` threads waiting on one object, inline, so adding one under `SCHED` never allocates.
-pub(crate) struct WaitQueue<const N: usize>(ArrayVec<*mut (), N>);
+pub(crate) struct WaitQueue<const N: usize> {
+    threads: ArrayVec<*mut (), N>,
+    watch: Option<Watch>,
+}
 
 // SAFETY: the threads' addresses are followed only by the scheduler's wake loop, under `SCHED`, where
 // each waiter is pinned in `blocked` until it takes itself out of this queue.
 unsafe impl<const N: usize> Send for WaitQueue<N> {}
 
+/// A handle's watch. **Spent is not ended**: its post runs where no reference may be let go, so it
+/// keeps `queue` until a system call takes it out.
+pub(crate) struct Watch {
+    queue: Ref<NotificationChannel>,
+    handle: RawHandle,
+    key: u64,
+    spent: bool,
+}
+
+impl Watch {
+    pub(crate) fn new(queue: Ref<NotificationChannel>, handle: RawHandle, key: u64) -> Self {
+        Watch { queue, handle, key, spent: false }
+    }
+}
+
+/// A watch's post, for the wake loop: the queue a watch keeps alive, and its key.
+#[derive(Clone, Copy)]
+pub(crate) struct Ready {
+    pub(crate) queue: NonNull<NotificationChannel>,
+    pub(crate) key: u64,
+}
+
 impl<const N: usize> WaitQueue<N> {
-    /// No waiters.
     pub(crate) const fn new() -> Self {
-        Self(ArrayVec::new())
+        Self { threads: ArrayVec::new(), watch: None }
     }
 
     /// Add `thread`; `Err(())` when `N` already wait.
     pub(crate) fn add(&mut self, thread: *mut ()) -> Result<(), ()> {
-        self.0.try_push(thread).map_err(|_| ())
+        self.threads.try_push(thread).map_err(|_| ())
     }
 
     /// Remove `thread` if it waits (idempotent).
     pub(crate) fn remove(&mut self, thread: *mut ()) {
-        if let Some(i) = self.0.iter().position(|&w| w == thread) {
-            self.0.remove(i);
+        if let Some(i) = self.threads.iter().position(|&w| w == thread) {
+            self.threads.remove(i);
         }
     }
 
-    /// Every waiter, in the order they were added, leaving none.
+    /// Every waiter, in the order they were added, leaving none, and the watch's post, spending it.
     pub(crate) fn take(&mut self) -> Waiters<N> {
-        Waiters(core::mem::take(&mut self.0))
+        let ready = self.watch.as_mut().filter(|w| !w.spent).map(|w| {
+            w.spent = true;
+            Ready { queue: NonNull::from(&*w.queue), key: w.key }
+        });
+        Waiters { threads: core::mem::take(&mut self.threads), ready }
+    }
+
+    /// Install `watch`, in place of any other, whose queue's reference comes back to be let go
+    /// outside `SCHED`; spent at once, with its post, if the object is `signalled` already.
+    pub(crate) fn watch(
+        &mut self,
+        mut watch: Watch,
+        signalled: bool,
+    ) -> (Option<Ref<NotificationChannel>>, Option<Ready>) {
+        watch.spent = signalled;
+        let ready = signalled.then(|| Ready { queue: NonNull::from(&*watch.queue), key: watch.key });
+        (self.watch.replace(watch).map(|old| old.queue), ready)
+    }
+
+    /// End the watch if it is `handle`'s, giving back its queue's reference.
+    pub(crate) fn unwatch(&mut self, handle: RawHandle) -> Option<Ref<NotificationChannel>> {
+        let ours = self.watch.as_ref().is_some_and(|w| w.handle == handle);
+        if ours { self.watch.take().map(|w| w.queue) } else { None }
     }
 
     /// Whether no thread waits.
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.threads.is_empty()
     }
 }
 
@@ -46,13 +96,22 @@ impl<const N: usize> Default for WaitQueue<N> {
     }
 }
 
-/// The threads taken from a [`WaitQueue`], all at once: only `take` makes one, so each is a thread
-/// a wait registered there, which the scheduler's one wake loop relies on.
-pub(crate) struct Waiters<const N: usize>(ArrayVec<*mut (), N>);
+/// The threads taken from a [`WaitQueue`] and its watch's post: only `take` makes one, so each is a
+/// thread a wait registered there, which the scheduler's one wake loop relies on.
+pub(crate) struct Waiters<const N: usize> {
+    threads: ArrayVec<*mut (), N>,
+    ready: Option<Ready>,
+}
+
+impl<const N: usize> Waiters<N> {
+    pub(crate) fn ready(&self) -> Option<Ready> {
+        self.ready
+    }
+}
 
 impl<const N: usize> Deref for Waiters<N> {
     type Target = [*mut ()];
     fn deref(&self) -> &[*mut ()] {
-        &self.0
+        &self.threads
     }
 }

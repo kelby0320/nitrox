@@ -83,6 +83,14 @@ const ABI_FAMILIES: &[AbiFamily] = &[
         closed: Some(""),
     },
     AbiFamily {
+        what: "notification kinds",
+        kernel_file: "kernel/src/libkern/notification.rs",
+        user_files: &["userspace/libkern/src/abi.rs"],
+        shape: AbiShape::U32Const,
+        one_sided: &[],
+        closed: Some("KIND_"),
+    },
+    AbiFamily {
         what: "input event classes and codes",
         kernel_file: "kernel/src/libkern/input.rs",
         user_files: &["userspace/libkern/src/abi.rs"],

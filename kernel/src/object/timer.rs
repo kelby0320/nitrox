@@ -123,6 +123,10 @@ impl Timer {
     }
 
     /// Take every waiter, leaving none.
+    pub(crate) fn wait_queue<'a>(&'a self, tok: &'a mut SchedToken) -> &'a mut WaitQueue<{ Timer::MAX_WAITERS }> {
+        &mut self.inner.get(tok).waiters
+    }
+
     pub(crate) fn take_waiters(&self, tok: &mut SchedToken) -> Waiters<{ Timer::MAX_WAITERS }> {
         let inner = self.inner.get(tok);
         inner.waiters.take()

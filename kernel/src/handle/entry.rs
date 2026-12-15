@@ -46,8 +46,8 @@ pub(crate) struct HandleEntry {
     pub next_owned: AtomicU64,
     /// Next free slot in the segment freelist ([`u32::MAX`] = tail).
     pub free_next: AtomicU32,
-    /// Explicit pad.
-    pub _pad2: u32,
+    /// Nonzero while the handle is watched; read and cleared by its close, under the rank-3 lock.
+    pub watched: AtomicU32,
 }
 
 const _: () = assert!(core::mem::size_of::<HandleEntry>() == 64);
@@ -70,7 +70,7 @@ impl HandleEntry {
             object: AtomicPtr::new(core::ptr::null_mut()),
             next_owned: AtomicU64::new(RawHandle::NULL.bits()),
             free_next: AtomicU32::new(FREE_NEXT_TAIL),
-            _pad2: 0,
+            watched: AtomicU32::new(0),
         }
     }
 }

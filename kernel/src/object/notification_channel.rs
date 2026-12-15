@@ -15,6 +15,8 @@ use crate::libkern::{AllocError, KBox, Notification, Reserved};
 use crate::object::header::{Header, Shared, kobject};
 use crate::object::{WaitQueue, Waiters};
 use crate::sched::{SchedCell, SchedToken};
+#[cfg(any(test, feature = "test-harness"))]
+use core::sync::atomic::{AtomicU8, Ordering};
 
 /// A per-process notification queue (`#[repr(C)]`, [`KObjectHeader`] first).
 #[repr(C)]
@@ -35,6 +37,9 @@ struct Inner {
     /// Notifications dropped on overflow; surfaced as a synthetic `NotificationsDropped` on the
     /// next recv.
     dropped: u32,
+    /// `Ready`s posted, for the test kernel's rule.
+    #[cfg(any(test, feature = "test-harness"))]
+    readies: u32,
     /// Blocked threads (type-erased, non-owning, removed before a waiter unparks); at most
     /// [`NotificationChannel::MAX_WAITERS`].
     waiters: WaitQueue<{ NotificationChannel::MAX_WAITERS }>,
@@ -56,7 +61,13 @@ impl NotificationChannel {
         KBox::try_new(Self {
             header: Header::new(),
             magic: Self::MAGIC,
-            inner: SchedCell::new(Inner { queue, dropped: 0, waiters: WaitQueue::new() }),
+            inner: SchedCell::new(Inner {
+                queue,
+                dropped: 0,
+                #[cfg(any(test, feature = "test-harness"))]
+                readies: 0,
+                waiters: WaitQueue::new(),
+            }),
         })
     }
 
@@ -67,13 +78,15 @@ impl NotificationChannel {
 
     /// Enqueue `n`; `true` iff the channel went empty→signaled (the caller then wakes its
     /// waiters). Overflow (`docs/spec/notification-format.md`): on a full queue an exception
-    /// notification evicts the oldest non-exception entry; otherwise (or if the queue is all
-    /// exceptions) the drop counter is incremented.
+    /// notification evicts the oldest non-exception entry, counted as a drop, as a lost `Ready` would
+    /// stall its server; any other (or any into a queue all exceptions) is dropped.
     pub(crate) fn enqueue(&self, tok: &mut SchedToken, n: Notification) -> bool {
         let inner = self.inner.get(tok);
         // "Signaled" is queue non-empty or a drop pending; report the edge to avoid a double wake.
         let was_signaled = !inner.queue.is_empty() || inner.dropped > 0;
-        if inner.queue.len() < Self::QUEUE_CAP {
+        if Self::test_drops(inner, &n) {
+            inner.dropped = inner.dropped.saturating_add(1);
+        } else if inner.queue.len() < Self::QUEUE_CAP {
             // `QUEUE_CAP` is reserved at construction, so this cannot refuse.
             let _ = inner.queue.push(n);
         } else if n.is_exception() {
@@ -81,6 +94,7 @@ impl NotificationChannel {
             if let Some(i) = inner.queue.iter().position(|e| !e.is_exception()) {
                 inner.queue.remove(i);
                 let _ = inner.queue.push(n);
+                inner.dropped = inner.dropped.saturating_add(1);
             } else {
                 // All exceptions and full: count the drop rather than grow or lose it silently.
                 inner.dropped = inner.dropped.saturating_add(1);
@@ -89,6 +103,27 @@ impl NotificationChannel {
             inner.dropped = inner.dropped.saturating_add(1);
         }
         !was_signaled
+    }
+
+    /// **The test kernel's rule**: every 16th `Ready` is dropped, so a server's drop path runs in every
+    /// gate.
+    #[cfg(any(test, feature = "test-harness"))]
+    fn test_drops(inner: &mut Inner, n: &Notification) -> bool {
+        use crate::libkern::notification::KIND_READY;
+        if n.kind() != KIND_READY || !rule_on() {
+            return false;
+        }
+        inner.readies = inner.readies.wrapping_add(1);
+        let drop = inner.readies.is_multiple_of(16);
+        if drop {
+            let _ = TEST_DROP.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+        }
+        drop
+    }
+
+    #[cfg(not(any(test, feature = "test-harness")))]
+    fn test_drops(_: &mut Inner, _: &Notification) -> bool {
+        false
     }
 
     /// Pop the oldest notification, or first a synthetic `NotificationsDropped { count }` if drops
@@ -126,6 +161,31 @@ impl NotificationChannel {
         let inner = self.inner.get(tok);
         inner.waiters.take()
     }
+}
+
+/// The test rule's first drop: 0 none yet, 1 dropped and not yet said, 2 said.
+#[cfg(any(test, feature = "test-harness"))]
+static TEST_DROP: AtomicU8 = AtomicU8::new(0);
+
+#[cfg(feature = "test-harness")]
+fn rule_on() -> bool {
+    true
+}
+
+#[cfg(all(test, not(feature = "test-harness")))]
+std::thread_local! {
+    static RULE_ON: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, not(feature = "test-harness")))]
+fn rule_on() -> bool {
+    RULE_ON.with(core::cell::Cell::get)
+}
+
+/// Whether the test rule has dropped a `Ready` that has not yet been said, saying it now.
+#[cfg(any(test, feature = "test-harness"))]
+pub fn test_drop_to_say() -> bool {
+    TEST_DROP.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok()
 }
 
 impl Drop for NotificationChannel {
@@ -184,25 +244,42 @@ mod tests {
         assert_eq!(n, NotificationChannel::QUEUE_CAP);
     }
 
+    /// **An eviction counts as a drop**: a `Ready` evicted unseen would stall its server.
     #[test]
-    fn overflow_exception_evicts_oldest_non_exception() {
+    fn overflow_exception_evicts_oldest_non_exception_and_counts_it_dropped() {
         init_global_heap();
         let (obj, mut tok) = new_chan();
         let tok = &mut tok;
-        for _ in 0..NotificationChannel::QUEUE_CAP {
-            obj.enqueue(tok, Notification::notifications_dropped(0));
+        for key in 0..NotificationChannel::QUEUE_CAP as u64 {
+            obj.enqueue(tok, Notification::ready(key));
         }
         obj.enqueue(tok, Notification::seg_fault(7, 0x1000, FaultKind::NotMapped));
-        let mut saw_seg = false;
-        let mut count = 0;
-        while let Some(n) = obj.try_recv(tok) {
-            count += 1;
-            if n.is_exception() {
-                saw_seg = true;
-            }
+        let first = obj.try_recv(tok).unwrap();
+        assert_eq!(first.kind(), KIND_NOTIFICATIONS_DROPPED, "the eviction counted");
+        assert_eq!(u32::from_le_bytes(first.as_bytes()[4..8].try_into().unwrap()), 1);
+        let rest: std::vec::Vec<_> = core::iter::from_fn(|| obj.try_recv(tok)).collect();
+        assert_eq!(rest.len(), NotificationChannel::QUEUE_CAP, "stayed at capacity");
+        assert_eq!(u64::from_le_bytes(rest[0].as_bytes()[8..16].try_into().unwrap()), 1, "the oldest evicted");
+        assert!(rest.last().unwrap().is_exception(), "the seg_fault survived");
+    }
+
+    /// **The rule drops in `enqueue`, after the edge is read**, so a drop into an empty queue
+    /// signals it; and its first drop is said once.
+    #[test]
+    fn the_test_rule_drops_every_16th_ready_and_signals_an_empty_queue() {
+        init_global_heap();
+        RULE_ON.with(|on| on.set(true));
+        let (obj, mut tok) = new_chan();
+        let tok = &mut tok;
+        for key in 1..16 {
+            obj.enqueue(tok, Notification::ready(key));
         }
-        assert_eq!(count, NotificationChannel::QUEUE_CAP, "stayed at capacity, no drop");
-        assert!(saw_seg, "the seg_fault survived");
+        assert_eq!(core::iter::from_fn(|| obj.try_recv(tok)).count(), 15, "none dropped before the 16th");
+        assert!(obj.enqueue(tok, Notification::ready(16)), "the 16th's edge, though it was dropped");
+        assert!(obj.already_signaled(tok));
+        assert_eq!(obj.try_recv(tok).map(|n| n.kind()), Some(KIND_NOTIFICATIONS_DROPPED));
+        assert!(obj.try_recv(tok).is_none());
+        assert!(test_drop_to_say() && !test_drop_to_say(), "said once");
     }
 
     #[test]
