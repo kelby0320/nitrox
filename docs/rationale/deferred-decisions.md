@@ -2714,7 +2714,13 @@ the others:
    frame eagerly, which is why `MemoryObject::MAX_SIZE` (16 MiB) exists at all — a DoS
    guard, not a designed ceiling. The `#PF` half of the gate is already closed
    (`AddressSpace::fault_in` + `map_vma_lazy`, 2026-06-12); what remains is a sparse
-   per-page frame table allocated on fault.
+   per-page frame table allocated on fault. **And commit points** (found 2026-12-14, detailing
+   Phase 9, which kept objects committed): a memory object is shared where a mapping is not.
+   An I/O submission must commit its range in thread context, so no DPC allocates and no DMA
+   list meets a page without a frame; a mapping into another process must commit the object,
+   the mapper refused at map time, so the compositor never faults on a client's buffer; and
+   native heaps must commit what they hand out, so init still meets a null. Trigger: a program
+   image or a window buffer past 16 MiB, a 4K screen's among them.
 3. **Per-process resource limits (rlimits).** CPU time, process count, committed memory —
    none are bounded today. Lifting `MAX_SIZE` *requires* this: the cap is what currently
    stands in for accounting.

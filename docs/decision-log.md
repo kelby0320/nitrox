@@ -40839,9 +40839,13 @@ A–H. The maintainer's calls:
   scripts; with Boa, an interpreter, the gain is lightly scripted pages, not applications.
 - **A `std` program reaches our native crates beside `std`**, so the browser's window and toolbar
   are `libsurface` and `libui`, as a native program's are.
-- **The 16 MiB caps lift with lazy memory; per-process memory limits stay deferred.** An anonymous
-  mapping is already lazy and 256 MiB with no count bound, so a lazy memory object adds no exposure
-  the limits would close.
+- **Memory objects stay committed and at most 16 MiB; a `std` program's heap is lazy, in its own
+  anonymous mappings; per-process memory limits stay deferred.** First made as the caps lifted with
+  lazy memory objects, on the argument that an anonymous mapping is already lazy. The review of
+  the plan showed that a memory object, unlike a mapping, is shared: a DPC copies into a read's
+  buffer, a DMA list is built from a buffer's frames, the compositor reads a client's buffer, and
+  init handles a refused allocation. The maintainer chose committed objects over lazy ones with
+  commit rules, and lazy objects are deferred with the commit points they need.
 - **Readiness is one general call, for any waitable, one-shot**, re-armed by the server; netstack
   is its first user.
 
@@ -40857,9 +40861,9 @@ What the spike found:
 What the source says the browser meets first, each a part:
 - **A program image is at most 4 MiB less a page and its segments 16 MiB**, a spawn holding the
   image about four times (Part A).
-- **`libheap` and memory objects are eager, 16 MiB a piece**, and nothing says how much memory is
-  free; the gates' machines have 256 MiB (Part A).
+- **`libheap` takes every byte from eager memory objects, 16 MiB a piece**, and nothing says how
+  much memory is free; the gates' machines have 256 MiB (Part A).
 - **netstack serves 20 sockets machine-wide**, its 32-handle wait's width, which cannot pass 49
   without larger kernel stacks (Part B).
 - **A `std` program cannot open a window**: the namespace handle is `std`'s alone (Part C).
-- **No serif or italic face**, and a port cannot carry a launcher entry (Parts C and D).
+- **No serif or italic face** (Part D), and a port cannot carry a launcher entry (Part C).

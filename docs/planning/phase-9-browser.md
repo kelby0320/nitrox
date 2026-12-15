@@ -45,11 +45,14 @@ that claim gets tested.
    handles, so a port links `libsurface` and `libui` as a native program does. The browser's
    toolbar is `libui`; its page is a `libui` custom node, as `nxterm`'s grid is. Any port may
    then open a window.
-4. **The 16 MiB caps lift with lazy memory, and per-process memory limits stay deferred.**
-   Memory objects, `libheap` and a program's image are allocated eagerly today, in 16 MiB pieces
-   at most. The deferral reads "lifting `MAX_SIZE` *requires*" limits, but an anonymous mapping
-   is already lazy and 256 MiB, with no count bound, so a process can already touch all memory:
-   a lazy object adds no exposure. The entry is updated with this when Part A lands.
+4. **Memory objects stay committed and at most 16 MiB; a `std` program's heap is lazy, in its
+   own anonymous mappings; per-process memory limits stay deferred.** Chosen over lazy memory
+   objects with commit rules, once the review of this plan showed what assumes a committed
+   object: a DPC copying into a read's buffer, a DMA list built from a buffer's frames, the
+   compositor reading a client's buffer, and init, which handles a refused allocation. An
+   anonymous mapping is private and lazy already, so its laziness reaches only the program that
+   owns it, and a `std` program aborts on a refused allocation anyway. Lazy memory objects stay
+   deferred, with the commit points the review named (§ *Deferred*).
 5. **Readiness is one general call, for any waitable, one-shot**: a handle a server arms posts a
    notification carrying the server's key when it is next signalled, and is armed again by the
    server once it has drained it. netstack is its first user (Part B).
@@ -120,54 +123,55 @@ Built in the scratchpad, not the repository, for `x86_64-unknown-nitrox` with ou
 
 ---
 
-## Part A — Programs and heaps past 16 MiB
+## Part A — Programs and heaps past their limits
 
-The process memory model's lazy backing, a loader that reads the image where it lies, and a heap
-on lazy memory. The deferral's other parts, copy-on-write data, per-process limits and
-grow-down stacks, stay deferred (call 4). Kernel, `libos`, `libheap`.
+A loader that reads the image where it lies, and a heap for `std` programs on lazy memory. Memory
+objects stay committed and at most 16 MiB (call 4); the process memory model's deferral keeps its
+parts. Kernel, `libos`, `libheap`, `std`'s allocator.
 
-### A.1 Lazy memory objects
+### A.1 Spawn without the copy
 
-- **A memory object's frames are made at first touch**: a fault through a mapping, or a kernel
-  copy into it, takes a zeroed frame into a per-page table. `MemoryObject::MAX_SIZE` rises to the
-  anonymous mapping's 256 MiB.
-- **Objects a device or the kernel reaches stay eager**: DMA buffers, and whatever the kernel
-  lends a driver or reads without a fault. The pass sorts every creator of a memory object.
-- **Tests**: a large object touched sparsely holds only its touched frames; its frames freed once
-  as it drops; an object mapped twice sees one frame; a kernel copy into an untouched page.
+- **The loader reads each segment through the image object's frames**, a page at a time, into the
+  new address space, as the `spawn-image-kvec` deferral proposed: no `KVec`.
+  `sys_process_spawn` still takes a memory object alone, which libos reads the file into first,
+  so no spawn waits on a device (decision log, 2026-11-13).
+- **The 4 MiB image limit goes**: an image may be as large as a memory object, 16 MiB. The browser
+  is about 8 MB, about 14 MB with scripts, once its fonts are files (D.2). `SPAWN_IMAGE_MAX`,
+  libos's check and `cargo xtask ports`' checks follow.
+- **The segment limit becomes the loader's own**, no longer `MemoryObject::MAX_SIZE`: 256 MiB,
+  its pages made and copied in pieces so the address-space lock is not held for the whole, the
+  reason `MAX_LOAD_BYTES` exists.
+- A spawn holds the image three times, not four: page cache, memory object, segments.
+- **Tests**: a segment read across the object's frames; a segment past the image refused; a
+  segment's zeroed tail past its file bytes; a load refused part way leaving nothing mapped.
 
-### A.2 Spawn from the image where it lies
+### A.2 A `std` program's heap on lazy memory
 
-- **The loader reads each segment through the image's own frames**, a page at a time, into the
-  new address space, as the `spawn-image-kvec` deferral proposed: no `KVec`, no second object.
-- **`sys_process_spawn` takes the file's `FileObject`** as well as a memory object, which the
-  initramfs's programs are: the kernel already reaches a file's page cache, so libos reads nothing
-  into a memory object first.
-- **The 4 MiB image limit goes, and the 16 MiB segment limit becomes 256 MiB**, copied in pieces so
-  the address-space lock is not held for the whole: the reason `MAX_LOAD_BYTES` exists.
-  `SPAWN_IMAGE_MAX`, libos's check and `cargo xtask ports`' checks follow.
-
-### A.3 `libheap` on lazy memory
-
-- **Arenas and large allocations come from lazy memory**, an allocation refused only past 256 MiB.
+- **`libheap` gains a lazy source**: arenas and large allocations from anonymous mappings, private
+  to the program and lazy already, an allocation refused only past a mapping's 256 MiB. `std`'s
+  allocator takes it.
+- **Native programs keep the committed source**, so `libheap`'s second invariant, out of memory a
+  null and never a panic, holds for init and every service as written. In a `std` program out of
+  memory is a fault at first touch, in the program that touched; `std` aborts on a null anyway.
+  [`libheap.md`](../architecture/libheap.md) and `libheap`'s rules say which source keeps which.
 - **Larger arenas**, so a 150 MB heap is a few hundred mappings, not thousands.
 - **A large allocation grows in place** where it can, so a growing buffer is not copied each time.
-- Its two hard invariants ([`libheap.md`](../architecture/libheap.md)) hold, and the host tests and
-  Miri's model follow.
+- Host tests and Miri's model, for both sources.
 
-### A.4 What memory is left
+### A.3 What memory is left
 
-- **The buddy counts its free frames**, and `/proc/memory`, a table bound like `/proc/cpus`, says
-  the machine's total and free.
+- **The buddy counts its free frames, and their lowest since a reset**, and `/proc/memory`, a
+  table bound like `/proc/cpus`, gives the machine's total, free and low-water mark: a run's peak
+  is its fall, read after the run, whatever it freed on the way.
 - **The gates' machine is measured**: a desktop session and the browser on a page, and `-m` raised
   where the margin is thin.
 
 ### The gate
 
-- **`std-big`**, a test port with more than 16 MiB of initialised data, and a 64 MiB vector it
-  fills and checks, spawned by boot-probe in `test-qemu`; a 200 MiB memory object touched at its
-  two ends.
-- Controls: each old limit put back refuses its step.
+- **`std-big`**, a test port with more than 4 MiB of image and more than 16 MiB of segments, and a
+  64 MiB vector it fills and checks, spawned by boot-probe in `test-qemu`.
+- Controls: the 4 MiB limit put back refuses the spawn; the segment limit tied to the object cap
+  again refuses it; `std`'s allocator on the committed source refuses the vector.
 
 ---
 
@@ -181,11 +185,20 @@ grow-down stacks, stay deferred (call 4). Kernel, `libos`, `libheap`.
   at once if it is already, the kernel posts a notification of a new kind carrying the key to the
   caller's queue, and the arm is spent. The server arms it again once it has drained it.
 - **Any waitable**: a channel, a pending operation, a timer, a thread.
+- **Arming a handle already armed replaces its key**, and never posts twice.
 - **A dropped notification means "look at everything"**, from the start: a server that meets
   `KIND_NOTIFICATIONS_DROPPED` drains and re-arms every handle it holds. A queue of 64 overflows
   under a burst from a hundred sockets, so this path is exercised, not theoretical.
-- **An arm ends with its handle**: closing a handle, or its peer closing, posts or drops it, never
-  leaves it.
+  - **An eviction counts as a drop.** A fault's record evicts the oldest other record from a full
+    queue today and counts nothing (`notification_channel.rs`), which would lose a spent arm
+    unseen.
+- **An arm belongs to the handle, not the object**: every way a handle leaves the process ends its
+  arm (a close, a send with `TRANSFER`, a grant at spawn, a direct bind), and a peer's close
+  signals it as it signals any wait.
+- **A key a server reuses carries a generation**, so a record queued for an earlier handle is known
+  stale: netstack's keys are a slot and its generation.
+- **A port does not arm**: `std`'s runtime thread reads the queue and passes over a kind it does
+  not know. A port that needs readiness waits for `std` to route it.
 - [`syscall-abi.md`](../spec/syscall-abi.md), the notification format and the ABI hash move.
 
 ### B.2 netstack on readiness
@@ -194,14 +207,21 @@ grow-down stacks, stay deferred (call 4). Kernel, `libos`, `libheap`.
   protocol, `libnet` and `std` do not change (Phase 8 Part C's note).
 - **Its socket count is set by memory**: 64 KiB of buffers a TCP socket. The pass sets it, with
   the boot-probe check of the cap.
+- **A socket's open is a lookup forwarded to netstack**, and the kernel holds 8 forwarded lookups
+  an endpoint (`US_PENDING_MAX`), refusing a ninth `WouldBlock` for the caller to retry; no client
+  retries today. `libnet`'s open retries a refused lookup, so a hundred opens at once wait their
+  turn rather than fail.
 - Other servers bounded by the width keep it until their own trigger; the deferral is updated.
 
 ### The gate
 
 - **boot-probe opens 100 connections to the host's echo server at once**, each carrying its own
   bytes, from as many threads.
+- **The drop and eviction paths run in every gate run**, not by chance: the test image cuts the
+  queue to a few records.
 - Controls: a server that never re-arms stalls; one that ignores a dropped notification stalls;
-  an arm left after its handle closed.
+  an eviction not counted stalls; an arm left after its handle closed; the open's retry removed,
+  and opens past the eighth fail.
 
 ---
 
@@ -216,8 +236,9 @@ grow-down stacks, stay deferred (call 4). Kernel, `libos`, `libheap`.
   `std`, stable as `random` is, so a port's `libos` can wrap them.
 - **Two copies of `libkern`, `libos` and `librsproto` in one program** is the cost: the pass
   checks what each holds statically. The runtime stays `std`'s (its notification thread, its
-  allocator), and a port uses `libos` for handles and waits alone. `userspace/CLAUDE.md`'s
-  dependency rules say how a port may take our crates.
+  allocator), and a port uses `libos` for handles and waits alone.
+- **The rules change with it**: `userspace/CLAUDE.md`'s *What `std` stands on* gains how a port
+  may take our crates beside `std`, and `libkern/CLAUDE.md` the feature.
 
 ### C.2 A port on the desktop
 
@@ -230,6 +251,8 @@ grow-down stacks, stay deferred (call 4). Kernel, `libos`, `libheap`.
 
 - `check-input`, or a gate beside it, opens `std-window` and drives it: a click and a key over QMP,
   each answered on the serial line and on the screen.
+- Controls: the feature left on in a port's copy fails the link; a window not drawn fails the
+  screen's check; a click or a key not delivered fails its answer.
 
 ---
 
@@ -242,8 +265,8 @@ The engine, built for the target and run there. `ports/`, `third_party/`, the fo
 - **Blitz's published crates from crates.io, pinned with `=`**: `blitz-dom`, `blitz-html`,
   `blitz-paint`, `blitz-traits`, `anyrender` and `anyrender_vello_cpu`, as Blitz pins them.
 - **Stylo vendored in `third_party/stylo`** with its Nitrox arm, listed in its own patch list, as
-  getrandom's are. Upstream's rule for Taffy, Parley, anyrender and Stylo is fixes there, not in Blitz; ours
-  stay ours, as Phase 7 and 8 kept theirs.
+  getrandom's are. Upstream's rule for Taffy, Parley, anyrender and Stylo is fixes there, not in
+  Blitz; ours stay ours, as Phase 7 and 8 kept theirs.
 - **Its features**: floats on, which real pages need and Blitz leaves off; SVG and WOFF on; system
   fonts, accessibility and ICU case mapping off.
 - **About 214 crates' licences** in `assets/licenses`, and `ports::CRATES`, by a script.
@@ -259,7 +282,7 @@ The engine, built for the target and run there. `ports/`, `third_party/`, the fo
 - **`blitz-render`, a test port, renders a fixed page to a picture** in `test-qemu`, and the host
   compares it with the same code's render on Linux: the engine is deterministic, and the pass
   pins its SIMD level so the two agree.
-- Its time and peak memory are printed, from `/proc/memory`.
+- Its time and peak memory are printed, the peak from `/proc/memory`'s low-water mark.
 
 ---
 
@@ -286,7 +309,8 @@ which a program implements: the network, the shell (redraw, title, clipboard) an
 ### E.3 The network
 
 - **Blitz's `NetProvider` on our HTTPS client**: `ureq` as `fetch` takes it, rustls on graviola,
-  `webpki-roots` and `/system/tls`, the connections on worker threads, at most six to a host.
+  `webpki-root-certs` and `/system/tls`, the connections on worker threads, at most six to a
+  host.
 - **Redirects, compressed bodies, and cookies held for the session**; a cache in memory;
   `data:` and `file:` URLs.
 - **What a fetch refuses is said**: a name not found, a certificate refused, a status, a timeout.
@@ -307,7 +331,11 @@ which a program implements: the network, the shell (redraw, title, clipboard) an
   serves its page: an index with a stylesheet, a PNG, a JPEG, a link and a form; a second page.
 - **The gate opens `nxweb` on it, compares the page's region of the screen with the host's render
   of the same page, follows the link, compares again, and goes back.**
-- Controls: the link not followed; the stylesheet not fetched; the history not kept.
+- **The comparison is exact**: the gate sets `nxweb`'s SIMD level to the one the host's render
+  pins, as D.3's port does.
+- **The form is posted**: the host's server checks the field it received.
+- Controls: the link not followed; the stylesheet not fetched; the PNG or the JPEG not decoded,
+  its region differing; the form's field not posted; the history not kept.
 
 ---
 
@@ -331,6 +359,8 @@ The phase is complete without it (call 2). If it is not built, it is deferred wi
   window.
 - **The gate**: a page whose content a script builds, and Blitz's Preact TodoMVC example served by
   xtask: a todo typed and listed.
+- Controls: scripts off, and the built content is absent; the run-time limit removed, and a
+  looping script holds the window.
 - **On the laptop**: a lightly scripted real page.
 
 ---
@@ -357,8 +387,14 @@ on the laptop is a thing somebody wants to do twice.
 
 ### Deferred, with triggers
 
-- **Per-process memory limits**, copy-on-write data and shared text: a program starving the
-  machine, or many instances of one program.
+- **Lazy memory objects, and the 16 MiB object cap lifted**, with the commit points the review of
+  this plan found: an I/O submission committing its range in thread context, so no DPC allocates
+  and no DMA list meets a page without a frame; a mapping into another process committing the
+  object, the mapper refused at map time; native heaps committing what they hand out; and an
+  out-of-memory policy beside them, per-process limits or a chosen victim. Trigger: a program
+  image or a window buffer past 16 MiB, a 4K screen's among them.
+- **Per-process memory limits**: a program starving the machine.
+- **Copy-on-write data and shared text**: many instances of one program.
 - **Cursor shapes** (a hand over a link, an I-beam over text): the compositor's one arrow is met
   first by the browser; a person asking.
 - **Text past ASCII, a horizontal wheel, the mouse's back and forward buttons**: the keymap and the
