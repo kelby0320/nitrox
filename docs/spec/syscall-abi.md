@@ -591,7 +591,7 @@ use; a memory object fails when it is made.
 ```rust
 fn sys_memory_unmap(addr: usize, size: usize) -> isize
 ```
-Unmaps the mapping at `addr`. **Phase 1 unmaps the whole VMA covering `addr`; the `size` argument is not yet honored** (partial/splitting unmap is a later refinement — see the kernel TODO). Returns `0`, or `InvalidArgument` if nothing is mapped at `addr`. For an object-backed mapping the object's frames are *not* freed — they are released when the object's last handle/mapping is dropped. An anonymous mapping's touched pages are freed with it.
+Unmaps the mapping at `addr`. **Phase 1 unmaps the whole VMA covering `addr`; the `size` argument is not yet honored** (partial/splitting unmap is a later refinement — see the kernel TODO). Returns `0`, or `InvalidArgument` if nothing is mapped at `addr`. For an object-backed mapping the object's frames are *not* freed — they are released when the object's last handle/mapping is dropped. An anonymous mapping's touched pages are freed with it, in batches of a fixed array, each shot down first, so an unmap is **never refused for memory**.
 
 ### IPC
 
