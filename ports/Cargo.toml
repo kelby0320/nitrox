@@ -6,6 +6,7 @@
 resolver = "3"
 members = [
     "fetch",
+    "std-big",
     "std-child",
     "std-clock",
     "std-env",

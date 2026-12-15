@@ -181,6 +181,7 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         & std_io::std_stdin_test(root, notify.as_ref())
         & std_io::std_env_test(root, notify.as_ref())
         & std_io::std_clock_test(root, notify.as_ref())
+        & std_io::std_big_test(root, notify.as_ref())
         & std_io::std_random_test(root, notify.as_ref())
         & std_io::std_process_test(root, notify.as_ref())
         & std_io::std_child_terminal_test(root, notify.as_ref())
