@@ -1446,3 +1446,17 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-14	505	c7288b49	8	rules-and-docs	optional	demonstrated	fixed	92d44032	attach said as it is: the chip's steps, then rings, interrupt and card
 2026-12-14	505	c7288b49	9	rules-and-docs	optional	demonstrated	fixed	92d44032	doc comment rewrapped
 2026-12-14	505	c7288b49	10	architecture	optional	demonstrated	fixed	92d44032	MSI, or INTx where MSI cannot be had, in networking.md and drivers-and-irps.md
+2026-12-14	507	d8aadc79	1	error-paths+logic	worth-fixing	demonstrated	fixed	d7d8399e	spawn keeps a memory object alone (E.8 holds); the loader reads through its frames
+2026-12-14	507	d8aadc79	2	logic+error-paths	worth-fixing	demonstrated	fixed	d7d8399e	call 4 made again: memory objects stay committed, so no DPC or DMA list meets a missing frame; lazy objects deferred with commit points
+2026-12-14	507	d8aadc79	3	error-paths	worth-fixing	demonstrated	fixed	d7d8399e	native heaps keep the committed source and invariant 2; the lazy source is std programs' alone
+2026-12-14	507	d8aadc79	4	logic	worth-fixing	demonstrated	fixed	d7d8399e	no lazy object is shared: laziness only in a std program's own anonymous mappings
+2026-12-14	507	d8aadc79	5	logic	worth-fixing	unverified	fixed	d7d8399e	US_PENDING_MAX named in B.2; libnet's open retries a refused lookup; gate control
+2026-12-14	507	d8aadc79	6	logic+error-paths	optional	demonstrated	fixed	d7d8399e	eviction counts as a drop; re-arm replaces its key; arm ends however its handle leaves; keys carry a generation; ports do not arm
+2026-12-14	507	d8aadc79	7	logic	optional	unverified	fixed	d7d8399e	MAX_SIZE no longer rises; the segment limit is the loader's own, loaded in pieces
+2026-12-14	507	d8aadc79	8	logic	optional	unverified	fixed	d7d8399e	/proc/memory gives a low-water mark, the peak read after the run
+2026-12-14	507	d8aadc79	9	logic	optional	demonstrated	fixed	d7d8399e	webpki-root-certs, as fetch pins
+2026-12-14	507	d8aadc79	10	tests	optional	unverified	fixed	d7d8399e	controls for the PNG, JPEG and form; the comparison exact at a pinned SIMD level
+2026-12-14	507	d8aadc79	11	tests	optional	unverified	fixed	d7d8399e	controls for Parts C and G; the test image cuts the queue so B's drop paths always run
+2026-12-14	507	d8aadc79	12	rules-and-docs	optional	demonstrated	fixed	d7d8399e	C.1 names the rules it rewrites: userspace/CLAUDE.md and libkern/CLAUDE.md
+2026-12-14	507	d8aadc79	13	rules-and-docs	optional	demonstrated	fixed	d7d8399e	MAX_SIZE is not lifted, so the deferral's requirement stands; its lazy-backing part gains the commit points
+2026-12-14	507	d8aadc79	14	rules-and-docs	optional	demonstrated	fixed	d7d8399e	part letters: fonts Part D, launcher entry Part C

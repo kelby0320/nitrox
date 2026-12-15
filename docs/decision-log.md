@@ -40820,3 +40820,50 @@ microcontroller program, offloads and reset path, and a NIC's own address looped
 its triggers; wireless, IPv6 beyond what the stack gives, a firewall, NAT and HTTP/2 are not in the
 phase. The docs that still spoke of networking as to come now describe it as built: the overview,
 the README and the root `CLAUDE.md`. Phase 9, the browser, is next.
+
+## 2026-12-14 — Phase 9's details pass: Blitz, and what a browser asks of the system
+
+The maintainer asked for the browser's proposal to be looked at again before its details pass.
+Researched from Blitz's repository at its tag, the crates' pages and Servo's releases; measured
+against `main` at #506's merge by reading the source, and by a spike built in the scratchpad for
+`x86_64-unknown-nitrox`. [`phase-9-browser.md`](planning/phase-9-browser.md) holds the parts,
+A–H. The maintainer's calls:
+
+- **The engine is Blitz 0.3.0-beta.6**: `html5ever`, Stylo, Taffy, Parley and `vello_cpu`, pure
+  Rust, painting on the CPU. The 2026-07-20 strategy, pure-Rust crates over a port of Servo,
+  stands; Blitz moves its line up, past the cascade, layout, text and painting that plan would
+  have written. Servo, embeddable since April, still runs SpiderMonkey and wants a GPU; Ladybird
+  and NetSurf would need the POSIX C shim.
+- **JavaScript is a stretch goal, the last part**, through Blitz's own Boa layer,
+  `blitz-vibey-script`, with a switch. Without it the browser is held to pages that need no
+  scripts; with Boa, an interpreter, the gain is lightly scripted pages, not applications.
+- **A `std` program reaches our native crates beside `std`**, so the browser's window and toolbar
+  are `libsurface` and `libui`, as a native program's are.
+- **Memory objects stay committed and at most 16 MiB; a `std` program's heap is lazy, in its own
+  anonymous mappings; per-process memory limits stay deferred.** First made as the caps lifted with
+  lazy memory objects, on the argument that an anonymous mapping is already lazy. The review of
+  the plan showed that a memory object, unlike a mapping, is shared: a DPC copies into a read's
+  buffer, a DMA list is built from a buffer's frames, the compositor reads a client's buffer, and
+  init handles a refused allocation. The maintainer chose committed objects over lazy ones with
+  commit rules, and lazy objects are deferred with the commit points they need.
+- **Readiness is one general call, for any waitable, one-shot**, re-armed by the server; netstack
+  is its first user.
+
+What the spike found:
+- **Blitz builds for the target with one patch**, a Nitrox arm for Stylo's thread handle: 9.97 MB
+  at `release-small`, 214 crates. With `blitz-vibey-script`, 15.45 MB and 295 crates, after a
+  second patch, a `file:` URL's path read without `Url::to_file_path`.
+- **On Linux the same code renders a test page correctly** in 10 ms and a 25 MB peak, and with
+  scripts runs the page's script, in 39 ms and 41 MB.
+- **A port linking `libsurface` beside `std` fails on duplicate `mem*` symbols**, `std`'s copy of
+  `libkern` exporting them too, and links once a feature leaves them off the port's copy.
+
+What the source says the browser meets first, each a part:
+- **A program image is at most 4 MiB less a page and its segments 16 MiB**, a spawn holding the
+  image about four times (Part A).
+- **`libheap` takes every byte from eager memory objects, 16 MiB a piece**, and nothing says how
+  much memory is free; the gates' machines have 256 MiB (Part A).
+- **netstack serves 20 sockets machine-wide**, its 32-handle wait's width, which cannot pass 49
+  without larger kernel stacks (Part B).
+- **A `std` program cannot open a window**: the namespace handle is `std`'s alone (Part C).
+- **No serif or italic face** (Part D), and a port cannot carry a launcher entry (Part C).
