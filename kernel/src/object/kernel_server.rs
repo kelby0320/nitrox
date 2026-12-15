@@ -27,8 +27,7 @@ pub enum KernelServerId {
     ProcSelfThread,
     /// `/proc/self/namespace` — the caller's root [`Namespace`](crate::object::Namespace).
     ProcSelfNamespace,
-    /// `/proc/self/status` — the caller's pid, tid and own memory as a read-only [`MemoryObject`]
-    /// text snapshot.
+    /// `/proc/self/status` — the caller's pid, tid and own memory, as text.
     ProcSelfStatus,
     /// `/proc/cmdline` — the command line this boot was given, as text.
     ProcCmdline,
@@ -199,15 +198,13 @@ fn proc_self_status(suffix: &[u8], _requested: Rights) -> OpStatus {
     }
 }
 
-/// `/proc/self/status`'s text: `pid=` and `tid=` first, which its readers find by key, then the
-/// caller's own memory in bytes, `resident=` and `peak=`.
+/// `/proc/self/status`'s text, found by key: `pid=`, `tid=`, then `resident=` and `peak=` in bytes.
 fn status_text(pid: u32, tid: u32, held: Held) -> Result<crate::libkern::KString, crate::libkern::AllocError> {
     let (resident, peak) = (held.now * PAGE_SIZE, held.peak * PAGE_SIZE);
     crate::kformat!("pid={pid}\ntid={tid}\nresident={resident}\npeak={peak}\n")
 }
 
-/// `/proc/memory` — a **leaf**: the frames the buddy manages and those free, in bytes, as text in a
-/// [`MemoryObject`] snapshot.
+/// `/proc/memory` — a **leaf**: the frames the buddy manages and those free, in bytes.
 fn proc_memory(suffix: &[u8], _requested: Rights) -> OpStatus {
     if !suffix.is_empty() {
         return OpStatus::Rejected(KError::NotFound);
@@ -223,7 +220,6 @@ fn proc_memory(suffix: &[u8], _requested: Rights) -> OpStatus {
     }
 }
 
-/// `/proc/memory`'s text, from frame counts.
 fn memory_text(total: usize, free: usize) -> Result<crate::libkern::KString, crate::libkern::AllocError> {
     crate::kformat!("total={}\nfree={}\n", total * PAGE_SIZE, free * PAGE_SIZE)
 }
@@ -554,8 +550,6 @@ mod tests {
         }
     }
 
-    /// **`/proc/self/status` and `/proc/memory` say memory in bytes**, after the keys their
-    /// readers find first: a page count printed as bytes would be off by a page's size.
     #[test]
     fn the_status_and_memory_texts_say_bytes() {
         init_global_heap();

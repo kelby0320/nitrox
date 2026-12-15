@@ -1,12 +1,9 @@
 //! `libheap` — the freeing userspace heap, the `#[global_allocator]` backing `extern crate alloc`
 //! for `no_std` userspace. Design contract: `docs/architecture/libheap.md`.
 //!
-//! Small allocations (to the source's largest class) round up to a size class and are carved from
-//! **arenas**; freed slots return to a per-class LIFO freelist, with no coalescing. Large
-//! allocations get a dedicated mapping, unmapped on free. **Two sources**: [`Heap`]'s maps
-//! committed `MemoryObject`s, every native program's, and [`LazyHeap`]'s lazy anonymous memory,
-//! `std`'s, which costs what it touches; each gives its own arena size, class top and largest
-//! mapping.
+//! Small allocations round up to a size class carved from **arenas**, a freed slot going back to its
+//! class's LIFO freelist; a large one gets a mapping of its own, unmapped on free. **Two sources**:
+//! [`Heap`]'s committed `MemoryObject`s, native programs', and [`LazyHeap`]'s lazy memory, `std`'s.
 //!
 //! [`HeapEngine`] is the reusable allocator, generic over an [`ArenaSource`] so it is
 //! host-testable with no kernel; [`Heap`] is the thin `GlobalAlloc` newtype forwarding to a
@@ -17,9 +14,8 @@
 //!
 //! - **No self-reentrancy.** Growing the heap (mapping an arena) uses only stack locals and
 //!   syscalls; [`ArenaSource`] impls must not allocate through libheap.
-//! - OOM surfaces as a null return (→ `alloc`'s `handle_alloc_error`), never a panic. For the lazy
-//!   source a null means a mapping could not be had: its memory is had at first touch, and out of
-//!   memory then is a fault in the program that touched.
+//! - OOM surfaces as a null return (→ `alloc`'s `handle_alloc_error`), never a panic; for the lazy
+//!   source, as a fault at first touch.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -31,9 +27,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 /// Page size (bytes). Arenas and large mappings are page multiples.
 pub const PAGE_SIZE: usize = 4096;
 
-/// Small-allocation size classes (bytes), ascending powers of two, to the largest any source
-/// carves: a request (rounded up by alignment) at or below its source's
-/// [`CLASS_MAX`](ArenaSource::CLASS_MAX) takes the smallest class that fits.
+/// Size classes (bytes), powers of two to the largest any source carves.
 const SIZE_CLASSES: [usize; 13] = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
 /// The committed source's small/large boundary, a native program's.
 pub const SMALL_MAX: usize = 2048;
@@ -72,8 +66,7 @@ pub struct Mapping {
     pub token: u64,
 }
 
-/// The heap's backing-memory provider: maps and unmaps page-aligned regions, and says the sizes
-/// its engine works in.
+/// The heap's backing-memory provider, and the sizes its engine works in.
 ///
 /// # Safety
 /// `map` must return a region that is readable/writable for `size` bytes, **reads zero**, and
@@ -86,8 +79,7 @@ pub unsafe trait ArenaSource {
     const CLASS_MAX: usize;
     /// The largest mapping `map` makes: a larger allocation is refused, a null.
     const MAP_MAX: usize;
-    /// Whether a large allocation's mapping is twice its size, so a `realloc` grows in place: for a
-    /// source whose memory costs nothing until it is touched.
+    /// Whether a large allocation's mapping is twice its size, for a `realloc` to grow into.
     const HEADROOM: bool;
     /// Map `size` bytes (a page multiple), page-aligned. `None` on failure.
     fn map(size: usize) -> Option<Mapping>;
@@ -231,8 +223,7 @@ impl<S: ArenaSource> HeapEngine<S> {
         inner.class_heads[class] = ptr;
     }
 
-    /// Allocate for `layout`, zeroed. A large allocation is a fresh mapping, which reads zero, so it
-    /// is not written: a large zeroed allocation costs what is touched of it.
+    /// Allocate zeroed: a large allocation is a fresh mapping, zero already, and is not written.
     pub fn alloc_zeroed(&self, layout: core::alloc::Layout) -> *mut u8 {
         let needed = layout.size().max(layout.align()).max(1);
         let p = self.alloc(layout);
@@ -243,12 +234,9 @@ impl<S: ArenaSource> HeapEngine<S> {
         p
     }
 
-    /// Resize `ptr`, from `layout`, to `new_size` bytes of the same alignment. **A large allocation
-    /// stays put** while its old size and the new are both past the classes' top and the new fits
-    /// its mapping, and a shrink only while the new size is at least half the mapping, as a mapping
-    /// cannot be unmapped in part. Every other resize allocates, copies and frees, so `dealloc`,
-    /// which picks its path from the size it is given, always meets an allocation of its kind.
-    /// Null, `ptr` untouched, if a new allocation cannot be had.
+    /// Resize: in place only for a large allocation whose old and new sizes are both past the
+    /// classes' top, `dealloc` picking its path from the size, the new fitting its mapping and, a
+    /// shrink, at least half of it, as a mapping is not unmapped in part. Null if a move cannot be had.
     ///
     /// # Safety
     /// `ptr`/`layout` must be a matching pair from a prior `alloc`, not yet freed; `new_size` must be
@@ -326,7 +314,6 @@ impl<S: ArenaSource> HeapEngine<S> {
         if needed > S::MAP_MAX {
             return core::ptr::null_mut();
         }
-        // Twice its size, for a `realloc` to grow into, where memory costs nothing until touched.
         let map_len = if S::HEADROOM { round_up(raw.saturating_mul(2), PAGE_SIZE).min(S::MAP_MAX) } else { needed };
         let m = match S::map(map_len) {
             Some(m) => m,
@@ -387,8 +374,7 @@ impl<S: ArenaSource> Drop for HeapEngine<S> {
 
 // Target backing and the `#[global_allocator]` registration (bare build only).
 
-/// The committed [`ArenaSource`]: backs arenas with `MemoryObject`s via `libkern`, every frame
-/// had at create, so out of memory is a null. Modest arenas, as they are committed.
+/// The committed [`ArenaSource`]: `MemoryObject`s, every frame had at create.
 #[cfg(not(test))]
 pub struct SyscallSource;
 
@@ -432,9 +418,7 @@ unsafe impl ArenaSource for SyscallSource {
     }
 }
 
-/// The lazy [`ArenaSource`]: anonymous mappings, private to the program and lazy, each page made
-/// at its first touch, so arenas are large, classes reach 64 KiB, and a large allocation has
-/// headroom. A null is a mapping that could not be had; out of memory is a fault at first touch.
+/// The lazy [`ArenaSource`]: anonymous mappings, each page made at its first touch.
 #[cfg(not(test))]
 pub struct AnonymousSource;
 
@@ -452,8 +436,6 @@ unsafe impl ArenaSource for AnonymousSource {
         // SAFETY: an anonymous mapping (no object, handle 0), kernel-chosen address (hint 0),
         // offset 0: returns the mapped address or a negative error.
         let addr = unsafe { libkern::syscall5(libkern::SYS_MEMORY_MAP, 0, 0, size as u64, rights, 0) };
-        // The one place an address becomes a pointer: the kernel's mapping, which no Rust
-        // allocation gave.
         (addr >= 0).then(|| Mapping { ptr: core::ptr::with_exposed_provenance_mut(addr as usize), token: 0 })
     }
 
@@ -503,8 +485,7 @@ pub struct Heap;
 
 registration!(Heap, ENGINE);
 
-/// The lazy engine's registration, `std`'s: a program's heap costs what it touches, and an
-/// allocation reaches a mapping's 256 MiB.
+/// The lazy engine's registration, `std`'s.
 #[cfg(not(test))]
 pub struct LazyHeap;
 
@@ -556,8 +537,7 @@ mod tests {
         }
     }
 
-    /// Host [`ArenaSource`] with the lazy source's sizes, its largest mapping 4 MiB, so its cap is
-    /// cheap to meet.
+    /// Host [`ArenaSource`] with the lazy source's sizes, its largest mapping cut to 4 MiB.
     struct LazyTestSource;
     // SAFETY: as `TestSource`'s.
     unsafe impl ArenaSource for LazyTestSource {
@@ -577,8 +557,7 @@ mod tests {
         HeapEngine::new()
     }
 
-    /// Whether `layout` is served from a mapping of its own, by the mappings its allocation made:
-    /// a warm-up slot maps the engine's first arena, which a slot then needs none past.
+    /// Whether `layout` takes a mapping of its own, after a warm-up slot maps the first arena.
     fn is_large<S: ArenaSource>(e: &HeapEngine<S>, layout: Layout) -> bool {
         let tiny = Layout::from_size_align(16, 8).unwrap();
         let warm = e.alloc(tiny);
@@ -594,8 +573,6 @@ mod tests {
         large
     }
 
-    /// **Each source's classes end at its own top**: 2 KiB for the committed, 64 KiB for the lazy,
-    /// and a request past either takes a mapping of its own.
     #[test]
     fn each_sources_classes_end_at_its_own_top() {
         let byte = |n| Layout::from_size_align(n, 8).unwrap();
@@ -607,7 +584,6 @@ mod tests {
         assert_eq!(class_index(4097), 9, "8 KiB");
     }
 
-    /// **A large allocation is refused past its source's largest mapping**, a null, not a panic.
     #[test]
     fn a_large_allocation_past_the_largest_mapping_is_a_null() {
         let l = lazy();
@@ -619,8 +595,6 @@ mod tests {
         assert!(l.alloc(Layout::from_size_align(LazyTestSource::MAP_MAX, 8).unwrap()).is_null());
     }
 
-    /// **`alloc_zeroed` is zero** for a fresh large allocation and for a small slot reused after a
-    /// write.
     #[test]
     fn a_zeroed_allocation_is_zero_large_or_reused() {
         for_both(|alloc, alloc_zeroed, dealloc| {
@@ -654,8 +628,6 @@ mod tests {
         f(&|x| l.alloc(x), &|x| l.alloc_zeroed(x), &|p, x| unsafe { l.dealloc(p, x) });
     }
 
-    /// **A large allocation grows in place within its mapping**, keeping its bytes, and moves, its
-    /// bytes copied, past it.
     #[test]
     fn a_large_allocation_grows_in_place_then_moves() {
         let l = lazy();
@@ -675,9 +647,7 @@ mod tests {
         unsafe { l.dealloc(moved, at(500 * 1024)) };
     }
 
-    /// **A shrink across the classes' top moves**, so `dealloc`, picking its path from the new size,
-    /// meets a slot: in place, a later aligned allocation of that class would be handed the
-    /// mapping's misaligned pointer. A shrink below half the mapping moves too.
+    /// In place, a shrink across the top would be freed as a slot and hand out a misaligned one.
     #[test]
     fn a_shrink_across_the_classes_top_or_below_half_moves() {
         let at = |n, a| Layout::from_size_align(n, a).unwrap();
@@ -692,8 +662,7 @@ mod tests {
         assert_eq!(aligned as usize % 1024, 0, "the class's slot is aligned");
         // SAFETY: `aligned`/`at(1024, 1024)` a matching pair, freed once.
         unsafe { c.dealloc(aligned, at(1024, 1024)) };
-        // At the neighbour: 2,100 bytes are one page's mapping, and 2,048 its half, so only the
-        // class top moves this shrink.
+        // 2,100 bytes map one page, and 2,048 is its half: only the class top moves this shrink.
         let edge = c.alloc(at(2100, 8));
         // SAFETY: `edge`/`at(2100, 8)` a matching pair; a non-zero size.
         let top = unsafe { c.realloc(edge, at(2100, 8), 2048) };
@@ -725,8 +694,6 @@ mod tests {
         unsafe { l.dealloc(less, at(90 * 1024, 8)) };
     }
 
-    /// **Many small allocations in the lazy engine** grow its arenas without overlap, and are reused
-    /// after a free.
     #[test]
     fn the_lazy_engines_arenas_grow_and_its_slots_are_reused() {
         let l = lazy();

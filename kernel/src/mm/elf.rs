@@ -1,10 +1,8 @@
 //! In-kernel ELF64 loader for static binaries.
 //!
-//! Populates a fresh [`AddressSpace`] from an [`Image`], a slice or a memory object: parses the
-//! header, reserves a lazy VMA for each `PT_LOAD` segment with the segment's protection, makes the
-//! pages that hold file bytes and reads those bytes into them, and adds a lazily-backed stack VMA
-//! at a fixed top-of-user-space address. A segment's pages past its file bytes (its `.bss`) are
-//! zeroed on first touch. The caller gets an [`EntryInfo`] with the entry point and stack top.
+//! Populates a fresh [`AddressSpace`] from an [`Image`]: parses the header, reserves a lazy VMA per
+//! `PT_LOAD` segment and makes only its pages holding file bytes, so a `.bss` is zeroed on first
+//! touch, and adds a lazy stack VMA. The caller gets an [`EntryInfo`].
 //!
 //! Architecture-neutral: the arch-specific values (`e_machine`, the user-half bound, the default
 //! stack placement) come from [`crate::arch::abi`].
@@ -20,9 +18,8 @@
 //!   partially populated; the caller drops it, and [`AddressSpace::Drop`] tears down the
 //!   installed VMAs and reclaims their frames.
 //!
-//! `load_elf` reads its image through [`Image`]: the kernel's start of init hands it a slice of the
-//! initramfs, a spawn the memory object it was given. Every field a bound depends on is read once
-//! into a local, so a spawner writing its image during the load changes only what its child runs.
+//! Every field a bound depends on is read once: a spawner writing its image mid-load changes only
+//! its child.
 
 use crate::arch::abi::{
     DEFAULT_USER_STACK_SIZE as STACK_SIZE, DEFAULT_USER_STACK_TOP as STACK_TOP, E_MACHINE, USER_VIRT_END,
@@ -56,25 +53,22 @@ const ELF64_PHDR_SIZE: usize = 56;
 /// The largest image a spawn takes: a memory object's largest, which the loader reads through.
 pub const MAX_IMAGE_BYTES: usize = MemoryObject::MAX_SIZE;
 
-/// The most an image's `PT_LOAD`s may claim in all: each is a lazy anonymous mapping, whose
-/// teardown walks its pages with interrupts masked, so a lazy mapping's bound.
+/// The most the `PT_LOAD`s may claim in all: a lazy anonymous mapping's bound.
 const MAX_LOAD_BYTES: u64 = crate::mm::addr_space::ANONYMOUS_MAX;
 
-/// The most `PT_LOAD`s an image may have: a program has four or five. Each may make one page more
-/// than its file bytes fill, so this bounds the pages made at load past the image's own.
+/// The most `PT_LOAD`s, each allowed a page past its file bytes in the bound on pages made at load.
 const MAX_LOADS: u64 = 64;
 
-/// **An image the loader reads**: its length, and a read at an offset, cut short at the end.
+/// **An image the loader reads**: its size, and a read at an offset.
 pub trait Image {
-    /// The image's length in bytes.
-    fn len(&self) -> usize;
+    /// Its size in bytes.
+    fn size(&self) -> usize;
     /// Copy from `offset` into `dst`, cut short at the end; how many bytes were copied.
     fn read(&self, offset: usize, dst: &mut [u8]) -> usize;
 }
 
-/// Bytes in memory: the initramfs's, or a host test's.
 impl<T: AsRef<[u8]> + ?Sized> Image for T {
-    fn len(&self) -> usize {
+    fn size(&self) -> usize {
         self.as_ref().len()
     }
 
@@ -86,11 +80,10 @@ impl<T: AsRef<[u8]> + ?Sized> Image for T {
     }
 }
 
-/// An owned memory object: its frames read a word at a time, as a spawner may write them during
-/// the load. Spawn refuses a borrowed one before the loader sees it.
+/// Read a word at a time, as a spawner may write it during the load; spawn refuses a borrowed one.
 impl Image for MemoryObject {
-    fn len(&self) -> usize {
-        self.size()
+    fn size(&self) -> usize {
+        MemoryObject::size(self)
     }
 
     fn read(&self, offset: usize, dst: &mut [u8]) -> usize {
@@ -121,8 +114,7 @@ pub enum ElfLoadError {
     BadSegmentRange,
     /// `e_entry` is not in the user half: entering it would fault in the kernel.
     BadEntry,
-    /// The `PT_LOAD`s claim more than [`MAX_LOAD_BYTES`] in all, are more than [`MAX_LOADS`], or
-    /// their file bytes fill more pages than the image holds and one more each.
+    /// Past [`MAX_LOAD_BYTES`] or [`MAX_LOADS`], or file bytes filling more pages than allowed.
     TooLarge,
     /// Two `PT_LOAD` segments overlap (or one overlaps the initial
     /// stack region).
@@ -143,9 +135,7 @@ pub struct EntryInfo {
 /// Parse `image` as an ELF64 binary and populate `asp`, a space no CPU has loaded, with its
 /// `PT_LOAD` segments and an initial stack VMA.
 ///
-/// On success, returns the entry point, the page-aligned, exclusive stack top and the file bytes
-/// read. On failure `asp` may be partially populated; the caller should drop it, which frees
-/// every page made, as each segment's VMA is in the tree before its first page.
+/// On failure `asp` may hold some segments: dropping it frees every page, each VMA in the tree first.
 pub fn load_elf<I: Image + ?Sized>(asp: &mut AddressSpace, image: &I) -> Result<EntryInfo, ElfLoadError> {
     let mut header = [0u8; ELF64_EHDR_SIZE];
     if image.read(0, &mut header) < ELF64_EHDR_SIZE {
@@ -201,15 +191,11 @@ pub fn load_elf<I: Image + ?Sized>(asp: &mut AddressSpace, image: &I) -> Result<
     })
 }
 
-/// What a load has taken so far, across its segments.
+/// What a load has taken so far, across its segments: bytes claimed, pages made, segments seen.
 struct Load {
-    /// Bytes the `PT_LOAD`s claim, page-rounded.
     claimed: u64,
-    /// Pages holding file bytes, made at load.
     file_pages: u64,
-    /// `PT_LOAD`s seen.
     segments: u64,
-    /// File bytes read into pages.
     file_bytes: u64,
 }
 
@@ -329,19 +315,17 @@ fn map_load_segment<I: Image + ?Sized>(
     let range = VAddrRange::new(VirtAddr::new(aligned_start), VirtAddr::new(aligned_end))
         .ok_or(ElfLoadError::BadSegmentRange)?;
     let file_end = phdr.p_offset.checked_add(phdr.p_filesz).ok_or(ElfLoadError::Truncated)?;
-    if file_end > image.len() as u64 {
+    if file_end > image.size() as u64 {
         return Err(ElfLoadError::Truncated);
     }
 
-    // **The pages made now are bounded by the image**: the loader runs as a system call does, with
-    // interrupts masked, and segments may name one file range many times. A segment's file bytes
-    // span at most one page more than they fill, so the image's pages and one a segment, of at
-    // most `MAX_LOADS`.
+    // The loader runs with interrupts masked and segments may name one file range many times, so the
+    // pages made are bounded: the image's, and one a segment past its file bytes.
     let file_vend = phdr.p_vaddr + phdr.p_filesz;
     let file_pages = if phdr.p_filesz == 0 { 0 } else { (file_vend.div_ceil(page) * page - aligned_start) / page };
     load.segments += 1;
     load.file_pages += file_pages;
-    if load.segments > MAX_LOADS || load.file_pages > (image.len() as u64).div_ceil(page) + load.segments {
+    if load.segments > MAX_LOADS || load.file_pages > (image.size() as u64).div_ceil(page) + load.segments {
         return Err(ElfLoadError::TooLarge);
     }
 
@@ -353,8 +337,7 @@ fn map_load_segment<I: Image + ?Sized>(
         prot = prot | Protection::EXEC;
     }
 
-    // Reserved lazily, so its `.bss` is zeroed on first touch, and in the tree before its first
-    // page, so a load refused part way frees every page as the space drops.
+    // Lazy, so the `.bss` faults in zero; in the tree before its first page, so a drop frees all.
     let vma = KBox::try_new(Vma::new(range, prot)).map_err(|_| ElfLoadError::OutOfMemory)?;
     match asp.map_vma_lazy(vma) {
         Ok(()) => {}
@@ -365,7 +348,6 @@ fn map_load_segment<I: Image + ?Sized>(
         }
     }
 
-    // Each page holding file bytes: a zeroed frame, its share of the file read in, then installed.
     for i in 0..file_pages {
         let va = aligned_start + i * page;
         let (lo, hi) = (va.max(phdr.p_vaddr), (va + page).min(file_vend));
@@ -770,8 +752,6 @@ mod tests {
         bytes[base..base + 8].copy_from_slice(&v.to_le_bytes());
     }
 
-    /// **An image in a memory object loads as the same bytes in a slice do**: a segment whose file
-    /// bytes start mid-page and cross the object's frames, each byte where its offset puts it.
     #[test]
     fn an_image_in_a_memory_object_loads_every_byte_where_its_offset_puts_it() {
         init_global_heap();
@@ -787,8 +767,6 @@ mod tests {
         assert_eq!(asp.held().now, 4, "the four pages the file bytes touch");
     }
 
-    /// **A segment's `.bss` is lazy**: its pages past the file bytes are not made at load, and fault
-    /// in zero; the last file page's tail is zero.
     #[test]
     fn a_segments_bss_is_not_made_at_load_and_faults_in_zero() {
         use crate::mm::addr_space::FaultIn;
@@ -810,7 +788,6 @@ mod tests {
         assert_eq!(read_user_byte(&asp, bss), 0);
     }
 
-    /// **A 200 MiB `.bss` is taken for its one file page**, as it is lazy, inside the 256 MiB budget.
     #[test]
     fn a_large_bss_inside_the_budget_costs_only_its_file_page() {
         init_global_heap();
@@ -820,8 +797,6 @@ mod tests {
         assert_eq!(asp.held().now, 1);
     }
 
-    /// **One file range named again and again is refused** past the image's pages and one a
-    /// segment, as is a load of more than `MAX_LOADS` segments.
     #[test]
     fn the_pages_made_at_load_are_bounded_by_the_image() {
         init_global_heap();
@@ -856,8 +831,7 @@ mod tests {
         assert_eq!(load_elf(&mut asp, &small(MAX_LOADS + 1)), Err(ElfLoadError::TooLarge));
     }
 
-    /// **An image as the link script makes one loads**: its first segment from file offset 0, its
-    /// ELF and program headers inside its text, as `__ehdr_start` needs.
+    /// As the link script makes one: its headers inside its first segment, for `__ehdr_start`.
     #[test]
     fn an_image_with_its_headers_inside_its_text_loads() {
         init_global_heap();
@@ -872,15 +846,14 @@ mod tests {
         assert_eq!(magic, ELF_MAGIC);
     }
 
-    /// An image that answers a header's second read with a different table, as a spawner writing
-    /// its image during the load would.
+    /// An image whose header reads differently the second time, as a spawner writing it would.
     struct Changing {
         bytes: Vec<u8>,
         reads: core::cell::RefCell<Vec<(usize, usize)>>,
     }
 
     impl Image for Changing {
-        fn len(&self) -> usize {
+        fn size(&self) -> usize {
             self.bytes.len()
         }
 
@@ -896,8 +869,6 @@ mod tests {
         }
     }
 
-    /// **Every field a bound depends on is read once**: an image whose headers read differently a
-    /// second time loads as its first reading says.
     #[test]
     fn the_headers_are_read_once() {
         init_global_heap();
@@ -916,8 +887,6 @@ mod tests {
         }
     }
 
-    /// **Every frame of a load refused in turn**: each refusal is `OutOfMemory`, and the space,
-    /// dropped, frees every page the load made.
     #[test]
     fn a_load_refused_at_each_frame_frees_what_it_made() {
         use crate::mm::frame::fail_frames_after;

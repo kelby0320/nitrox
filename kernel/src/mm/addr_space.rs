@@ -120,9 +120,8 @@ struct Inner {
     held: Held,
 }
 
-/// **The frames this space owns, and the most it has**: anonymous memory and loaded segments, a
-/// frame `map_owned` took. Counted here, where a page's backing is known, as `UserTables::unmap`
-/// gives back an object's and a file's pages too.
+/// **The frames this space owns, and the most it has**, counted here, where a page's backing is
+/// known: `UserTables::unmap` gives back an object's and a file's pages too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Held {
     /// Pages held now.
@@ -151,9 +150,8 @@ impl AddressSpace {
         Ok(AddressSpace { inner: SpinLock::new(LockRank::KernelObject, inner) })
     }
 
-    /// **Install `frame` at `va`, a page of an anonymous VMA reserved here**, as the loader fills a
-    /// segment with its file bytes. `&mut`, as only a space no CPU has loaded may be filled this
-    /// way: it takes no lock, and needs no shootdown. A frame refused is freed as it drops.
+    /// **Install `frame` at `va`, a page of an anonymous VMA reserved here**: `&mut`, as only a space
+    /// no CPU has loaded is filled so, with no lock and no shootdown.
     pub fn install_page(&mut self, va: VirtAddr, frame: Frame, prot: Protection) -> Result<(), MapError> {
         let inner = self.inner.get_mut();
         debug_assert!(
@@ -198,7 +196,7 @@ impl AddressSpace {
         self.inner.lock().vma_tree.len()
     }
 
-    /// The frames this space owns now, and the most it has owned, in pages.
+    /// The frames this space owns, in pages.
     pub fn held(&self) -> Held {
         self.inner.lock().held
     }
@@ -556,16 +554,10 @@ impl AddressSpace {
         self.unmap_covering(addr)
     }
 
-    /// Remove the VMA covering `addr` and uninstall its PTEs. The production unmap
-    /// (`sys_memory_unmap`).
-    ///
-    /// **An anonymous mapping's frames are freed in batches of a fixed array**, each shot down
-    /// before its frames are freed, so an unmap takes no allocation and is never refused for
-    /// memory: a list of every present page, reserved first, was refused when memory was short,
-    /// leaving freed memory mapped. Each full batch is shot down and freed here, the lock let go
-    /// for it; the last comes back in the [`Unmapped`], with the VMA, which keeps its backing
-    /// object until the caller drops it, outside every lock. The VMA leaves the tree first, so a
-    /// page past a batch is reached by no new fault.
+    /// Remove the VMA covering `addr` and uninstall its PTEs (`sys_memory_unmap`). **An anonymous
+    /// mapping's frames are freed in batches of a fixed array**, each shot down first, so an unmap
+    /// takes no allocation and is never refused for memory. The last batch, and the VMA, which keeps
+    /// its object, come back in the [`Unmapped`], for the caller to drop outside every lock.
     pub fn unmap_covering(&self, addr: VirtAddr) -> Option<Unmapped> {
         let mut guard = self.inner.lock();
         let boxed = guard.vma_tree.remove_covering(addr)?;
@@ -592,11 +584,10 @@ impl AddressSpace {
     }
 }
 
-/// The most anonymous frames an unmap holds at once, awaiting their shootdown: 1 KiB of stack.
+/// The most frames an unmap holds awaiting their shootdown: 1 KiB of stack.
 const UNMAP_BATCH: usize = 64;
 
-/// **Frames unmapped and not yet shot down**, a fixed array: freed, as it drops, only once the
-/// shootdown that must precede it has run.
+/// **Frames unmapped and not yet shot down**, freed as it drops, after their shootdown.
 struct Batch {
     frames: [Option<Frame>; UNMAP_BATCH],
     len: usize,

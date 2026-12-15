@@ -802,9 +802,8 @@ fn run_first_userspace() {
         kprintln!("init: binding /dev/framebuffer failed — display unavailable");
     }
 
-    // `/proc/self/*`: each binding is a dispatch id; the answer is the looking-up thread's own
-    // object, resolved per caller (no ambient authority). Per leaf, not one prefix, because Process
-    // / Thread / Namespace carry disjoint principal rights.
+    // `/proc/self/*`: a dispatch id each, answered with the looking-up thread's own object (no
+    // ambient authority); a leaf each, not a prefix, as Process / Thread / Namespace differ in rights.
     let proc_self_principal_rights =
         Rights::SIGNAL | Rights::TERMINATE | Rights::DUPLICATE | Rights::INSPECT | Rights::TRANSFER;
     // LOOKUP-only, no BIND: granting self-bind ambiently would be a capability escalation.

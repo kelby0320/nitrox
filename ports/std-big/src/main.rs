@@ -1,15 +1,11 @@
-//! **A `std` program past the limits a spawn and a heap had**: an image past 4 MiB, segments past
-//! 16 MiB, an allocation past 16 MiB that grows in place, and a zeroed one that costs what it
-//! touches. Each check of contents is its own; its memory, from `/proc/self/status`, is said on its
-//! last line for boot-probe to judge.
+//! **A `std` program past the limits a spawn and a heap had**; its memory, from `/proc/self/status`,
+//! said on its last line for boot-probe to judge.
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// The table's bytes, built by `build.rs`, in the image's read-only data.
 static TABLE: [u8; 6 << 20] = *include_bytes!(concat!(env!("OUT_DIR"), "/table.bin"));
 
-/// A 32 MiB `.bss`: zeros, so no file bytes, and lazy.
 static BSS: [AtomicU8; 32 << 20] = [const { AtomicU8::new(0) }; 32 << 20];
 
 const MIB: usize = 1 << 20;
@@ -18,7 +14,6 @@ fn word(i: usize) -> u64 {
     (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA5A5_A5A5
 }
 
-/// A field of `/proc/self/status`, in bytes.
 fn status(key: &str) -> usize {
     let text = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
     let line = text.lines().find_map(|l| l.strip_prefix(key)).expect("its key");

@@ -193,9 +193,7 @@ fn uprot() -> Protection {
     Protection::WRITE | Protection::USER
 }
 
-/// **An anonymous unmap frees its frames a batch at a time, each after its shootdown**, taking no
-/// allocation: 200 pages are three full batches, shot down and freed inside the unmap, and a last
-/// one the caller's drop shoots down and frees.
+/// 200 pages: three full batches freed inside the unmap, the last at the caller's drop.
 #[test]
 fn an_anonymous_unmap_frees_each_batch_after_its_shootdown() {
     init_global_heap();
@@ -804,8 +802,6 @@ fn a_mapping_from_an_offset_begins_at_that_page() {
     assert_eq!(asp.file_backing(va(PAGE * 9)).map(|(_, i)| i), Some(3));
 }
 
-/// **A space counts the frames it owns, and the most it has**: up for an anonymous page mapped or
-/// faulted in, down as one is unmapped; never for an object's page or a file's, which are theirs.
 #[test]
 fn a_space_counts_its_own_frames_and_their_peak() {
     init_global_heap();
@@ -841,9 +837,7 @@ fn a_space_counts_its_own_frames_and_their_peak() {
     assert_eq!(held(&asp), (0, 5), "the faulted two");
 }
 
-/// **A refused `map_vma` gives back what it took**, its count with it: its peak is the data frames
-/// it had installed, and those are what its rollback freed. The first page also takes its page
-/// tables, which the space keeps, so five frames install two pages before the third is refused.
+/// The first page takes its page tables too, so five frames install two pages before a refusal.
 #[test]
 fn a_refused_mapping_counts_down_what_it_rolled_back() {
     init_global_heap();

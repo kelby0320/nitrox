@@ -38,10 +38,9 @@ pub struct BuddyAllocator {
     /// Frames covered by `[base_frame, base_frame + num_frames)`; holes are never freed in.
     num_frames: usize,
     hhdm_offset: u64,
-    /// Frames fed in at construction: what the allocator manages.
+    /// Frames fed in at construction, and those on the free lists now, moved by `alloc` and `free`
+    /// alone: a split or a coalesce moves none between the lists and the caller.
     total_frames: usize,
-    /// Frames on the free lists, moved by `alloc` and `free` alone, as a split or a coalesce moves
-    /// none between the lists and the caller.
     free_frames: usize,
 }
 
@@ -174,7 +173,6 @@ impl BuddyAllocator {
         Some(block)
     }
 
-    /// A block of `order`, split from a larger one if need be.
     fn take(&mut self, order: usize) -> Option<PhysAddr> {
         if let Some(addr) = self.pop_free(order) {
             self.toggle_coalesce_bit(addr.frame(), order);
@@ -445,8 +443,6 @@ mod tests {
         assert!(a.alloc(0).is_none(), "alloc after exhaustion must be None");
     }
 
-    /// **The free count follows `alloc` and `free` alone**, through a split, a coalesce and
-    /// exhaustion, and never moves past what the allocator manages.
     #[test]
     fn the_free_count_follows_every_alloc_and_free() {
         let (_mem, mut a) = make_alloc(PAGE_SIZE * 64);

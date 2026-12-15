@@ -60,9 +60,9 @@ pub mod spawn_stats {
     pub static SPAWNS: AtomicU64 = AtomicU64::new(0);
     /// Total nanoseconds in `sys_process_spawn`, entry to return.
     pub static SPAWN_NS: AtomicU64 = AtomicU64::new(0);
-    /// Of that, nanoseconds the loader spent loading the image.
+    /// Of that, the loader's nanoseconds.
     pub static IMAGE_NS: AtomicU64 = AtomicU64::new(0);
-    /// Total file bytes the loader read into segments.
+    /// File bytes the loader read.
     pub static IMAGE_BYTES: AtomicU64 = AtomicU64::new(0);
 
     pub(crate) fn record(spawn_ns: u64, image_ns: u64, image_bytes: u64) {
@@ -345,9 +345,8 @@ pub fn sys_handle_restrict(h: u64, new_rights: u64) -> SysResult {
     restrict_on(global::get(), RawHandle(h), pid, Rights::from_bits_truncate(new_rights))
 }
 
-/// An image larger than [`MAX_IMAGE_BYTES`], a memory object's largest, is refused `TooLarge`: no
-/// retry would help, where `OutOfMemory` says one might. The only bound on an object the kernel
-/// made itself, `/initramfs`'s or `/dev/log`'s, which `sys_memory_create`'s cap never saw.
+/// An image past [`MAX_IMAGE_BYTES`] is refused `TooLarge`, the only bound on an object the kernel
+/// made itself, which `sys_memory_create`'s cap never saw.
 fn image_fits(len: usize) -> Result<(), KError> {
     if len > MAX_IMAGE_BYTES { Err(KError::TooLarge) } else { Ok(()) }
 }

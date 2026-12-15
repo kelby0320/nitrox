@@ -16,7 +16,7 @@
 "kernel/src/libkern" = 39
 "kernel/src/limine" = 14
 "kernel/src/main" = 17
-"kernel/src/mm" = 105
+"kernel/src/mm" = 104
 "kernel/src/object" = 23
 "kernel/src/pci" = 2
 "kernel/src/power" = 1
