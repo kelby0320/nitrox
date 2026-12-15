@@ -40918,3 +40918,30 @@ sub-part:
 - **The gate**: `std-big` in `test-qemu`, its sizes halved against what was free; eight controls, a
   boot each, each fail its line. Two first missed, a control moving `std`'s `alloc` alone and one
   breaking every program's text, and were made to bite.
+
+## 2026-12-15 — Phase 9 Part B detailed: waits past the wait width
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part B*, on `main` at #509's merge
+(`3bc8924a`), read from the wait, the wake loop, the notification queue, the handle table,
+netstack's loop and `libnet`'s open. One PR, two sub-parts and a gate:
+
+- **B.1, a watch**: `sys_handle_watch(handle, key)` posts `Ready { key }`, `0x0402`, to the
+  caller's queue when the object is next signalled, or at once, and is spent. Called a watch, as a
+  timer's "arm" is its deadline already.
+  - **It lives in its object's wait queue**, one an object, as every signal path of every kind
+    drains that queue into the one wake loop, under `SCHED`: the loop posts it, with no kind's code
+    of its own and nothing allocated. Watching through another handle moves it.
+  - **It belongs to its handle**: every way a handle leaves the table, a close, a send's or a
+    spawn's move and the exit's sweep, ends in a `Closed`, whose drop ends the watch; a direct bind
+    clones the reference and leaves the handle, and its watch. A handle's entry marks it watched,
+    so only a watched handle's close takes `SCHED`.
+  - **An eviction counts as a drop**, and a drop means a server drains everything it watches, then
+    watches each again.
+- **B.2, netstack on its queue**: its fixed handles and its queue in one wait, 13 at most, its
+  sockets watched with a slot and a generation as the key; 256 sockets, 64 KiB a TCP socket.
+  `libnet`'s open retries the kernel's refusal of a ninth forwarded lookup, not netstack's own at
+  its cap. The other servers keep the width, each to its trigger.
+- **The gate**: `std-net` opens 100 connections to the host's echo server at once. The phase's
+  outline cut the test image's queues to make drops; that would drop the `ChildExited` records
+  `std` and `service-mgr` read, which handle no drop, so the test kernel drops every 16th `Ready`
+  instead, and `test-qemu` requires netstack's line saying it met one.
