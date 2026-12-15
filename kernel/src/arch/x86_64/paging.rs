@@ -279,7 +279,10 @@ fn new_table() -> Option<Frame> {
         return None;
     }
     // Zeroed, every entry reads as not present before the frame is linked into a tree.
-    Frame::alloc_zeroed()
+    let table = Frame::alloc_zeroed();
+    #[cfg(test)]
+    TABLES_MADE.with(|made| made.set(made.get() + usize::from(table.is_some())));
+    table
 }
 
 /// The child table slot `index` of `table` names, linking a fresh one if it is empty.
@@ -323,6 +326,13 @@ fn shared_table(pml4: TableRef<'_>, index: usize) -> Result<TableRef<'_>, MapErr
 #[cfg(test)]
 std::thread_local! {
     static TABLES_LEFT: core::cell::Cell<Option<usize>> = const { core::cell::Cell::new(None) };
+    static TABLES_MADE: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// The page tables this thread has made below a root, which a user space keeps until it ends.
+#[cfg(test)]
+pub fn page_tables_made_by_this_thread() -> usize {
+    TABLES_MADE.with(core::cell::Cell::get)
 }
 
 /// Let this thread allocate `n` more page tables, failing every one after, or any with `None`.

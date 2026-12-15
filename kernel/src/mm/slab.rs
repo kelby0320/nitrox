@@ -746,10 +746,10 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_image_spawn_copies_is_4_mib_less_a_page() {
+    fn the_largest_large_allocation_is_a_block_less_a_page() {
         // Three times the block, so an aligned one lies inside.
         let (_mem, pager) = make_world((PAGE_SIZE * 3) << crate::mm::buddy::MAX_ORDER);
-        let fits = large_alloc(crate::mm::elf::MAX_IMAGE_BYTES, 8, &pager);
+        let fits = large_alloc((PAGE_SIZE << crate::mm::buddy::MAX_ORDER) - PAGE_SIZE, 8, &pager);
         assert!(!fits.is_null());
         // SAFETY: the large allocation just made from `pager`, freed once.
         unsafe { large_free(fits, &pager) };

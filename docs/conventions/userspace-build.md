@@ -15,8 +15,9 @@ needs a `#[panic_handler]`.
 The kernel ELF loader (`kernel/src/mm/elf.rs`) accepts only `ET_EXEC`
 (rejects PIE/`ET_DYN`), with no `PT_INTERP`, and page-aligned `PT_LOAD`
 segments (`p_vaddr % PAGE == p_offset % PAGE`), all below `USER_MAP_END` — a page under
-`USER_VIRT_END`, the top page of the user half never mapped — claiming 16 MiB at most in all,
-with an entry point in the user half, in an image of 4 MiB less a page at most.
+`USER_VIRT_END`, the top page of the user half never mapped — claiming 256 MiB at most in all, at
+most 64 of them, their file bytes filling no more pages than the image holds and one a segment,
+with an entry point in the user half, in an image of 16 MiB at most.
 **The target spec carries all of it**, `userspace/x86_64-unknown-nitrox.json`, for every program,
 native or ported (since 2026-12-03): `relocation-model` static, `code-model` small, no PIE, a page
 size of 4 KiB, native thread-locals, and the link script itself (`link-script`). The script puts

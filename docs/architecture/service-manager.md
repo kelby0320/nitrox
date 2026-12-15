@@ -360,7 +360,7 @@ capabilities absent and nothing reported.
 There is **no parse-time subset check**, and this paragraph claimed one until 2026-08-24.
 service-mgr validates the *names* against the schema's table — an unrecognised one is reported
 and withheld — but it cannot check the subset, because nothing reports a process its own
-capability set (`/proc/self/status` carries pid and tid only). Closing that is
+capability set (`/proc/self/status` carries its pid, its tid and its own memory). Closing that is
 `TODO(spawn-syscap-attenuation)`. **Most services get `[]`** (zero ambient capability); authority comes from
 the handles granted in `[service.<name>.handles]`, not from syscaps.
 

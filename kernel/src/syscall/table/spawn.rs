@@ -2,7 +2,6 @@
 //! image, the handles it starts with, a process's end, and a request for it.
 
 use super::*;
-use crate::libkern::KVec;
 
 /// The rights of the parent's handle to its child: to signal it, ask it to stop, and stat it for
 /// its pid, which its `ChildExited` carries.
@@ -41,17 +40,17 @@ fn sys_process_spawn_inner(args_ptr: u64, _spawn_started: u64) -> SysResult {
 
     let img =
         global::get().lookup(RawHandle(args.image.bits()), parent_pid, Rights::MAP_READ).map_err(map_handle_err)?;
-    let image_started = Timer::read_ns();
-    let img_bytes = image_bytes(&img.object)?;
-    spawn_stats::record(
-        0, // the whole-call duration is added by the wrapper
-        Timer::read_ns().saturating_sub(image_started),
-        img_bytes.len() as u64,
-    );
+    let image = image_of(&img.object)?;
 
     let mut asp = AddressSpace::new().map_err(|_| KError::OutOfMemory)?;
-    // A spawner's ELF is untrusted input: the loader bounds-checks every offset.
-    let info = load_elf(&mut asp, &img_bytes).map_err(from_elf_load)?;
+    // A spawner's ELF is untrusted input: the loader bounds-checks every offset it reads.
+    let load_started = Timer::read_ns();
+    let info = load_elf(&mut asp, image).map_err(from_elf_load)?;
+    spawn_stats::record(
+        0, // the whole-call duration is added by the wrapper
+        Timer::read_ns().saturating_sub(load_started),
+        info.file_bytes,
+    );
     drop(img);
     let child_pid = crate::sched::alloc_pid().ok_or(KError::OutOfMemory)?;
 
@@ -129,16 +128,16 @@ fn sys_process_spawn_inner(args_ptr: u64, _spawn_started: u64) -> SysResult {
     Ok(parent_handle.bits() as isize)
 }
 
-/// **A spawn's image as one buffer for the loader**, from a memory object alone, so a spawn never
-/// waits on a device: a file is read into one first, by libos. A borrowed object is refused too.
-pub(super) fn image_bytes(img: &ObjectRef) -> Result<KVec<u8>, KError> {
-    // TODO(spawn-image-kvec): the loader's one buffer is most of a spawn's time.
+/// **A spawn's image, which the loader reads through its frames**: a memory object alone, so a
+/// spawn never waits on a device, as libos reads a file into one first. A borrowed object is
+/// refused, as the kernel may only map its frames, and one past [`MAX_IMAGE_BYTES`].
+pub(super) fn image_of(img: &ObjectRef) -> Result<&MemoryObject, KError> {
     let mo = img.downcast_ref::<MemoryObject>().ok_or(KError::InvalidArgument)?;
     if !mo.kernel_reachable() {
         return Err(KError::InvalidArgument);
     }
     image_fits(mo.size())?;
-    mo.copy_to_kvec().map_err(|_| KError::OutOfMemory)
+    Ok(mo)
 }
 
 /// `sys_process_exit(status, kind)` — end the calling **process**, read as `kind`: `Normal`, or

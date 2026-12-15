@@ -1473,3 +1473,19 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-14	508	8c07838a	11	tests	optional	unverified	fixed	87d3ede1	in-place growth and resident= falling held in the gate with controls; the three-copies claim dropped
 2026-12-14	508	8c07838a	12	tests	optional	unverified	fixed	87d3ede1	tests kept Miri-fit; Miri runs at the phase's end (Part H)
 2026-12-14	508	8c07838a	13	rules-and-docs	optional	demonstrated	fixed	87d3ede1	userspace-build.md and memory-management.md linked at their paths
+2026-12-15	509	ba4c5c07	1	logic+error-paths+architecture	blocking	demonstrated	fixed	a22fe584	an unmapping VMA stays in the tree until after its last shootdown; fault, fill and second unmap refused; map_object's rollback holds its range too; race tests through the shootdown hook, eight controls
+2026-12-15	509	ba4c5c07	2	tests	worth-fixing	demonstrated	fixed	a22fe584	in place to the mapping's last byte, a byte past moves; room + a page fails it
+2026-12-15	509	ba4c5c07	3	tests	worth-fixing	demonstrated	fixed	a22fe584	top slot to three times it, both engines: moves, bytes kept; the loosened guard fails it
+2026-12-15	509	ba4c5c07	4	tests	worth-fixing	demonstrated	fixed	a22fe584	the slot handed out again and the mapping's unmap counted; the removed dealloc fails it
+2026-12-15	509	ba4c5c07	5	tests	worth-fixing	demonstrated	fixed	a22fe584	host sources refuse past MAP_MAX as the targets do; the removed clamp fails the existing test
+2026-12-15	509	ba4c5c07	6	rules-and-docs	worth-fixing	demonstrated	fixed	a22fe584	toolchain.md's alloc row names LazyHeap and its sizes
+2026-12-15	509	ba4c5c07	7	architecture	worth-fixing	demonstrated	fixed	a22fe584	memory-management.md and kernel/CLAUDE.md name the loader's fresh Frame in place of copy_in
+2026-12-15	509	ba4c5c07	8	logic	optional	demonstrated	fixed	a22fe584	at the bound loads, a page past refused; no slack, +1 and >= each fail it; xtask mirror's >= too
+2026-12-15	509	ba4c5c07	9	logic	optional	demonstrated	fixed	a22fe584	the stack VMA's comment says a segment is lazy but for its file pages
+2026-12-15	509	ba4c5c07	10	error-paths	optional	demonstrated	fixed	a22fe584	frames taken equal frames dropped plus page tables kept, at every refusal; install_page forgetting its frame fails it
+2026-12-15	509	ba4c5c07	11	tests	optional	demonstrated	fixed	a22fe584	a shrink to half its mapping stays, one byte under moves; false and > each fail it
+2026-12-15	509	ba4c5c07	12	tests	optional	demonstrated	fixed	a22fe584	no-file-bytes segment makes no page (kernel) and pushes no image over its bound (xtask); spawn-stats file_bytes declined: a diagnostic no gate reads
+2026-12-15	509	ba4c5c07	13	tests	optional	demonstrated	fixed	a22fe584	memory_line judged: free under total, resident at most peak, all non-zero; total and free swapped fails it in a boot
+2026-12-15	509	ba4c5c07	14	tests	optional	unverified	fixed	a22fe584	reproduced by a boot: 32 MiB zero-filled passed; the zeroed vector's cost now resident while it lives, over 1 MiB fails, the same boot FAILs at 32776 KiB
+2026-12-15	509	ba4c5c07	15	rules-and-docs	optional	demonstrated	fixed	a22fe584	toolchain.md lists std-big and what boot-probe holds it to
+2026-12-15	509	ba4c5c07	16	rules-and-docs	optional	demonstrated	fixed	a22fe584	boot-flow.md's initial bindings name /proc/memory

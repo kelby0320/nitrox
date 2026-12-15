@@ -40897,3 +40897,24 @@ What the source says the browser meets first, each a part:
 - **The gate**: `std-big` in `test-qemu`, an image past 4 MiB, segments past 16 MiB, a 64 MiB
   vector grown in place and dropped, and then a 128 MiB zeroed one whose peak shows it was not
   written.
+
+## 2026-12-14 — Phase 9 Part A built: programs and heaps past their limits
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part A*, on `phase-9/a-memory`, a commit a
+sub-part:
+- **A.1, what memory is used**: the buddy's free count for `/proc/memory`, and each address space's
+  own frames and their peak in `/proc/self/status`, counted where a page's backing is known. The
+  gates' machine has 173 MiB managed and 110 MiB free at the end of `test-qemu`.
+- **A.2, spawn without the copy**: the loader reads through `Image`, a slice or the memory object
+  spawn takes; each segment lazy past its file bytes; the pages made at load bounded by the image's,
+  of at most 64 `PT_LOAD`s, as an allowance a segment alone let many one-page segments through. An
+  image may be 16 MiB, its segments 256 MiB. `test-qemu`'s spawns are 30 % faster.
+  `TODO(spawn-image-kvec)` resolved.
+- **A.3, a `std` program's heap on lazy memory**: an anonymous unmap in batches of 64 frames, never
+  refused for memory, its VMA kept in the tree, unmapping, until its last shootdown, so nothing is
+  placed over pages a CPU may still reach while the lock is let go between batches; `libheap`'s engine sized by its source, the lazy one `std`'s, classes to
+  64 KiB, a large zeroed allocation unwritten, growth in place past the classes' top. Its raw
+  system calls rise from 5 to 7, in a commit of their own.
+- **The gate**: `std-big` in `test-qemu`, its sizes halved against what was free; eight controls, a
+  boot each, each fail its line. Two first missed, a control moving `std`'s `alloc` alone and one
+  breaking every program's text, and were made to bite.

@@ -172,18 +172,6 @@ mount's budget of sixteen: a stuck device holds up its own mount's flushes, and 
 will not disable keep their commands, since the device may still write the buffers, and what waits
 on one — a filesystem server's write, a flush's thread behind it — waits for good.
 
-**A spawn copies its image into one buffer for the loader — `TODO(spawn-image-kvec)`.**
-`load_elf` takes one slice, so `sys_process_spawn` copies the image's memory object into a `KVec`
-of its size, a frame at a time through word-wide atomic reads. Measured on a `test-qemu` boot
-after E.8 (pre-Phase-7), which moved a file image's read out of the syscall and into libos: 144
-spawns at 1.40 ms each inside the call, down from 1.74 ms, and **84 % of it this copy**, 169 ms
-for 22 MiB. The plan named it the copy to remove if it showed, and it shows. A loader that reads
-segments through the frames, or a temporary kernel mapping of them, would end it; an image is
-already a memory object the kernel reaches. Trigger: spawn time mattering, a loader rewrite, or an
-image past 3.75 MiB of its 4 MiB less a page: `rg`, the largest, is 3.4 MiB (3,602,248 bytes,
-2026-12-07), and a browser engine linked whole would likely pass the limit, as it would the 16 MiB a
-program's segments may claim in all.
-
 **Changing a thread's CPUs after it is made — `TODO(thread-affinity)`.** A thread's affinity is
 set by `sys_thread_create` (`ThreadArgs::cpu_affinity`), and placement and stealing honour it.
 `sys_thread_set_affinity` changed it after, and had no caller in the tree, so it went in the
@@ -463,9 +451,9 @@ program text (the CoW/`MAP_PRIVATE` file mapping in the process-memory-model bun
 most of what read-ahead would buy here and is the thing to do first. **New trigger for
 read-ahead: after demand-paged program text lands**, when what remains is genuinely fill cost.
 **New trigger for that:** it is now the largest single line in the boot profile, so it wants
-scheduling rather than a trigger. **The copy also caps an image at 4 MiB less a page** (2026-10-22,
-`MAX_IMAGE_BYTES`): it is one kernel allocation, the buddy's largest block is 4 MiB and the slab's
-descriptor shares it, and a larger image is refused `TooLarge`, where it once stopped the kernel.
+scheduling rather than a trigger. **The copy also capped an image at 4 MiB less a page** (2026-10-22,
+`MAX_IMAGE_BYTES`), one kernel allocation, until the loader came to read the image through its
+frames (2026-12-14, Phase 9 Part A.2): an image may now be a memory object's 16 MiB.
 The shipped binaries are 176–539 KB.
 
 > **Implemented for Model A** (2026-10-09, Phase 6 Part H.4), on Part H's measurement rather than
@@ -930,9 +918,10 @@ data (retrofit Part C2): before that, every grant was a `SpawnArgs` literal writ
 spawn, and now it is a name in a file.
 
 **A supervisor cannot check it either.** Nothing reports a process its own capability set —
-`/proc/self/status` carries pid and tid — so `service-mgr` cannot verify a declaration's subset
-without hardcoding a second copy of what `init` granted it. `service-manager.md` claimed a
-parse-time subset check for exactly this reason, and there has never been one.
+`/proc/self/status` carries pid, tid and memory, not syscaps — so `service-mgr` cannot verify a
+declaration's subset without hardcoding a second copy of what `init` granted it.
+`service-manager.md` claimed a parse-time subset check for exactly this reason, and there has never
+been one.
 
 Shapes, none chosen: **report the drop** (spawn returns the granted set, or logs the difference),
 **refuse the spawn** on any requested bit the parent lacks (a stronger contract, and the one the
@@ -2473,8 +2462,8 @@ loader. A library's update alone buys little where a generation is rebuilt whole
 recommends, and nothing planned loads code at run time. **Trigger**: a library of several MB that
 several programs link (a browser engine more than one application embeds), memory pressure measured
 on the target, a need to load code at run time, or software ported with shared libraries, which
-needs the POSIX C shim first. The size of one image is a separate limit, met first:
-`TODO(spawn-image-kvec)`.
+needs the POSIX C shim first. The size of one image was a separate limit, met first: since Phase 9
+Part A.2 an image may be 16 MiB, a memory object's largest.
 
 **What a failed run did — `TODO(failed-run-rows)`.** `copy`, `mkdir`, `move`, `remove` and `touch`
 act on each operand in turn and write their rows once every operand is done, so a failure part way
@@ -2846,6 +2835,7 @@ decision log entry for the date shown.
 
 | What was deferred | Resolved | How |
 |---|---|---|
+| A spawn copied its image into one buffer for the loader (`spawn-image-kvec`) | 2026-12-14 | Phase 9 Part A.2: the loader reads through an `Image`, a slice or the memory object spawn takes, each header read once; no copy, an image to 16 MiB, segments to 256 MiB, lazy past their file bytes, the pages made at load bounded by the image's. |
 | A program run through `with` read as typed (`with-program-kinds`) | 2026-12-07 | Phase 7 Part F.5. `with`'s `stdio` note says `as-program`: its streams are those of the program its second argument names. The shell reads that program's note from `/bin`, where the view broker finds it too (`libstream::notes::of_stage`), so `with admin rg … \| count` places `lines`. `with` reads the same note, and says its one warning there without a level byte where the program's stderr is bytes. |
 | Per-stage attribution in `PipelineStatus` (`pipeline-stage-attribution`) | 2026-12-04 | Phase 7 Part E.3. A spawn's handle states its child's pid since D.6 (`HandleInfo.id`); `nxsh` keeps each stage's pid as it spawns it and pairs each `ChildExited` with its stage by pid, so every entry of a longer chain is its own stage's, an adapter the shell placed among them, and an exit that is none of the chain's is left alone. Pressing once adapters made a chain's exits more than the stages typed. |
 | `std`'s stdin on Nitrox (`std-stdin`) | 2026-12-04 | Phase 7 Part D.2. stdin reads the raw bytes of the channel the setup message feeds a stage, a message at a time, and when it is fed nothing, the terminal the message hands it, a `ReadLine` at a time with its newline put back, `Ctrl-D` its end. `is_terminal` answers from the message: stdin when it reads the terminal, stdout when the shell shows it. boot-probe feeds `std-stdin` from a channel and from a terminal it plays. |

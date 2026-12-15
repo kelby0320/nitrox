@@ -5,7 +5,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
-parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14.**
+parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14.**
 
 ---
 
@@ -281,6 +281,37 @@ refused for memory (A.3).
   `/proc/self/status` carries pid and tid only, and
   [`namespace-and-resource-servers.md`](../architecture/namespace-and-resource-servers.md)'s list of
   the kernel's `/proc` leaves.
+
+**Built 2026-12-14**, each sub-part a commit, its tests each held by a control that fails it, the
+gate by eight boots. Where it departs:
+- **The gates' machine, measured** (A.1): 173 MiB managed of its 256, and 110 MiB free at the end
+  of `test-qemu`. Parts D and E size their gates against it.
+- **At most 64 `PT_LOAD`s** (A.2). "The image's pages and one a segment" alone grew its allowance
+  with every segment, so many one-page segments naming one file page could still make 256 MiB at
+  load.
+- **A spawn is faster**: `test-qemu`'s 225 spawns take 455 ms, from 650, reading 49.3 MB of file
+  bytes where 61.1 MB of images were copied. The load is still most of a spawn, a word at a time,
+  as a racing writer needs.
+- **An unmap's batch is 64 frames** (A.3), 1 KiB of stack, as an `Option<Frame>` is 16 bytes.
+- **An unmapping VMA holds its range until its last shootdown.** The unmap lets its lock go for each
+  batch's shootdown; with the VMA out of the tree first, as built, a map placed in that gap went over
+  pages not yet cleared, and the walk then freed the new mapping's frames (the review of #509). The
+  VMA now stays in the tree, marked, refusing a fault, a file fill and a second unmap, and leaves
+  after the last shootdown; `map_object`'s rollback holds its range the same way.
+- **`libheap`'s raw system calls rise from 5 to 7**, the lazy source's map and unmap, in a commit
+  of their own, as `raw-syscalls.toml` asks.
+- **The kernel heap has no failure hook**, so a load's sweep refuses its frames; its two heap
+  allocations, the bounce and a VMA's box, each precede that segment's frames.
+- **The gate's sizes are the plan's halved** against what was free: a 40 MiB vector and a 64 MiB
+  zeroed one, so a control fails at its own line, not by running out. `std-big`'s image is
+  6,492,176 bytes, its `.bss` 32 MiB. On `test-qemu`'s machine: 6 MiB resident at its start, 40 MiB
+  given back on the drop.
+- **The zeroed vector's cost is read by `resident=` while it lives**, at most 1 MiB. Read by
+  `peak=`, as built, it was weighed against a peak the 40 MiB vector had already raised, and a
+  32 MiB fill passed (the review of #509); that fill now reads 32,776 KiB, and fails.
+- **Two of the gate's controls first missed**: `std` moved to `Heap` for `alloc` alone, which
+  `alloc_zeroed` passed around; and a page read one off in every program, which timed the boot
+  out. Moved whole, and narrowed to a segment past 4 MiB, each fails `std-big`'s line.
 
 ---
 

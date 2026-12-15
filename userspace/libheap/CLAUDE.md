@@ -6,8 +6,9 @@
 
 The freeing userspace heap: the `#[global_allocator]` backing `extern crate alloc`
 for `no_std` userspace. A segregated size-class allocator over multiple discontiguous
-arenas (each a mapped `MemoryObject`) plus a dedicated-mapping large path. It replaced
-init's fixed bump arena (slice 4). Full design: `docs/architecture/libheap.md`.
+arenas plus a dedicated-mapping large path, over one of **two sources**: `Heap`'s committed
+`MemoryObject`s, every native program's, and `LazyHeap`'s lazy anonymous mappings, `std`'s. It
+replaced init's fixed bump arena (slice 4). Full design: `docs/architecture/libheap.md`.
 
 ## Build environment
 
@@ -34,21 +35,27 @@ smallest surface under it.
    holding the engine lock would deadlock.
 2. **OOM → null, never panic.** `GlobalAlloc::alloc` returns null on failure (→ the
    caller's `handle_alloc_error`). init is critical-path; a panic here is a kernel
-   panic. No `panic!`/`unwrap` on the allocation paths.
+   panic. No `panic!`/`unwrap` on the allocation paths. **This is the committed source's**,
+   `Heap`'s, which every native program, init first, registers. The lazy source's null means a
+   mapping could not be had; its memory is had at first touch, and out of memory then is a fault
+   in the program that touched, which is why only `std`, which aborts on a null anyway, takes it.
 
 ## The engine / registration split (keep it)
 
 `HeapEngine<S: ArenaSource>` (the reusable allocator) is deliberately separate from
-`Heap` (the thin `GlobalAlloc` newtype) and the `ENGINE` static. This is the `std` seam:
-`std`'s `System` on Nitrox (`tools/std/library/std/src/sys/alloc/nitrox.rs`) calls `Heap`, so a
-ported program's heap is the same engine, and libheap is one of `std`'s dependencies
-(`userspace/CLAUDE.md`, *What `std` stands on*). **Don't collapse the engine into the
-`GlobalAlloc` impl** — that would re-weld the allocator to the single global-allocator slot a
-program owns.
+`Heap` and `LazyHeap` (the thin `GlobalAlloc` newtypes) and their `ENGINE` and `LAZY_ENGINE`
+statics. This is the `std` seam: `std`'s `System` on Nitrox
+(`tools/std/library/std/src/sys/alloc/nitrox.rs`) calls `LazyHeap`, so a ported program's heap is
+the same engine over the lazy source, and libheap is one of `std`'s dependencies
+(`userspace/CLAUDE.md`, *What `std` stands on*). A source gives the engine its sizes (arena, class
+top, largest mapping, headroom) as associated constants, so one engine serves both. **Don't
+collapse the engine into the `GlobalAlloc` impl** — that would re-weld the allocator to the single
+global-allocator slot a program owns.
 
-`ArenaSource` is the other half of the seam: the target `SyscallSource` is
-`cfg(not(test))`; a `std::alloc`-backed source under `test` runs the identical engine
-logic with no kernel. Keep new allocator logic in the engine (host-testable), not in
+`ArenaSource` is the other half of the seam: the target `SyscallSource` and `AnonymousSource` are
+`cfg(not(test))`; `std::alloc`-backed sources with each one's sizes, under `test`, run the
+identical engine logic with no kernel. Every source's fresh mapping reads zero, which a large
+zeroed allocation relies on. Keep new allocator logic in the engine (host-testable), not in
 the syscall source.
 
 ## `unsafe` policy

@@ -9,6 +9,8 @@
 
 use crate::libkern::KBox;
 use crate::libkern::handle::Rights;
+use crate::mm::PAGE_SIZE;
+use crate::mm::addr_space::{AddressSpace, Held};
 use crate::object::MemoryObject;
 use crate::object::ObjectRef;
 use crate::syscall::error::KError;
@@ -25,12 +27,14 @@ pub enum KernelServerId {
     ProcSelfThread,
     /// `/proc/self/namespace` — the caller's root [`Namespace`](crate::object::Namespace).
     ProcSelfNamespace,
-    /// `/proc/self/status` — the caller's pid/tid as a read-only [`MemoryObject`] text snapshot.
+    /// `/proc/self/status` — the caller's pid, tid and own memory, as text.
     ProcSelfStatus,
     /// `/proc/cmdline` — the command line this boot was given, as text.
     ProcCmdline,
     /// `/proc/cpus` — how many CPUs are online, as a decimal line.
     ProcCpus,
+    /// `/proc/memory` — the machine's memory and how much is free, as text.
+    ProcMemory,
     /// `/initramfs/<path>` — a boot CPIO file, as a read-only [`MemoryObject`] copy.
     Initramfs,
     /// `/dev/input/raw/<n>` — the `n`-th raw input device (`0` keyboard, `1` mouse).
@@ -76,6 +80,7 @@ pub fn dispatch(id: KernelServerId, suffix: &[u8], requested: Rights) -> OpStatu
         KernelServerId::ProcSelfStatus => proc_self_status(suffix, requested),
         KernelServerId::ProcCmdline => proc_cmdline(suffix, requested),
         KernelServerId::ProcCpus => proc_cpus(suffix, requested),
+        KernelServerId::ProcMemory => proc_memory(suffix, requested),
         KernelServerId::Initramfs => initramfs_server(suffix, requested),
         KernelServerId::BlockDevice => block_device_server(suffix, requested),
         KernelServerId::RawInput => raw_input_server(suffix, requested),
@@ -182,7 +187,8 @@ fn proc_self_status(suffix: &[u8], _requested: Rights) -> OpStatus {
     let Some((pid, tid)) = crate::sched::current_pid_tid() else {
         return OpStatus::Rejected(KError::NotFound);
     };
-    let text = match crate::kformat!("pid={pid}\ntid={tid}\n") {
+    let held = crate::sched::current_process().and_then(|p| p.address_space().map(AddressSpace::held));
+    let text = match status_text(pid, tid, held.unwrap_or_default()) {
         Ok(t) => t,
         Err(_) => return OpStatus::Rejected(KError::OutOfMemory),
     };
@@ -190,6 +196,32 @@ fn proc_self_status(suffix: &[u8], _requested: Rights) -> OpStatus {
         Ok(obj) => complete_with_memobj(obj),
         Err(_) => OpStatus::Rejected(KError::OutOfMemory),
     }
+}
+
+/// `/proc/self/status`'s text, found by key: `pid=`, `tid=`, then `resident=` and `peak=` in bytes.
+fn status_text(pid: u32, tid: u32, held: Held) -> Result<crate::libkern::KString, crate::libkern::AllocError> {
+    let (resident, peak) = (held.now * PAGE_SIZE, held.peak * PAGE_SIZE);
+    crate::kformat!("pid={pid}\ntid={tid}\nresident={resident}\npeak={peak}\n")
+}
+
+/// `/proc/memory` — a **leaf**: the frames the buddy manages and those free, in bytes.
+fn proc_memory(suffix: &[u8], _requested: Rights) -> OpStatus {
+    if !suffix.is_empty() {
+        return OpStatus::Rejected(KError::NotFound);
+    }
+    let (total, free) = crate::mm::heap::frames();
+    let text = match memory_text(total, free) {
+        Ok(t) => t,
+        Err(_) => return OpStatus::Rejected(KError::OutOfMemory),
+    };
+    match MemoryObject::try_new_filled(text.as_bytes()) {
+        Ok(obj) => complete_with_memobj(obj),
+        Err(_) => OpStatus::Rejected(KError::OutOfMemory),
+    }
+}
+
+fn memory_text(total: usize, free: usize) -> Result<crate::libkern::KString, crate::libkern::AllocError> {
+    crate::kformat!("total={}\nfree={}\n", total * PAGE_SIZE, free * PAGE_SIZE)
 }
 
 /// `/initramfs/<path>` — a **subtree** server: a read-only [`MemoryObject`] copy of a boot file.
@@ -518,6 +550,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_status_and_memory_texts_say_bytes() {
+        init_global_heap();
+        let held = Held { now: 3, peak: 5 };
+        let text = status_text(7, 9, held).unwrap();
+        assert_eq!(text.as_str(), "pid=7\ntid=9\nresident=12288\npeak=20480\n");
+        assert_eq!(memory_text(64, 16).unwrap().as_str(), "total=262144\nfree=65536\n");
+    }
+
     // The `/proc/self/*` leaves reject a non-empty suffix before any scheduler access; their
     // success arms need a running syscall context and are covered by the QEMU selftest.
     #[test]
@@ -531,6 +572,7 @@ mod tests {
             KernelServerId::ProcSelfStatus,
             KernelServerId::ProcCmdline,
             KernelServerId::ProcCpus,
+            KernelServerId::ProcMemory,
         ] {
             match dispatch(id, b"sub", Rights::empty()) {
                 OpStatus::Rejected(KError::NotFound) => {}

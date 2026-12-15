@@ -1,10 +1,11 @@
 # libheap — the userspace heap allocator
 
-**Status:** Implemented (Phase 3 slice 4, 2026-07-13). This document is the design
-contract for the crate; it is **living** — update it as implementation reveals
-subtleties, per the project docs rule. The implementation in `userspace/libheap`
-follows this design (size classes 16–2048 B, 64 KiB arenas, engine/registration split,
-`ArenaSource` host-test seam).
+**Status:** Implemented (Phase 3 slice 4, 2026-07-13); two sources since 2026-12-14 (Phase 9
+Part A.3). This document is the design contract for the crate; it is **living** — update it as
+implementation reveals subtleties, per the project docs rule. The implementation in
+`userspace/libheap` follows this design (the engine/registration split, the `ArenaSource` host-test
+seam, and a source's sizes: the committed source's classes 16–2048 B and 64 KiB arenas, the lazy
+source's classes to 64 KiB and 1 MiB arenas).
 
 `libheap` is the userspace **freeing heap**: it provides the `#[global_allocator]`
 that backs `extern crate alloc` (`Box`/`Vec`/`String`/`BTreeMap`/`Arc`/…) for every
@@ -67,6 +68,21 @@ extend with `sbrk`. Consequences:
   the allocator needs no external allocation to track arenas.
 - `MemoryObject::MAX_SIZE` caps a single object; a request larger than an arena
   becomes a dedicated large mapping (below), never a contiguous multi-object span.
+
+**Two sources** (Phase 9 Part A.3), each an `ArenaSource` that gives the engine its sizes: its
+arena's, its size classes' top, its largest mapping, and whether a large mapping has headroom.
+- **The committed source** (`SyscallSource`, registered as `Heap`, every native program's):
+  `MemoryObject`s, every frame had at create, so out of memory is a null at the allocation. 64 KiB
+  arenas, classes to 2 KiB, a mapping to 16 MiB, no headroom.
+- **The lazy source** (`AnonymousSource`, registered as `LazyHeap`, `std`'s): anonymous mappings,
+  private to the program, each page made at its first touch, so a heap costs what it touches. 1 MiB
+  arenas, classes to 64 KiB, since every allocation past the classes takes three system calls and a
+  mapping of its own, a mapping to 256 MiB, and a large mapping twice its allocation's size. Out of
+  memory is a fault at first touch, in the program that touched, where a `std` program would have
+  aborted on a null anyway; a null is a mapping that could not be had.
+
+Every source's fresh mapping reads zero, so a large zeroed allocation is a fresh mapping not
+written: `vec![0; n]` costs what is touched of it.
 - Pointer-in-heap tests must consult the arena list, not a single `[base, brk)`
   range.
 
@@ -81,7 +97,7 @@ split — SLUB-inspired **slab over buddy** (`docs/architecture/memory-managemen
 `PhysAddr`/buddy internals, while libheap deals in `VirtAddr` mappings + syscalls and
 must stay std-portable, so a literal code share would couple the two wrongly.
 
-- **Small allocations** (≤ a threshold, e.g. 2 KiB): rounded up to a size class
+- **Small allocations** (≤ the source's class top): rounded up to a size class
   (a small set of classes, power-of-two or a denser tuned set). Each class has a
   freelist of same-sized slots carved from arenas. `alloc` pops the freelist (or
   carves a fresh slot from an arena, mapping a new arena if none has room);
@@ -96,8 +112,11 @@ must stay std-portable, so a literal code share would couple the two wrongly.
   class size; large allocations are page-aligned by construction. Over-aligned small
   requests (align > class) are promoted to the next class that satisfies alignment,
   or to the large path.
-- **realloc.** Grow/shrink in place if the current size class still fits; otherwise
-  `alloc` new + `copy` + `dealloc` old.
+- **realloc.** A large allocation stays put while its old size and the new are both past the
+  classes' top and the new fits its mapping, and a shrink only while the new size is at least half
+  the mapping, as a mapping cannot be unmapped in part. Every other resize is `alloc` new + `copy`
+  + `dealloc` old, as `dealloc` picks its path from the size it is given: a large allocation shrunk
+  in place below the top would be freed onto a class's list.
 
 > **v1 chosen over alternatives.** A userspace buddy allocator or a full dlmalloc/
 > tcmalloc port were considered and deferred: the size-class-over-arenas design is
@@ -126,8 +145,9 @@ unsafe impl GlobalAlloc for Heap { /* forwards to the global HeapEngine */ }
 ```
 
 `#![no_std]` userspace registers `#[global_allocator] static A: Heap = Heap;`. A
-ported program's `System` allocator, our `std`'s `sys::alloc`, calls the same `Heap`
-([toolchain.md](toolchain.md)): no rewrite, no two allocators fighting for the slot.
+ported program's `System` allocator, our `std`'s `sys::alloc`, calls `LazyHeap`, the same engine
+over the lazy source ([toolchain.md](toolchain.md)): no rewrite, no two allocators fighting for the
+slot.
 **This split is the whole reason libheap is not simply an `impl GlobalAlloc`.**
 
 ## Concurrency, reentrancy, initialization
@@ -153,8 +173,9 @@ ported program's `System` allocator, our `std`'s `sys::alloc`, calls the same `H
   mapped. **Arenas, once mapped, are retained** for the process lifetime (empty-arena
   unmapping is *not* done in v1): userspace heap arena churn is low, and a
   whole-arena reclaimer is a local later addition.
-- Large `dealloc` **unmaps** its dedicated `MemoryObject` immediately — the case
-  where prompt reclamation matters.
+- Large `dealloc` **unmaps** its dedicated mapping immediately — the case where prompt
+  reclamation matters. An anonymous mapping's unmap is never refused for memory: the kernel frees
+  its frames in batches of a fixed array.
 - All backing memory is reclaimed unconditionally at process exit (the kernel tears
   down the address space), so retained arenas are not a leak across processes.
 
