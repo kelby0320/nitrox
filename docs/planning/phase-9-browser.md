@@ -5,7 +5,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **planned, not built** — nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
-parts, A–H, a PR each, G a stretch.**
+parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14.**
 
 ---
 
@@ -129,49 +129,118 @@ A loader that reads the image where it lies, and a heap for `std` programs on la
 objects stay committed and at most 16 MiB (call 4); the process memory model's deferral keeps its
 parts. Kernel, `libos`, `libheap`, `std`'s allocator.
 
-### A.1 Spawn without the copy
+**Detailed 2026-12-14**, on `main` at #507's merge (`31b1b3db`). One PR, its sub-parts in the
+order below, so the gate's peaks can be read when the loader and the heap land. Where it departs
+from the phase's outline: a process's peak is its own (A.1), not a machine-wide low-water mark,
+which a reset shared by every reader would spoil; a segment's pages past its file bytes are lazy
+(A.2); and the lazy heap's size classes reach 64 KiB (A.3).
 
-- **The loader reads each segment through the image object's frames**, a page at a time, into the
-  new address space, as the `spawn-image-kvec` deferral proposed: no `KVec`.
-  `sys_process_spawn` still takes a memory object alone, which libos reads the file into first,
-  so no spawn waits on a device (decision log, 2026-11-13).
-- **The 4 MiB image limit goes**: an image may be as large as a memory object, 16 MiB. The browser
-  is about 8 MB, about 14 MB with scripts, once its fonts are files (D.2). `SPAWN_IMAGE_MAX`,
-  libos's check and `cargo xtask ports`' checks follow.
-- **The segment limit becomes the loader's own**, no longer `MemoryObject::MAX_SIZE`: 256 MiB,
-  its pages made and copied in pieces so the address-space lock is not held for the whole, the
-  reason `MAX_LOAD_BYTES` exists.
-- A spawn holds the image three times, not four: page cache, memory object, segments.
-- **Tests**: a segment read across the object's frames; a segment past the image refused; a
-  segment's zeroed tail past its file bytes; a load refused part way leaving nothing mapped.
+### A.1 What memory is used
 
-### A.2 A `std` program's heap on lazy memory
+- **The buddy counts its free frames**, kept in step by `alloc` and `free` under the lock it already
+  takes.
+- **`/proc/memory`**, a leaf bound beside `/proc/cpus`, with the same rights: `total=` and `free=`,
+  in bytes, a snapshot in a memory object as `/proc/cpus`'s is.
+- **A process's own frames, and their peak**: `UserTables` counts the frames it owns, those
+  `map_owned` took (anonymous memory and loaded segments, not the memory objects a process maps),
+  and the most it has held. `/proc/self/status` gains `resident=` and `peak=`, in bytes, after
+  `pid=` and `tid=`, which its one reader parses by key.
+- **Both are the root's**, as `/proc/self/status` is today: boot-probe's copy of the root reaches
+  them. An application's namespace binds `/proc/cpus` as a snapshot taken when its session is
+  built, and neither of these; how `nxweb` says its peak is Part E's.
+- **A boot-probe line in `test-qemu`** prints `/proc/memory` at its end, and the gates' machines
+  are measured against it before D and E size theirs. Nothing matches on the line.
+- **Tests**: the count across allocations and frees of each order, and across a coalesce; a
+  process's count across a map, a fault, an unmap and its drop, and its peak kept after a free;
+  `/proc/memory`'s and `/proc/self/status`'s text.
 
-- **`libheap` gains a lazy source**: arenas and large allocations from anonymous mappings, private
-  to the program and lazy already, an allocation refused only past a mapping's 256 MiB. `std`'s
-  allocator takes it.
-- **Native programs keep the committed source**, so `libheap`'s second invariant, out of memory a
-  null and never a panic, holds for init and every service as written. In a `std` program out of
-  memory is a fault at first touch, in the program that touched; `std` aborts on a null anyway.
-  [`libheap.md`](../architecture/libheap.md) and `libheap`'s rules say which source keeps which.
-- **Larger arenas**, so a 150 MB heap is a few hundred mappings, not thousands.
-- **A large allocation grows in place** where it can, so a growing buffer is not copied each time.
-- Host tests and Miri's model, for both sources.
+### A.2 Spawn without the copy
 
-### A.3 What memory is left
+- **The loader reads its image through an interface**, a length and a bounded read at an offset,
+  which a slice and a memory object each provide: `sys_process_spawn` passes the image object, and
+  the kernel's start of init its initramfs slice. A header and the program headers are read once
+  into locals, so a spawner writing its image during the load changes only what its child runs,
+  never a bound the loader checked. A memory object is read through `copy_out`, a word at a time,
+  as a racing writer needs.
+- **Spawn still takes a memory object alone**, which libos reads a file into first, so no spawn
+  waits on a device (decision log, 2026-11-13). Only the `KVec` goes: `image_bytes` and
+  `image_fits` with it.
+- **Each segment is reserved lazily**, as the stack is, and **only its pages with file bytes are
+  made at load**: a frame each, zeroed, its share of the file read into it through a page-sized
+  bounce, then installed. The space is one no CPU has loaded, which the loader holds `&mut`, so it
+  takes no lock and masks nothing. A segment's pages past its file bytes (its `.bss`) are zeroed on
+  first touch, as anonymous memory is. Load-time work is then bounded by the image, at most a
+  memory object's 16 MiB.
+- **The limits**: an image as large as a memory object, 16 MiB (`SPAWN_IMAGE_MAX` follows, in both
+  `libkern`s, libos's check and `cargo xtask ports`' checks); `PT_LOAD`s claiming at most 256 MiB
+  in all (`MAX_LOAD_BYTES`, the loader's own, no longer `MemoryObject::MAX_SIZE`), the bound a lazy
+  anonymous mapping has, for its teardown's walk.
+- **A spawn holds an image three times**, not four: page cache, memory object, segments.
+- **The spawn report's "image materialise"** becomes the loader's reading, its bytes the file
+  bytes it read. No gate matches on it.
+- **`TODO(spawn-image-kvec)` resolved**, its deferral entry marked so.
+- **Tests**, on a memory-object image and on a slice:
+  - a segment whose file bytes cross the object's frames, each byte where its offset puts it;
+  - a segment's `.bss` pages not present after the load, faulting in zero, and its last file page's
+    tail zero;
+  - a segment past the image refused `Truncated`; `PT_LOAD`s past 256 MiB refused `TooLarge`, and a
+    200 MiB `.bss` taken, at no cost, as it is lazy;
+  - a load refused part way, its frames freed as the space drops;
+  - the image read once per byte: a writer racing the load changes no bound (a phdr table read
+    once).
 
-- **The buddy counts its free frames, and their lowest since a reset**, and `/proc/memory`, a
-  table bound like `/proc/cpus`, gives the machine's total, free and low-water mark: a run's peak
-  is its fall, read after the run, whatever it freed on the way.
-- **The gates' machine is measured**: a desktop session and the browser on a page, and `-m` raised
-  where the margin is thin.
+### A.3 A `std` program's heap on lazy memory
+
+- **A source an engine is generic over gives its own sizes**: the arena's, the size classes' top and
+  the largest mapping. The committed source keeps today's: 64 KiB arenas, classes to 2 KiB,
+  16 MiB.
+- **`libheap` gains a lazy source**, `AnonymousSource`: arenas and large allocations from anonymous
+  mappings (`sys_memory_map` with no object), private and lazy already, released by
+  `sys_memory_unmap`. Its sizes: 1 MiB arenas, classes to 64 KiB, so only an allocation past
+  64 KiB takes a mapping of its own, and a mapping's 256 MiB.
+- **`LazyHeap`**, the lazy engine's `GlobalAlloc`, beside `Heap`. `std`'s allocator
+  (`tools/std/library/std/src/sys/alloc/nitrox.rs`) forwards to it; every native program keeps
+  `Heap`.
+- **A large zeroed allocation is not written**: a fresh mapping is zero, so `alloc_zeroed` skips
+  the fill for one, and `vec![0; n]` costs what it touches. A small one, from a reused slot, is
+  filled.
+- **A large allocation grows in place**: a lazy one's mapping is twice its size, rounded to a page,
+  at most 256 MiB, which costs address space alone; a `realloc` that fits stays put, one past it
+  maps afresh and copies.
+- **The invariants**: no self-reentrancy, for both; out of memory a null for the committed source,
+  as `libheap.md` and `libheap`'s rules require, and for the lazy source a null only when a mapping
+  cannot be had, the out of memory a fault at first touch in the program that touched.
+  [`libheap.md`](../architecture/libheap.md) and `userspace/libheap/CLAUDE.md` say which source
+  keeps which.
+- **Tests**, on the host and under Miri's model, for both engines: a class's boundaries at
+  2 KiB and 64 KiB; a large allocation's cap at each source's mapping; `alloc_zeroed` zero for a
+  large and a reused small one; `realloc` in place within the mapping, and moved and copied past
+  it; free and reuse across both.
 
 ### The gate
 
-- **`std-big`**, a test port with more than 4 MiB of image and more than 16 MiB of segments, and a
-  64 MiB vector it fills and checks, spawned by boot-probe in `test-qemu`.
-- Controls: the 4 MiB limit put back refuses the spawn; the segment limit tied to the object cap
-  again refuses it; `std`'s allocator on the committed source refuses the vector.
+- **`std-big`**, a test port boot-probe runs in `test-qemu`:
+  - a 6 MiB table of position-dependent words in its image, each checked: the image past 4 MiB,
+    and every page where it belongs;
+  - a 32 MiB `.bss`, its first, last and a middle page read zero and written: segments past
+    16 MiB;
+  - a 64 MiB vector, filled and checked: an allocation past the committed 16 MiB;
+  - a 128 MiB `vec![0; n]`, read at a few places;
+  - its `peak=` printed and held under what it touched with a margin, which a zeroed allocation
+    written, or a `.bss` made at load, would pass.
+- The sizes are checked against `/proc/memory`'s free on the gate's machine (A.1) before they
+  are fixed.
+- **Controls**, each failing a line: the 4 MiB image limit put back; the segment limit tied to the
+  object cap again; `std` on `Heap`; `alloc_zeroed` filling a large allocation; a segment's `.bss`
+  made at load; the loader copying a page one off.
+
+### What changes in the docs
+
+- [`syscall-abi.md`](../spec/syscall-abi.md)'s spawn paragraph: the image read through its frames,
+  16 MiB, the segments 256 MiB, a `.bss` zeroed on first touch.
+- `memory-management.md` (the loader), [`libheap.md`](../architecture/libheap.md),
+  [`toolchain.md`](../architecture/toolchain.md) and `userspace-build.md` (the limits a port
+  meets), `userspace/libheap/CLAUDE.md`, and the deferral.
 
 ---
 

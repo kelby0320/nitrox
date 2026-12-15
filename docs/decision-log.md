@@ -40867,3 +40867,27 @@ What the source says the browser meets first, each a part:
   without larger kernel stacks (Part B).
 - **A `std` program cannot open a window**: the namespace handle is `std`'s alone (Part C).
 - **No serif or italic face** (Part D), and a port cannot carry a launcher entry (Part C).
+
+## 2026-12-14 — Phase 9 Part A detailed: programs and heaps past their limits
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part A*, on `main` at #507's merge
+(`31b1b3db`), read from the loader, spawn, memory objects, the address space, `libheap` and
+`std`'s allocator. One PR, three sub-parts and a gate:
+
+- **A.1, what memory is used**: the buddy counts its free frames for `/proc/memory`, and a
+  process's own frames, and their peak, are in `/proc/self/status`. The phase's outline had a
+  machine-wide low-water mark with a reset; a reset is a side effect every reader shares, so a
+  process's peak is its own instead.
+- **A.2, spawn without the copy**: the loader reads through an interface a slice and a memory
+  object each provide, so the `KVec` goes and spawn still takes a memory object alone. A spawn's
+  new space is one no CPU has loaded, held `&mut`, so the loader takes no lock and masks nothing.
+  Each segment is reserved lazily and only its pages with file bytes are made, so a `.bss` costs
+  what it touches and load-time work is bounded by the image, 16 MiB. The segments may claim
+  256 MiB in all, a lazy mapping's bound.
+- **A.3, a `std` program's heap on lazy memory**: `libheap`'s engine takes its sizes from its
+  source. The lazy source, anonymous mappings, has 1 MiB arenas and size classes to 64 KiB, as
+  every allocation past the classes takes three system calls and a mapping of its own, and a
+  browser makes many between 2 and 64 KiB. A large zeroed allocation is not written, and a large
+  one has twice its size in address space, so a `realloc` that fits stays put.
+- **The gate**: `std-big` in `test-qemu`, an image past 4 MiB, segments past 16 MiB, a 64 MiB
+  vector, and a 128 MiB zeroed one whose peak shows it was not written.
