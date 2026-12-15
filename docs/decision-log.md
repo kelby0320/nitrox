@@ -40934,14 +40934,20 @@ netstack's loop and `libnet`'s open. One PR, two sub-parts and a gate:
   - **It belongs to its handle**: every way a handle leaves the table, a close, a send's or a
     spawn's move and the exit's sweep, ends in a `Closed`, whose drop ends the watch; a direct bind
     clones the reference and leaves the handle, and its watch. A handle's entry marks it watched,
-    so only a watched handle's close takes `SCHED`.
+    so only a watched handle's close takes `SCHED`. A watch marks the entry and installs itself
+    under `SCHED` and the table's lock together, after finding the entry unchanged, so a close
+    either refuses it or ends it.
+  - **Spent is not ended**: the post, under `SCHED` in the tick or a DPC, only marks the watch
+    spent, and its reference to the queue is let go only in a system call.
   - **An eviction counts as a drop**, and a drop means a server drains everything it watches, then
     watches each again.
 - **B.2, netstack on its queue**: its fixed handles and its queue in one wait, 13 at most, its
-  sockets watched with a slot and a generation as the key; 256 sockets, 64 KiB a TCP socket.
-  `libnet`'s open retries the kernel's refusal of a ninth forwarded lookup, not netstack's own at
-  its cap. The other servers keep the width, each to its trigger.
+  sockets watched with a slot and a generation as the key; 128 sockets, as an open TCP socket costs
+  about 200 KiB, its channel's two 64 KiB rings in the kernel with its buffers. `libnet`'s open
+  retries the kernel's refusal of a ninth forwarded lookup, not netstack's at its socket cap; its
+  name lookup retries for 12 s, as netstack refuses a seventh held name with the same bare status.
+  The other servers keep the width, each to its trigger.
 - **The gate**: `std-net` opens 100 connections to the host's echo server at once. The phase's
   outline cut the test image's queues to make drops; that would drop the `ChildExited` records
   `std` and `service-mgr` read, which handle no drop, so the test kernel drops every 16th `Ready`
-  instead, and `test-qemu` requires netstack's line saying it met one.
+  instead, logging its first, and `test-qemu` requires that line and netstack's saying it met one.

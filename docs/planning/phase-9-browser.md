@@ -333,14 +333,15 @@ sub-parts in the order below. Where it departs from the phase's outline:
 - **The drop path runs by a rule of the test kernel's**, every 16th readiness record dropped, not
   by a smaller queue: a test image whose every queue was cut would drop the `ChildExited` records
   `std` and `service-mgr` read, and neither handles a drop.
-- **netstack's socket count is 256.**
+- **netstack's socket count is 128**, against what a socket costs the kernel as well as netstack.
 
 ### B.1 A watch
 
 - **`sys_handle_watch(handle, key)`**, number 31, on a handle with `WAIT` to an object a wait takes:
   an IPC channel's end, a pending operation, a timer, a thread, an interrupt. When the object is
   next signalled, or at once if it is already, the kernel posts `Ready { key }` to the caller's
-  queue, and the watch is spent. The server watches again once it has drained the handle. A watch
+  queue, and the watch is spent: it keeps its slot, its key and its reference until it is watched
+  again or ends. The server watches again once it has drained the handle. A watch
   on what is already signalled posts at once, so a message landing between the drain and the
   watch is not lost.
 - **Refused**: a notification channel, `Unsupported`, as a watch on one's own queue posts into
@@ -360,9 +361,13 @@ sub-parts in the order below. Where it departs from the phase's outline:
   there, so a handle sent and watched by its receiver takes the watch, however the sender's close
   races it. A server owns what it watches: netstack's sockets are each a channel end only it
   holds.
-- **A watch holds a reference to its process's queue**, released outside `SCHED` when the watch
-  ends, so a post never reaches a queue that has gone. A waitable object grows by the watch's slot,
-  about 32 bytes.
+- **A watch holds a reference to its process's queue**, so a post never reaches a queue that has
+  gone. A waitable object grows by the watch's slot, about 32 bytes.
+- **Spent is not ended.** The post runs in the wake loop under `SCHED`, from the tick, a DPC or an
+  exit's switch, where no reference may be let go, so it only marks the watch spent. A watch and
+  its reference end only in a system call: its handle leaving, or another handle's watch moving
+  it, each taking it out under `SCHED` and letting the reference go after. An object destroyed with
+  a watch still in its queue lets the reference go with the queue.
 - **A watch belongs to its handle.**
   - Every way a handle leaves the table passes through `HandleTable::close` or the exit's sweep: a
     close, a move by a send or a spawn's grant (each a `Claim` committed), and the exit.
@@ -370,6 +375,13 @@ sub-parts in the order below. Where it departs from the phase's outline:
     handle's.
   - A handle's entry marks it watched, in its spare word, so only the close of a watched handle
     takes `SCHED`: every I/O's pending operation is closed, and none is watched.
+  - **A watch and a close are ordered by the table's lock.** A watch takes `SCHED`, then the
+    table's lock, the ranking's order; finds its handle's entry still holding the object at the
+    generation its lookup read; marks it; installs the watch; and lets both go. A close nulls the
+    entry under that lock and reads its mark there. Either the watch finds the entry gone, refused
+    `InvalidHandle` with nothing installed, or the close finds the mark, and its `Closed` takes
+    `SCHED` to end the watch. A lookup takes no lock, so without the order a watch looked up before
+    a close could install after it, for a handle gone.
   - A duplicate is not watched, and a direct bind leaves the handle, and its watch.
 - **A key a server reuses carries a generation**, so a `Ready` queued for a handle since closed is
   known stale: netstack's keys are a slot and its generation.
@@ -388,9 +400,14 @@ sub-parts in the order below. Where it departs from the phase's outline:
 - **Tests**, on the host:
   - a watch posted at a signal of each kind, and at once on an object already signalled;
   - spent after one post; a key replaced with no second post; a watch moved by another handle;
+  - a watched timer fired from the deadline heap, and a watched interrupt signalled, the queue's
+    reference kept through each post;
   - ended by a close, a send's move, a spawn's grant and the exit's sweep, and kept through a bind
     and a duplicate, each with its queue's reference released;
-  - a `Ready` into a full queue counted dropped; an eviction counted;
+  - a close run by a test hook between a watch's lookup and its install: the watch refused, nothing
+    installed; a watch installed before a close, ended by it;
+  - a `Ready` into a full queue counted dropped; an eviction counted; a `Ready` the test rule drops
+    into an empty queue waking a thread waiting on it;
   - a notification channel refused.
 
 ### B.2 netstack on its queue
@@ -404,21 +421,29 @@ sub-parts in the order below. Where it departs from the phase's outline:
     marks every socket asked.
   - Its queue was never read before, and every other kind is passed over, as before.
   - The wire protocol, `libnet`'s interface and `std` do not change (Phase 8 Part C's note).
-- **Its socket count is set by memory**: 256 channels (`MAX_SOCKETS`, no longer derived from the
+- **Its socket count is set by memory**: 128 channels (`MAX_SOCKETS`, no longer derived from the
   width).
-  - A TCP socket's buffers are 64 KiB, 32 KiB each way, in netstack's committed heap: 16 MiB at
-    most for 256 open, and as much again for those closing, which keep theirs up to 10 s and are
-    aborted past as many as there are channels. The gates' machine has 110 MiB free (Part A).
+  - An open TCP socket costs about 200 KiB. Its channel's two receive rings are in the kernel, eight
+    4,224-byte slots each, 33,792 bytes, which take an order-4 block, 64 KiB. Its two 32 KiB buffers
+    are each a 36 KiB memory object in netstack's committed heap, whose size classes stop at 2 KiB.
+  - 128 open take 25 MiB. A closing TCP socket, its channel gone, keeps its 72 KiB up to 10 s, and
+    those past 128 are aborted: 9 MiB more. Every kind pays the rings: boot-probe's cap check holds
+    128 ping sockets, 16 MiB. The gates' machine has 110 MiB free (Part A).
+  - 128 hold the gate's hundred and a browser's few connections a host.
 - **An open retries the kernel's refusal of its lookup.**
   - The kernel holds 8 forwarded lookups an endpoint (`US_PENDING_MAX`) and completes a ninth with
     `WouldBlock`. Nothing retries it today, and `std` reads it `ErrorKind::WouldBlock`.
-  - `libnet`'s open, and its name lookup, retry that status until the caller's deadline, waiting
-    1 ms and doubling to 16 ms. netstack answers an open in the pass that reads it, so a hundred
-    opens at once wait their turn rather than fail.
-  - A held name lookup keeps its slot until resolved, at most 6 s.
-  - **netstack's own refusal is not retried**: at its cap it answers the lookup with a channel
+  - `libnet`'s open retries that status until the caller's deadline, waiting 1 ms and doubling to
+    16 ms. netstack answers an open in the pass that reads it, so a hundred opens at once wait their
+    turn rather than fail.
+  - **netstack's refusal at its socket cap is not retried**: it answers the lookup with a channel
     whose outcome is `WouldBlock` with `NET_ERR_TOO_MANY`, which the cap check reads.
-- **netstack logs the first drop it meets**, once, for the gate.
+- **A name lookup retries for at most 12 s.** netstack holds six names at once and refuses a seventh
+  with the bare `WouldBlock` the kernel gives a ninth forwarded lookup (`dns/mod.rs`'s `HELD_MAX`),
+  so the two cannot be told apart. Both pass, as a held name ends within 6 s: `libnet`'s name
+  lookup, which takes no deadline, retries either as an open does, and past 12 s fails
+  `WouldBlock`, as it does at once today.
+- **netstack logs the first drop it meets**, once, after looking at every socket, for the gate.
 - **Other servers bounded by the width keep it** until their own trigger: the filesystems, the
   logging service, tty, clipboard, profile, the view broker, the device and storage managers
   (`deferred-decisions.md`). `TODO(server-fanout)` stays for them; its entry says how netstack
@@ -426,9 +451,13 @@ sub-parts in the order below. Where it departs from the phase's outline:
 - **Tests**:
   - netstack's dispatch, factored to take a notification: a `Ready`'s key marking its socket, a
     stale generation passed over, a drop marking all;
-  - `libnet`'s open against libos's mock, which gains a lookup refused a given number of times: an
-    open past two refusals, one refused past its deadline `TimedOut`, and netstack's `TOO_MANY`
-    answer returned, not retried.
+  - `libnet`'s open and name lookup against libos's mock, which gains a lookup refused a given
+    number of times: an open past two refusals; one refused past its deadline, `TimedOut`;
+    netstack's `TOO_MANY` answer returned, not retried; a name past two refusals, and one refused
+    for 12 s, `WouldBlock`.
+  - The mock's sleep on no handles runs its clock to its deadline, as its word wait does: it passes
+    1 ms a wait whatever the wait's length, so a 12 s bound would take 12,000 waits, past the
+    mock's 10,000.
 
 ### The gate
 
@@ -439,26 +468,34 @@ sub-parts in the order below. Where it departs from the phase's outline:
   - The host's echo server takes a thread a connection (`net_peers.rs`); the machine's 512 threads
     hold the hundred.
 - **The drop path runs in every gate run**: the test kernel (`test-harness`) counts every 16th
-  `Ready` a queue is posted dropped rather than queued. netstack meets a drop whenever it has
-  watched sockets, and `test-qemu` requires its log line.
+  `Ready` a queue is posted dropped rather than queued.
+  - The rule drops in `enqueue`, after the queue's edge is read, as an overflow does, so a drop into
+    an empty queue signals it and wakes its waiter.
+  - It logs its first drop, a line of its own, as real overflow can drop a `Ready` without it.
+  - netstack meets a drop whenever it has watched sockets, and `test-qemu` requires both lines, the
+    kernel's and netstack's.
 - **boot-probe watches**, in every test-image gate, with no child of its own running, whose
   `ChildExited` a drop in its queue could take:
   - 80 channel ends, each with a message, watched: 64 `Ready`s behind a `NotificationsDropped` of
     16, each a key of the 80 and none twice, the test kernel's rule among the drops;
   - each drained and watched again, nothing more posted;
-  - a watch whose handle was closed, and one whose handle was sent, posting nothing when its
-    object is signalled;
+  - a watch whose handle was closed, and one whose handle was sent, posting nothing when its object
+    is signalled. Each object is reached through another handle, watched through it with a key of
+    its own after the close or the send, and that key's `Ready` is the only one: the signal came,
+    and only the live watch posted;
   - a timer watched, and its `Ready` at its deadline.
-- **boot-probe's cap check** holds 256 sockets and has the 257th refused `NET_ERR_TOO_MANY`
+- **boot-probe's cap check** holds 128 sockets and has the 129th refused `NET_ERR_TOO_MANY`
   (`sockets.rs`'s `CAP`).
 - **Controls**, each failing a line:
   - netstack never watching again: the 100 connections stall;
-  - netstack passing over a drop: a connection stalls;
-  - the test kernel's rule removed: the log line is missing;
-  - a watch left after its handle closed: boot-probe;
+  - netstack passing over a drop: its line is missing, and the connection whose `Ready` was dropped
+    stalls, as its channel, never drained, meets no second empty-to-non-empty edge;
+  - the test kernel's rule removed: the kernel's line is missing;
+  - a watch left after its handle closed: boot-probe's watches;
   - the open's retry removed: connections past the 8th fail;
   - 20 sockets again: the 21st refused;
-  - an eviction not counted: a host test, as no gate makes a fault into a full queue.
+  - an eviction not counted, and the rule's drop leaving an empty queue unsignalled: host tests, as
+    no gate makes a fault into a full queue.
 
 ### What changes in the docs
 
@@ -466,9 +503,13 @@ sub-parts in the order below. Where it departs from the phase's outline:
   width's note, which names what is still bounded by it.
 - [`notification-format.md`](../spec/notification-format.md): `Ready`, and an eviction counted
   as a drop. Its `TermRequest = 0x0300` is the code's `TerminateRequested`, `0x0202`, corrected.
+- [`handle-encoding.md`](../spec/handle-encoding.md)'s entry layout, whose `_pad2` becomes the
+  watched mark.
+- [`rsproto-net-ops.md`](../spec/rsproto-net-ops.md): a name refused for the six held is retried by
+  `libnet`, for 12 s.
 - [`notifications.md`](../architecture/notifications.md) (a server's readiness),
   [`handle-system.md`](../architecture/handle-system.md) (a watch ends with its handle),
-  [`networking.md`](../architecture/networking.md) (netstack's loop, its count, the open's retry),
+  [`networking.md`](../architecture/networking.md) (netstack's loop, its count, the retries),
   and the deferral.
 
 ---
