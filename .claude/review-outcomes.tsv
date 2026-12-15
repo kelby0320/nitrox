@@ -1460,3 +1460,16 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-14	507	d8aadc79	12	rules-and-docs	optional	demonstrated	fixed	d7d8399e	C.1 names the rules it rewrites: userspace/CLAUDE.md and libkern/CLAUDE.md
 2026-12-14	507	d8aadc79	13	rules-and-docs	optional	demonstrated	fixed	d7d8399e	MAX_SIZE is not lifted, so the deferral's requirement stands; its lazy-backing part gains the commit points
 2026-12-14	507	d8aadc79	14	rules-and-docs	optional	demonstrated	fixed	d7d8399e	part letters: fonts Part D, launcher entry Part C
+2026-12-14	508	8c07838a	1	logic	worth-fixing	demonstrated	fixed	87d3ede1	file pages made at load counted across segments, bounded by the image's; syscalls run IF-masked (SFMASK), stated; xtask mirrors
+2026-12-14	508	8c07838a	2	logic+error-paths	worth-fixing	demonstrated	fixed	87d3ede1	spawn keeps its non-object, borrowed and past-16-MiB refusals; their tests move with them
+2026-12-14	508	8c07838a	3	logic+error-paths	worth-fixing	demonstrated	fixed	87d3ede1	realloc in place only while both sizes past the classes' top; shrink only to half the mapping; boundary-shrink test named
+2026-12-14	508	8c07838a	4	error-paths	worth-fixing	unverified	fixed	87d3ede1	anonymous unmap in batches of a fixed array, never refused for memory; test with heap allocations refused
+2026-12-14	508	8c07838a	5	error-paths	worth-fixing	demonstrated	fixed	87d3ede1	count kept by the address space at its anonymous paths; object, file and rollback siblings tested
+2026-12-14	508	8c07838a	6	logic	optional	demonstrated	fixed	87d3ede1	every field a bound depends on read once; a link-script-shaped image tested
+2026-12-14	508	8c07838a	7	logic	optional	demonstrated	fixed	87d3ede1	service-manager.md and namespace-and-resource-servers.md listed; two readers of /proc/self/status named
+2026-12-14	508	8c07838a	8	error-paths	optional	unverified	fixed	87d3ede1	a sweep failing each frame and allocation of a load in turn
+2026-12-14	508	8c07838a	9	error-paths	optional	unverified	fixed	87d3ede1	controls sized against /proc/memory's free, each to fail at its own line
+2026-12-14	508	8c07838a	10	tests	optional	unverified	fixed	87d3ede1	steps ordered, 64 MiB dropped before the zeroed 128 MiB; peak margin 4 MiB
+2026-12-14	508	8c07838a	11	tests	optional	unverified	fixed	87d3ede1	in-place growth and resident= falling held in the gate with controls; the three-copies claim dropped
+2026-12-14	508	8c07838a	12	tests	optional	unverified	fixed	87d3ede1	tests kept Miri-fit; Miri runs at the phase's end (Part H)
+2026-12-14	508	8c07838a	13	rules-and-docs	optional	demonstrated	fixed	87d3ede1	userspace-build.md and memory-management.md linked at their paths
