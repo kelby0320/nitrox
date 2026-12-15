@@ -38,6 +38,11 @@ pub struct BuddyAllocator {
     /// Frames covered by `[base_frame, base_frame + num_frames)`; holes are never freed in.
     num_frames: usize,
     hhdm_offset: u64,
+    /// Frames fed in at construction: what the allocator manages.
+    total_frames: usize,
+    /// Frames on the free lists, moved by `alloc` and `free` alone, as a split or a coalesce moves
+    /// none between the lists and the caller.
+    free_frames: usize,
 }
 
 // SAFETY: the only non-`Send` field is the raw pointer to the coalesce
@@ -126,6 +131,8 @@ impl BuddyAllocator {
             base_frame,
             num_frames,
             hhdm_offset,
+            total_frames: 0,
+            free_frames: 0,
         };
 
         // TODO: zone split (DMA below 16 MiB, Normal) per docs/architecture/memory-management.md.
@@ -141,12 +148,19 @@ impl BuddyAllocator {
                 if !inside_bitmap {
                     // A Usable page above 1 MiB, not the bitmap's: the allocator being built owns it.
                     alloc.free_frame(PhysAddr(p), 0);
+                    alloc.total_frames += 1;
                 }
                 p += PAGE_SIZE as u64;
             }
         });
+        alloc.free_frames = alloc.total_frames;
 
         alloc
+    }
+
+    /// The frames this allocator manages, and those free now.
+    pub fn frames(&self) -> (usize, usize) {
+        (self.total_frames, self.free_frames)
     }
 
     /// Allocate `2^order` contiguous pages; `None` if none can be served, or if `order` is past
@@ -155,6 +169,13 @@ impl BuddyAllocator {
         if order > MAX_ORDER {
             return None;
         }
+        let block = self.take(order)?;
+        self.free_frames -= 1 << order;
+        Some(block)
+    }
+
+    /// A block of `order`, split from a larger one if need be.
+    fn take(&mut self, order: usize) -> Option<PhysAddr> {
         if let Some(addr) = self.pop_free(order) {
             self.toggle_coalesce_bit(addr.frame(), order);
             return Some(addr);
@@ -162,7 +183,7 @@ impl BuddyAllocator {
         if order == MAX_ORDER {
             return None;
         }
-        let block = self.alloc(order + 1)?;
+        let block = self.take(order + 1)?;
         let upper = PhysAddr(block.as_u64() + ((PAGE_SIZE as u64) << order));
         self.push_free(upper, order);
         self.toggle_coalesce_bit(upper.frame(), order);
@@ -182,6 +203,7 @@ impl BuddyAllocator {
             "buddy: free of out-of-range frame {frame}"
         );
         self.free_frame(addr, order);
+        self.free_frames += 1 << order;
     }
 
     /// Smallest order whose block holds `size` bytes; `0` for `size == 0`.
@@ -421,6 +443,34 @@ mod tests {
         }
         assert!(handed_out > 0, "should hand out at least one page");
         assert!(a.alloc(0).is_none(), "alloc after exhaustion must be None");
+    }
+
+    /// **The free count follows `alloc` and `free` alone**, through a split, a coalesce and
+    /// exhaustion, and never moves past what the allocator manages.
+    #[test]
+    fn the_free_count_follows_every_alloc_and_free() {
+        let (_mem, mut a) = make_alloc(PAGE_SIZE * 64);
+        let (total, free) = a.frames();
+        assert!(total > 0);
+        assert_eq!(free, total, "every frame fed in is free");
+        let two = a.alloc(1).expect("an order-1 block, split from a larger one");
+        assert_eq!(a.frames().1, total - 2);
+        let one = a.alloc(0).expect("an order-0 block");
+        assert_eq!(a.frames().1, total - 3);
+        // SAFETY: each block just taken, given back once, the order-1 block as its two halves.
+        unsafe {
+            a.free(one, 0);
+            a.free(two, 0);
+            a.free(PhysAddr(two.as_u64() + PAGE_SIZE as u64), 0);
+        }
+        assert_eq!(a.frames(), (total, total), "a coalesce moves nothing");
+        let mut taken = 0;
+        while a.alloc(0).is_some() {
+            taken += 1;
+        }
+        assert_eq!((taken, a.frames().1), (total, 0), "exhausted, the count is zero");
+        assert!(a.alloc(MAX_ORDER + 1).is_none());
+        assert_eq!(a.frames().1, 0, "a refused order moves nothing");
     }
 
     #[test]

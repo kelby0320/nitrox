@@ -818,6 +818,7 @@ fn run_first_userspace() {
         // Snapshots of facts about the machine, the same for every reader.
         (&b"/proc/cmdline"[..], KernelServerId::ProcCmdline, proc_self_status_rights),
         (&b"/proc/cpus"[..], KernelServerId::ProcCpus, proc_self_status_rights),
+        (&b"/proc/memory"[..], KernelServerId::ProcMemory, proc_self_status_rights),
         (&b"/proc/sched/stats"[..], KernelServerId::SchedStats, proc_self_status_rights),
     ];
     for (path, id, rights) in proc_self_binds {

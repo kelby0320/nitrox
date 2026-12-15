@@ -930,9 +930,10 @@ data (retrofit Part C2): before that, every grant was a `SpawnArgs` literal writ
 spawn, and now it is a name in a file.
 
 **A supervisor cannot check it either.** Nothing reports a process its own capability set —
-`/proc/self/status` carries pid and tid — so `service-mgr` cannot verify a declaration's subset
-without hardcoding a second copy of what `init` granted it. `service-manager.md` claimed a
-parse-time subset check for exactly this reason, and there has never been one.
+`/proc/self/status` carries pid, tid and memory, not syscaps — so `service-mgr` cannot verify a
+declaration's subset without hardcoding a second copy of what `init` granted it.
+`service-manager.md` claimed a parse-time subset check for exactly this reason, and there has never
+been one.
 
 Shapes, none chosen: **report the drop** (spawn returns the granted set, or logs the difference),
 **refuse the spawn** on any requested bit the parent lacks (a stronger contract, and the one the

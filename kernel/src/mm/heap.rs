@@ -102,6 +102,12 @@ pub fn frames_freed_by_this_thread() -> usize {
     FREED.with(core::cell::Cell::get)
 }
 
+/// **The frames the buddy manages, and those free now**: `(0, 0)` before [`init_buddy`]. Frames
+/// a host test under Miri takes are its host allocations, which the buddy never sees.
+pub fn frames() -> (usize, usize) {
+    BUDDY.lock().as_ref().map_or((0, 0), BuddyAllocator::frames)
+}
+
 /// HHDM offset captured at [`init_buddy`] time; `0` before init (no panic: the slab allocator
 /// panics on its own `SLAB_INITIALISED`).
 pub fn hhdm_offset() -> u64 {

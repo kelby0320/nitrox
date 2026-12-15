@@ -818,3 +818,58 @@ fn a_mapping_from_an_offset_begins_at_that_page() {
     asp.map_file(range(PAGE * 8, PAGE * 10), uprot(), f, 2).unwrap();
     assert_eq!(asp.file_backing(va(PAGE * 9)).map(|(_, i)| i), Some(3));
 }
+
+/// **A space counts the frames it owns, and the most it has**: up for an anonymous page mapped or
+/// faulted in, down as one is unmapped; never for an object's page or a file's, which are theirs.
+#[test]
+fn a_space_counts_its_own_frames_and_their_peak() {
+    init_global_heap();
+    let mut asp = AddressSpace::new().unwrap();
+    let held = |asp: &AddressSpace| (asp.held().now, asp.held().peak);
+    assert_eq!(held(&asp), (0, 0));
+
+    asp.map_vma(anon_box(range(PAGE * 4, PAGE * 7), uprot())).unwrap();
+    assert_eq!(held(&asp), (3, 3), "an eager anonymous mapping");
+    asp.map_vma_lazy(anon_box(range(PAGE * 16, PAGE * 20), uprot())).unwrap();
+    assert_eq!(held(&asp), (3, 3), "a lazy one holds nothing yet");
+    assert_eq!(asp.fault_in(va(PAGE * 17), FaultAccess::Write), FaultIn::Mapped);
+    assert_eq!(asp.fault_in(va(PAGE * 19), FaultAccess::Read), FaultIn::Mapped);
+    assert_eq!(held(&asp), (5, 5), "each page faulted in");
+
+    let obj = into_obj(MemoryObject::try_new(PAGE as usize * 2).unwrap());
+    asp.map_object(range(PAGE * 32, PAGE * 34), uprot(), obj, 0).unwrap();
+    assert_eq!(held(&asp), (5, 5), "an object's pages are the object's");
+    let f = FileObject::try_new(4 * PAGE as usize, Producer::Stub { base: 0 }).unwrap();
+    let Reserve::New(frame) = f.reserve(1) else { panic!("a new page") };
+    f.mark_ready(1);
+    let file = into_file(f);
+    asp.map_file(range(PAGE * 40, PAGE * 44), uprot(), file.clone(), 0).unwrap();
+    assert_eq!(asp.map_file_page(va(PAGE * 41), &file, 1, frame, &file.running()), FilePage::Mapped);
+    assert_eq!(held(&asp), (5, 5), "a file's pages are its cache's");
+
+    drop(asp.unmap_at(va(PAGE * 32)));
+    drop(asp.unmap_at(va(PAGE * 40)));
+    assert_eq!(held(&asp), (5, 5), "unmapping an object or a file gives back none of the space's");
+    drop(asp.unmap_at(va(PAGE * 4)));
+    assert_eq!(held(&asp), (2, 5), "the eager mapping's three, its peak kept");
+    drop(asp.unmap_at(va(PAGE * 16)));
+    assert_eq!(held(&asp), (0, 5), "the faulted two");
+}
+
+/// **A refused `map_vma` gives back what it took**, its count with it: its peak is the data frames
+/// it had installed, and those are what its rollback freed. The first page also takes its page
+/// tables, which the space keeps, so five frames install two pages before the third is refused.
+#[test]
+fn a_refused_mapping_counts_down_what_it_rolled_back() {
+    init_global_heap();
+    let mut asp = AddressSpace::new().unwrap();
+    let freed = heap::frames_freed_by_this_thread();
+    fail_frames_after(Some(5));
+    let refused = asp.map_vma(anon_box(range(PAGE * 4, PAGE * 9), uprot()));
+    fail_frames_after(None);
+    assert!(matches!(refused, Err((_, MapError::OutOfMemory))));
+    let held = asp.held();
+    assert_eq!(held.now, 0, "everything installed was given back");
+    assert!(held.peak >= 1, "the refusal came after a page was installed");
+    assert_eq!(heap::frames_freed_by_this_thread() - freed, held.peak, "each installed page freed once");
+}

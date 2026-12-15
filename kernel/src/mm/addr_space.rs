@@ -117,6 +117,29 @@ struct Inner {
     vma_tree: VmaTree,
     /// Freed after the tree, as the fields drop, `Drop` having torn down the VMAs.
     tables: UserTables,
+    held: Held,
+}
+
+/// **The frames this space owns, and the most it has**: anonymous memory and loaded segments, a
+/// frame `map_owned` took. Counted here, where a page's backing is known, as `UserTables::unmap`
+/// gives back an object's and a file's pages too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// Pages held now.
+    pub now: usize,
+    /// The most pages held at once.
+    pub peak: usize,
+}
+
+impl Held {
+    fn gained(&mut self, pages: usize) {
+        self.now += pages;
+        self.peak = self.peak.max(self.now);
+    }
+
+    fn lost(&mut self, pages: usize) {
+        self.now = self.now.checked_sub(pages).expect("an address space gave back more pages than it held");
+    }
 }
 
 impl AddressSpace {
@@ -124,7 +147,8 @@ impl AddressSpace {
     /// the boot template, and an empty VMA tree. Panics before `KernelTables::adopt`.
     pub fn new() -> Result<Self, AllocError> {
         let tables = UserTables::new()?;
-        Ok(AddressSpace { inner: SpinLock::new(LockRank::KernelObject, Inner { vma_tree: VmaTree::new(), tables }) })
+        let inner = Inner { vma_tree: VmaTree::new(), tables, held: Held::default() };
+        Ok(AddressSpace { inner: SpinLock::new(LockRank::KernelObject, inner) })
     }
 
     /// **Copy `src` into the anonymous memory mapped from `at`**, as the loader writes an image;
@@ -173,6 +197,11 @@ impl AddressSpace {
         self.inner.lock().vma_tree.len()
     }
 
+    /// The frames this space owns now, and the most it has owned, in pages.
+    pub fn held(&self) -> Held {
+        self.inner.lock().held
+    }
+
     /// Install a VMA: allocate and zero a frame per page, install each PTE, then insert the VMA,
     /// all under the AS lock so tree and page tables never disagree. The box is returned on any
     /// rejection. `&mut`, as only a space no CPU has loaded may be filled this way: a failure
@@ -198,14 +227,17 @@ impl AddressSpace {
             let virt = VirtAddr::new(range.start().as_u64() + i * (PAGE_SIZE as u64));
 
             let Some(frame) = Frame::alloc_zeroed() else {
-                rollback_partial_map(&mut guard.tables, range.start(), installed);
+                rollback_partial_map(&mut guard, range.start(), installed);
                 return Err((boxed, MapError::OutOfMemory));
             };
 
             match guard.tables.map_owned(virt, frame, flags) {
-                Ok(()) => installed += 1,
+                Ok(()) => {
+                    installed += 1;
+                    guard.held.gained(1);
+                }
                 Err((_, ArchMapError::OutOfMemory)) => {
-                    rollback_partial_map(&mut guard.tables, range.start(), installed);
+                    rollback_partial_map(&mut guard, range.start(), installed);
                     return Err((boxed, MapError::OutOfMemory));
                 }
                 Err((_, ArchMapError::AlreadyMapped)) => {
@@ -223,7 +255,7 @@ impl AddressSpace {
         match guard.vma_tree.insert(boxed) {
             Ok(()) => Ok(()),
             Err(b) => {
-                rollback_partial_map(&mut guard.tables, range.start(), installed);
+                rollback_partial_map(&mut guard, range.start(), installed);
                 Err((b, MapError::Overlap))
             }
         }
@@ -306,7 +338,10 @@ impl AddressSpace {
                     return FaultIn::Oom;
                 };
                 match inner.tables.map_owned(page_base, frame, flags) {
-                    Ok(()) => crate::mm::record_demand_fault(),
+                    Ok(()) => {
+                        inner.held.gained(1);
+                        crate::mm::record_demand_fault();
+                    }
                     Err((_, ArchMapError::OutOfMemory)) => return FaultIn::Oom,
                     // Another CPU faulted on the same page and mapped it first, between this
                     // CPU's fault and the lock: the page is there, so the access can be retried.
@@ -566,6 +601,7 @@ impl AddressSpace {
                 // SAFETY: an anonymous page's frame, its PTE just cleared; freed after `Unmapped`'s shootdown.
                 let frame = unsafe { Frame::from_pte(phys) };
                 frames.try_push(frame).expect("within the spare capacity checked above");
+                guard.held.lost(1);
             }
         }
         Ok(Some(Unmapped { _frames: frames, vma: Some(boxed) }))
@@ -614,20 +650,26 @@ impl Drop for AddressSpace {
             let Some(boxed) = guard.vma_tree.remove_covering(leftmost_start) else {
                 break;
             };
-            free_vma_pages(&mut guard.tables, &boxed);
+            let freed = free_vma_pages(&mut guard.tables, &boxed);
+            guard.held.lost(freed);
         }
     }
 }
 
-/// Uninstall every PTE of a VMA's range and free each anonymous leaf frame.
-fn free_vma_pages(tables: &mut UserTables, vma: &Vma) {
+/// Uninstall every PTE of a VMA's range and free each anonymous leaf frame; how many it freed.
+fn free_vma_pages(tables: &mut UserTables, vma: &Vma) -> usize {
     let range = vma.range;
+    let mut freed = 0;
     for i in 0..range.pages() {
         let virt = VirtAddr::new(range.start().as_u64() + i * (PAGE_SIZE as u64));
         if let Ok(phys) = tables.unmap(virt) {
             match vma.backing {
-                // SAFETY: an anonymous page's frame, its PTE just cleared in a space no CPU has loaded.
-                Backing::Anonymous => drop(unsafe { Frame::from_pte(phys) }),
+                Backing::Anonymous => {
+                    // SAFETY: an anonymous page's frame, its PTE just cleared in a space no CPU has
+                    // loaded.
+                    drop(unsafe { Frame::from_pte(phys) });
+                    freed += 1;
+                }
                 // The `MemoryObject` owns the frames and frees them on its last-ref drop.
                 Backing::Object(_) => {}
                 // The file's page cache owns the frames, as an object owns its own.
@@ -635,6 +677,7 @@ fn free_vma_pages(tables: &mut UserTables, vma: &Vma) {
             }
         }
     }
+    freed
 }
 
 /// The range a VMA is boxed with before the lock; an "anywhere" one's is overwritten under it.
@@ -682,12 +725,13 @@ fn file_page(vma: &Vma, addr: VirtAddr) -> Option<(&Ref<FileObject>, usize)> {
 
 /// Roll back a partial `map_vma`: uninstall `installed` PTEs from `start`, freeing each frame, with
 /// no shootdown, as `map_vma` fills only a space no CPU has loaded.
-fn rollback_partial_map(tables: &mut UserTables, start: VirtAddr, installed: u64) {
+fn rollback_partial_map(inner: &mut Inner, start: VirtAddr, installed: u64) {
     for i in 0..installed {
         let virt = VirtAddr::new(start.as_u64() + i * (PAGE_SIZE as u64));
-        if let Ok(phys) = tables.unmap(virt) {
+        if let Ok(phys) = inner.tables.unmap(virt) {
             // SAFETY: the frame `map_vma` handed this PTE, now cleared in a space no CPU has loaded.
             drop(unsafe { Frame::from_pte(phys) });
+            inner.held.lost(1);
         }
     }
 }

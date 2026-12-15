@@ -197,6 +197,24 @@ pub(super) fn cpu_count_test(root: Root<'_>) -> bool {
     ok
 }
 
+/// **What memory the machine has, and boot-probe's own, at the end of its run**: `/proc/memory`
+/// and `/proc/self/status`, said for the gates' sizes to be weighed against, and judged by none.
+pub(super) fn memory_line(root: Root<'_>) {
+    let field = |path: &str, key: &[u8]| {
+        let file = lookup::<File, MapRead, _>(root, path, Rights::MAP_READ).ok()?;
+        let mut text = [0u8; 256];
+        file.map(4096).ok()?.read_into(0, &mut text).ok()?;
+        parse_field(&text, key)
+    };
+    let mib = |bytes: Option<u64>| bytes.unwrap_or(0) >> 20;
+    let kib = |bytes: Option<u64>| bytes.unwrap_or(0) >> 10;
+    let mut line = Line::new();
+    line.s(b"boot-probe: memory: ").u(mib(field("/proc/memory", b"total="))).s(b" MiB, ");
+    line.u(mib(field("/proc/memory", b"free="))).s(b" MiB free; boot-probe holds ");
+    line.u(kib(field("/proc/self/status", b"resident="))).s(b" KiB, at most ");
+    line.u(kib(field("/proc/self/status", b"peak="))).s(b" KiB").end();
+}
+
 /// The scheduler verdict gate, checked at the single PASS point: resolve `/proc/sched/stats`
 /// through the inherited namespace, map the snapshot, and require **at least two CPUs with
 /// nonzero `switches`**. Login proving alone must not PASS a boot whose SMP substrate has died,

@@ -435,9 +435,10 @@ server's job is to *produce the right handle* for `suffix`:
 - `/dev/entropy` → the CSPRNG's char `DeviceNode` (the caller then reads it with `sys_io_submit`).
 - `/proc/self/process` → the caller's own `Process` handle; `/proc/self/status` → a
   freshly-synthesized read-only `MemoryObject` snapshot; etc.
-- `/proc/cmdline`, `/proc/cpus` and `/proc/sched/stats` → snapshots of facts about the machine, the
-  same for every reader: the boot's command line, how many CPUs are online (one decimal line), and
-  the scheduler's counters. Sessions and applications hold `/proc/cpus` alone, which `libsession`
+- `/proc/cmdline`, `/proc/cpus`, `/proc/memory` and `/proc/sched/stats` → snapshots of facts about
+  the machine, the same for every reader: the boot's command line, how many CPUs are online (one
+  decimal line), the memory the kernel manages and how much is free (`total=` and `free=`, in
+  bytes), and the scheduler's counters. Sessions and applications hold `/proc/cpus` alone, which `libsession`
   binds as the snapshot it resolved from the root: a session and the applications it starts read the
   count of the session's build, though a CPU park for good later.
 - `/dev/registry` → a snapshot of the whole device table, `/dev/registry/<id>` → that
@@ -462,7 +463,7 @@ resources, derived from the calling syscall context:
 | `/proc/self/process` | the caller's own `Process` handle | **slice 3** |
 | `/proc/self/thread` | the calling `Thread` handle | **slice 3** |
 | `/proc/self/namespace` | the caller's root-namespace handle | **slice 3** |
-| `/proc/self/status` (numeric pid/tid) | a small readable snapshot | deferred |
+| `/proc/self/status` | a read-only snapshot: `pid=`, `tid=`, and the caller's own memory, `resident=` and `peak=`, in bytes | built |
 
 Each shipped leaf is its **own** `KernelServer` binding with **type-correct rights**
 (`process`/`thread` → `SIGNAL | TERMINATE` + generic band; `namespace` → `LOOKUP` +
@@ -471,10 +472,10 @@ carry disjoint principal rights and a lookup installs `requested ∩ binding.rig
 which must be valid for the resolved type. The binding is a dispatch id; the *answer*
 is the looking-up thread's own object, so one binding is shared by all callers.
 
-Numeric **pid/tid** retrieval (`/proc/self/status`) is **deferred** — pid/tid are
-attributes of the `Process`/`Thread` objects a caller now holds, so the eventual
-mechanism (a synthesized read-only `MemoryObject` snapshot vs. extending handle
-introspection) is itself an open choice; see `docs/rationale/deferred-decisions.md`.
+**`/proc/self/status`** is a synthesized read-only `MemoryObject` snapshot of lines a reader
+finds by key: the caller's `pid=` and `tid=`, then its own memory, the frames its anonymous
+mappings and loaded segments hold (`resident=`) and the most they have held (`peak=`), in bytes;
+the memory objects and files it maps are their owners'.
 
 This is **not** ambient authority, on two independent axes:
 
