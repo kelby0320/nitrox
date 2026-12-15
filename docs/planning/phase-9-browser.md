@@ -6,7 +6,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
 parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14; Part B detailed
-2026-12-15.**
+2026-12-15, built 2026-12-15.**
 
 ---
 
@@ -511,6 +511,29 @@ sub-parts in the order below. Where it departs from the phase's outline:
   [`handle-system.md`](../architecture/handle-system.md) (a watch ends with its handle),
   [`networking.md`](../architecture/networking.md) (netstack's loop, its count, the retries),
   and the deferral.
+
+**Built 2026-12-15**, each sub-part a commit, its host tests each held by a control that fails it
+(eleven in the kernel, four in `libnet`), the gate by six controls over five boots. Where it
+departs:
+- **A watch is named by its handle alone**: the handle table is one for the machine, and a
+  handle's generation makes it unique over time, so `Closed` grows by a word, with no pid beside it.
+- **The kernel's line is said at the next receive after the rule's first drop**: the rule runs
+  under `SCHED`, where a `kprintln` would take the serial lock under rank 1.
+- **The rule runs in CI's host tests too**, switched on by a test for its thread, so its place in
+  `enqueue`, after the edge, is held there and not only by a boot.
+- **`abi-sync-check` holds the notification kinds**, which no family held before `KIND_READY` was
+  written in both `libkern`s.
+- **libos's mock**: a sleep on no handles runs its clock to its deadline, as a word's wait does; a
+  server's lookups refused a given number of times; each watch kept, with no `Ready` of its own.
+- **80 posts give 64 `Ready`s behind a drop of 16 with the rule or without it**: the rule takes
+  five of the sixteen and the overflow eleven.
+- **boot-probe's absences were first shown beside a watch through another handle**, which moves a
+  watch a close left behind, so the control of that close passed. The object is now shown
+  signalled by a wait on its other handle, with nothing posted, before the live watch is made.
+- **netstack met a real overflow without the rule**, in its control's boot: its line came without
+  the kernel's, which is why the rule says one of its own.
+- **`kernel/src/sched`'s `unsafe` rises from 24 blocks to 25**: the wake loop's read of a watch's
+  queue through the pointer its `Ready` carries.
 
 ---
 

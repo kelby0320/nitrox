@@ -40951,3 +40951,21 @@ netstack's loop and `libnet`'s open. One PR, two sub-parts and a gate:
   outline cut the test image's queues to make drops; that would drop the `ChildExited` records
   `std` and `service-mgr` read, which handle no drop, so the test kernel drops every 16th `Ready`
   instead, logging its first, and `test-qemu` requires that line and netstack's saying it met one.
+
+## 2026-12-15 — Phase 9 Part B built: waits past the wait width
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part B*, on `phase-9/b-readiness`, a commit
+a sub-part:
+- **B.1, a watch**: `sys_handle_watch`, number 31, and `Ready` (`0x0402`), a watch in its object's
+  wait queue posted by the one wake loop, spent but not ended by its post, ended with its handle
+  through `Closed`; a handle's entry marks it watched, and a watch takes `SCHED`, then the table's
+  lock, so a close refuses it or ends it. An eviction counts as a drop; the test kernel drops every
+  16th `Ready`, saying the first. A watch is named by its `RawHandle` alone, the table being one for
+  the machine. `abi-sync-check` gains the notification kinds.
+- **B.2, netstack on its queue**: 13 fixed handles and its queue in one wait, 128 sockets each
+  watched with a slot and a generation, a drop marking all; `libnet`'s open retries the kernel's
+  refusal of its lookup until its deadline, and a name's lookup for 12 s.
+- **The gate**: `std-net` opens 100 connections at once; boot-probe watches 80 channels past its
+  queue's 64, a closed and a sent handle, and a timer; `test-qemu` requires the kernel's line and
+  netstack's. Six controls over five boots: one first missed, as a watch through another handle
+  moved the watch a close had left, and the check now shows the object signalled by a wait.
