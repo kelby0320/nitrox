@@ -40973,3 +40973,33 @@ a sub-part:
   queue's 64, a closed and a sent handle, and a timer; `test-qemu` requires the kernel's line and
   netstack's. Six controls over five boots: one first missed, as a watch through another handle
   moved the watch a close had left, and the check now shows the object signalled by a wait.
+
+## 2026-12-15 — Phase 9 Part C detailed: a window for a `std` program
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part C*, on `main` at #511's merge
+(`6083863b`), read from `libkern`'s `mem`, our `std`'s start and `os` module, `libos`'s handles,
+`libsurface`'s and `libui`'s windows, the ports' build, the image's packages and the test image's
+gates. One PR, two sub-parts and a gate:
+
+- **C.1, native crates beside `std`**:
+  - **`libkern`'s `beside-std` feature leaves out its `mem*`**, which `std`'s copy provides. A
+    feature that removes, against Cargo's convention, because features unify: `libui` and
+    `libsurface` take `libkern` with its defaults, so one that native programs turned on could not
+    be left off a port's copy. Only a port may name it, and a host test fails any manifest under
+    `userspace/` that does: a native program without them links `compiler_builtins`' misplaced
+    weak ones and fails at its first copy, not at its link.
+  - **`std::os::nitrox::namespace::root()`** gives the namespace's raw handle, which `std` holds for
+    the program's life. A port borrows it as a `libos` `Ref`, never a `Handle`. It is the only
+    handle `std` gives, as a window, a font and every service are reached through it.
+  - **The two copies' statics are checked**: `libos`'s count for `block_on` is each copy's own, and
+    the window's crates hold none. The runtime and the heap stay `std`'s.
+  - `ports::CRATES` gains `libdraw`'s five crates at `userspace/Cargo.lock`'s versions, and leaves
+    out our own.
+- **C.2, a port on the desktop**: each launcher entry is staged in the package that ships its
+  program, as the profile server already merges every package's `applications/`. `std-window`, a
+  test port, opens a `libui` window through `std`'s namespace: a swatch a click turns green and a
+  key blue, and a close button that ends it.
+- **The gate is `check-terminal`'s**: `std-window` is run from the shell, as a person runs a port,
+  and the swatch is sampled from a screendump at each step. `check-input`'s windows are services
+  whose order and focus its phases depend on. No gate logs in to a test image, so the launcher
+  entry is held by a host test, and `nxweb`'s, in Part E, is the first a gate lists.
