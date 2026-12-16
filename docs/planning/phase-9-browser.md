@@ -6,7 +6,8 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
 parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14; Part B detailed
-2026-12-15, built 2026-12-15; Part C detailed 2026-12-15, built 2026-12-15.**
+2026-12-15, built 2026-12-15; Part C detailed 2026-12-15, built 2026-12-15; Part D detailed
+2026-12-16.**
 
 ---
 
@@ -25,9 +26,10 @@ that claim gets tested.
 ### The calls (2026-12-14, the maintainer's)
 
 1. **The engine is Blitz**, DioxusLabs' HTML and CSS engine, at 0.3.0-beta.6 (2026-11-27), dual
-   MIT and Apache-2.0. It parses with `html5ever`, styles with **Stylo**, the style engine Firefox
-   and Servo run, lays out with **Taffy** (block, flex, grid) and **Parley** (text), and paints on
-   the CPU with **`vello_cpu`**. It is the strategy of 2026-07-20 kept, pure-Rust crates in place
+   MIT and Apache-2.0; beta.7 since Part D's detail, the maintainer's call of 2026-12-16. It
+   parses with `html5ever`, styles with **Stylo**, the style engine Firefox and Servo run, lays out
+   with **Taffy** (block, flex, grid) and **Parley** (text), and paints on the CPU with
+   **`vello_cpu`**. It is the strategy of 2026-07-20 kept, pure-Rust crates in place
    of a port of Servo, with its line moved up: that plan reused `html5ever`, `cssparser` and
    `selectors` and wrote the cascade, layout, text and painting itself, which is most of an
    engine. Blitz builds on those same three.
@@ -723,31 +725,224 @@ it. Where it departs:
 
 ## Part D — Blitz on Nitrox
 
-The engine, built for the target and run there. `ports/`, `third_party/`, the fonts.
+The engine, built for the target and run there. `ports/`, `third_party/`, the fonts, xtask.
+
+**Detailed 2026-12-16**, on `main` at #513's merge (`dcb74294`). It was read from:
+- Blitz 0.3.0-beta.6's source, and beta.7's manifests as crates.io publishes them;
+- `anyrender_vello_cpu`, `vello_cpu` and `fearless_simd`;
+- Stylo's thread handles, and `compiler_builtins`' maths;
+- the ports' build, and the image's fonts, licences and live root;
+- `test-qemu`, and CI's caches;
+- the spike of 2026-12-14, run on the guest for the first time.
+
+One PR, its sub-parts in the order below. Where it departs from the phase's outline:
+- **Blitz 0.3.0-beta.7, not beta.6**, the maintainer's call (2026-12-16): beta.7 was published on
+  2026-12-09. It takes:
+  - Stylo 0.25, Parley 0.14, and `anyrender` 0.16 with `anyrender_vello_cpu` 0.20 and `vello_cpu`
+    0.5;
+  - Rust 1.96, which our nightly, 1.99, passes.
+
+  The measurements below are beta.6's. **The build runs the spike on beta.7 first**, fetching its
+  crates, and states what moved before anything is committed.
+- **The render is pinned to AVX2 by a patch of ours to `anyrender_vello_cpu`**, which is vendored.
+  Neither 0.19 nor 0.20 lets a caller choose `vello_cpu`'s SIMD level, which it detects when it
+  runs. Our kernel enables x87, SSE and AVX in `XCR0` (`arch/x86_64/fpu.rs`), not AVX-512, so a
+  gate's host with AVX-512 and its guest would otherwise pick different levels.
+- **The peak is the process's own**: `/proc/self/status`'s `peak=`, which Part A built, not
+  `/proc/memory`'s low-water mark. The process's peak is what the render costs; the machine's moves
+  with everything else running.
+- **Fourteen crates are MPL-2.0**, which the dependency bar did not name. They are accepted by name,
+  each with a note beside its licence saying where its source is (the maintainer's call,
+  2026-12-16).
+- **The test live image gets a ceiling of its own, 128 MiB** (the maintainer's call, 2026-12-16).
+  D's port, fonts and licences bring its root to the release ceiling of 64 MiB, and E's `nxweb`
+  would pass it. Only QEMU's firmware reads the test stick. The release stick keeps 64 MiB: its
+  root reaches about 55 MiB with E's `nxweb`.
+
+### What the detail pass measured (2026-12-16)
+
+The spike was rebuilt with today's toolchain at `release-small` and run in `test-qemu`, from a
+boot-probe step kept in the scratchpad, not the repository:
+- **It renders on Nitrox**:
+  - it exits with 0;
+  - parse takes under 1 ms, style and layout 1 ms, and paint 14 ms (6 ms on the Linux host);
+  - its peak is 21.6 MB, and 19.2 MB is resident at its end.
+- **Its pixels are Linux's, byte for byte, at the same level**: AVX2 on both. The FNV-1a hash of the
+  1024×768 buffer:
+  - `d2ebce8aabcd9fe3` on both for the spike's page;
+  - `4c3b1f4c125b7d39` on both once the page gained a rotation, a skew, `color-mix`, and linear,
+    radial and conic gradients in Oklab and OKLCH. Each of these is drawn.
+
+  On Nitrox, `sinf`, `powf` and their kin come from `compiler_builtins`' port of `libm`, where
+  Linux takes glibc's; these pages met no difference.
+- **Blitz styles on the calling thread by default** (`StyleThreading::Sequential`), so Stylo's pool
+  is never started.
+- **The census of beta.6's 213 crates** for the target, beside the spike's own:
+  - **By licence**: 154 MIT or Apache-2.0, or a choice of the two; 22 Unicode-3.0, ICU4X's; 14
+    MPL-2.0; the other 23 BSD, Zlib, 0BSD or Unlicense, alone or offered beside MIT and Apache-2.0.
+  - **24 have a build script**, each generating Rust: Stylo's properties, ICU's data, `libm`'s
+    configuration and the like. None compiles C.
+  - **18 publish no licence file**.
 
 ### D.1 The crates
 
-- **Blitz's published crates from crates.io, pinned with `=`**: `blitz-dom`, `blitz-html`,
-  `blitz-paint`, `blitz-traits`, `anyrender` and `anyrender_vello_cpu`, as Blitz pins them.
-- **Stylo vendored in `third_party/stylo`** with its Nitrox arm, listed in its own patch list, as
-  getrandom's are. Upstream's rule for Taffy, Parley, anyrender and Stylo is fixes there, not in
-  Blitz; ours stay ours, as Phase 7 and 8 kept theirs.
-- **Its features**: floats on, which real pages need and Blitz leaves off; SVG and WOFF on; system
-  fonts, accessibility and ICU case mapping off.
-- **About 214 crates' licences** in `assets/licenses`, and `ports::CRATES`, by a script.
+- **Blitz's published crates, pinned with `=0.3.0-beta.7`**: `blitz-dom`, `blitz-html`,
+  `blitz-paint` and `blitz-traits`. With them, at the versions beta.7 takes:
+  - `anyrender` and `anyrender_vello_cpu`;
+  - `parley`, for the `FontContext` a port builds;
+  - `peniko`;
+  - `fearless_simd`, for the level.
+- **Their features**:
+  - `blitz-dom` without its defaults, with `svg`, `woff` and `floats`. Real pages need floats, which
+    Blitz leaves off.
+  - `blitz-paint` without its defaults, with `svg`.
+  - Off:
+    - `system-fonts`: Parley's `fontique` finds none here, and a port hands it its own;
+    - `accessibility`, and `custom-widget`, which needs it;
+    - `text-transform-icu`, leaving `std`'s case mapping;
+    - `file-input`, `complex-scripts`, `writing-mode` and `parallel-construct`;
+    - `scrollbars`, which is E's question.
+- **Stylo 0.25, vendored in `third_party/stylo`** as crates.io published it, with one change in its
+  patch list:
+  - **The change**: in `global_style_data.rs`, a target that is not Unix, Windows or wasm32 takes
+    wasm32's `DummyThreadHandle`, a handle that joins nothing.
+  - Its four `cfg` arms are 0.24's, which the spike patched; docs.rs's source of 0.25.0 has them
+    unchanged.
+  - The only thread it would join is in Stylo's pool, which sequential styling never starts.
+  - Stylo 0.24 is 323 files and 5.9 MB.
+- **`anyrender_vello_cpu` 0.20, vendored in `third_party/anyrender_vello_cpu`**, with one change:
+  - `VelloCpuImageRenderer::with_settings(width, height, settings)`, which hands
+    `vello_cpu::RenderSettings` to its `RenderContext`;
+  - `resize` keeps those settings.
+
+  0.19 is 1,436 lines; the change is about twenty.
+- **Both are named in `ports/Cargo.toml`'s `[patch.crates-io]`**, as `getrandom` and `ureq` are.
+  Upstream's rule for Stylo and `anyrender` is that fixes go there; ours stay ours, as Phase 7's and
+  8's did.
+- **The MPL-2.0 crates, by name**:
+  - Stylo's six: `stylo`, `stylo_atoms`, `stylo_derive`, `stylo_dom`, `stylo_static_prefs` and
+    `stylo_traits`;
+  - `cssparser`, `cssparser-macros` and `selectors`;
+  - `app_units`, `dtoa-short`, `to_shmem`, `to_shmem_derive` and `uluru`.
+
+  `stylo_taffy` offers MPL-2.0 or MIT or Apache-2.0, and we take MIT.
+  - **`userspace/CLAUDE.md`'s licence line names them**, and Unicode-3.0, which is permissive.
+  - **Each one's directory in `assets/licenses` holds a `SOURCE` note**, which ships at
+    `/system/licenses` beside its text, as MPL-2.0's §3.2 asks of a binary. It names either:
+    - its crates.io page at its version; or
+    - for `stylo`, `third_party/stylo` in this repository, with its patch.
+  - **A host test holds it**: it fails a licence text naming the Mozilla Public License in any
+    other crate's directory, and one of the fourteen's without its note. A further MPL crate is a
+    new decision.
+- **The licence texts**:
+  - **`cargo xtask licences`**, new, copies each crate's `LICENSE*`, `COPYING*` and `NOTICE*` from
+    Cargo's registry into `assets/licenses/<crate>/`. It covers each crate `shipped_crates` names
+    that has no directory there, and lists those that publish no licence file. The check stays
+    `dependency_licences`'s. A bump re-runs the command.
+  - **The 18 that publish none** take their texts from their repositories at the published version,
+    as each one's `repository` names:
+    - Stylo's six;
+    - `taffy`;
+    - `anyrender`, `anyrender_svg` and `anyrender_vello_cpu`;
+    - `selectors`, `app_units`, `to_shmem` and `to_shmem_derive`;
+    - `wuff`, `void`, `debug_timer` and `image_filters_types`.
+  - Beta.6's crates hold 339 files, 1.7 MB.
+  - **They ship in every image from D**: `shipped_crates` takes `ports::CRATES` whole, test ports'
+    crates among them. E's `nxweb` ships them in the release, and holding them back a part would
+    need a second list.
+- **`ports::CRATES` gains them**, about 240 entries, and moves to a file of its own,
+  `tools/xtask/src/ports/crates.rs`. `ports/Cargo.lock` gains about 215 packages; `userspace/`'s
+  lock is untouched.
+- **`blitz-render` is in `SMALL`**, built at `release-small` (10 MB at beta.6, under spawn's 16
+  MiB). It is built by `cargo xtask ports` alone, where test ports are, never by `cmd_shipped`.
 
 ### D.2 Fonts
 
-- **The collection is read from `/system/fonts` at start**, not compiled in.
-- **DejaVu Serif, its bold, and the Sans and Mono obliques join the fonts**, under DejaVu's
-  licence already shipped, so `serif` and italic are drawn as faces, not synthesised.
+- **Four faces join `assets/fonts`**: DejaVu Serif, Serif Bold, Sans Oblique and Sans Mono
+  Oblique.
+  - They are 1,628,424 bytes, from DejaVu 2.37 as Ubuntu's `fonts-dejavu` packages it.
+  - That package is where the three already there came from: `DejaVuSans.ttf` is the same file,
+    byte for byte. Nothing is fetched.
+  - `LICENSE-DejaVu.txt` covers them.
+- **`/system/fonts` stages every `.ttf` in `assets/fonts`**, not the theme's faces alone, so the
+  faces a page may use are by construction the ones the host renders with. The theme names two of
+  them, as before. Terminus's `.psf` is the console's and stays out.
+- **A port reads the collection at start**, not compiled in:
+  - it registers each `.ttf` in the directory it is given, **in name order**, with `fontique`'s
+    `Collection::register_fonts`, system fonts off;
+  - `fontique` groups faces by family name, so DejaVu Sans gains its oblique.
+- **The generic families map by family name**:
+  - `serif` is DejaVu Serif;
+  - `monospace` is DejaVu Sans Mono;
+  - `sans-serif`, `system-ui` and the rest are DejaVu Sans.
+
+  Bold oblique, serif italic and bold mono stay synthesised.
 
 ### D.3 A page rendered in a gate
 
-- **`blitz-render`, a test port, renders a fixed page to a picture** in `test-qemu`, and the host
-  compares it with the same code's render on Linux: the engine is deterministic, and the pass
-  pins its SIMD level so the two agree.
-- Its time and peak memory are printed, the peak from `/proc/memory`'s low-water mark.
+- **`blitz-render`, a test port**: `blitz-render [--simd avx2] FONTS PAGE OUT`.
+  - **Its arguments**:
+    - `PAGE` is a file, or `-` for its own page, compiled in;
+    - `OUT` is a PPM to write, or `-` for none;
+    - `--simd avx2` narrows the detected level to AVX2 (`Level::as_avx2`), and is refused where the
+      CPU has no AVX2; without it, the detected level is used.
+  - **It renders** a viewport of 1024×768 at scale 1 in the light scheme, on white: the document is
+    parsed, resolved, and painted by `blitz-paint` into `anyrender_vello_cpu`'s buffer, its
+    renderer made `with_settings` at the level.
+  - **It prints three lines on stdout**:
+    - `blitz-render: pixels <hash>`: FNV-1a over the buffer;
+    - `blitz-render: bands <hash per 64 rows>`, so a difference says where it is;
+    - `blitz-render: took parse <ms>, style and layout <ms>, paint <ms>; peak <bytes>; simd
+      <level>`. The peak comes from `/proc/self/status` where there is one.
+- **Its page** has:
+  - blocks and inline text in serif, sans and mono, bold and italic;
+  - a float, a flex row, a grid and a table;
+  - borders, rounded corners and shadows;
+  - linear, radial and conic gradients in Oklab and OKLCH;
+  - a rotation, a skew and opacity;
+  - an inline SVG, and `color-mix`.
+
+  That is the spike's page and its additions, with the float and the SVG.
+- **In `test-qemu`, boot-probe runs it** as a stage: `/bin/blitz-render --simd avx2 /system/fonts -
+  -`. It requires an exit with 0 and the three lines, which it prints; its own verdict is that the
+  page rendered.
+- **xtask compares**:
+  - before the boot, it builds `blitz-render` for the host, at the same profile with our toolchain,
+    and runs it on `assets/fonts`;
+  - after the boot, the guest's `pixels` line must be the host's. On a mismatch, it names the bands
+    that differ.
+- **The time and the peak are printed, not held**: E sizes from them.
+- **CI**:
+  - `ports/target` joins both caches. Their keys already hash `ports/`'s lock and manifests.
+  - The harness group saves its host build of `blitz-render` under a key of its own.
+  - The build measures what Blitz adds to `cargo xtask ports` on CI's four cores: here, the spike
+    took 3 minutes for the target and 3 for the host, at 16 threads.
+- **xtask's host tests**:
+  - a licence text naming the Mozilla Public License only in the fourteen's directories, each with
+    its `SOURCE`;
+  - `/system/fonts` staging every face in `assets/fonts`;
+  - `blitz-render`'s bands line parsed, and a differing band named.
+- **Controls**, each failing a line:
+  - the guest's buffer with one pixel changed: the hash, and the one band;
+  - a face left out of `/system/fonts`: the hash;
+  - Stylo's arm removed: the port's build;
+  - `blitz-render` exiting with 1: boot-probe's verdict;
+  - an MPL text in another crate's directory, or a `SOURCE` note missing: the host test.
+- **And a measurement**: the guest at SSE4.2 against the host at AVX2, which says whether the pin
+  carries weight on this page.
+
+### What changes in the docs
+
+- [`toolchain.md`](../architecture/toolchain.md): a section on the engine:
+  - its crates, features and two patches;
+  - the level pin;
+  - how a port reads its fonts.
+- [`theme-toml-schema.md`](../spec/theme-toml-schema.md): `/system/fonts` holds every face the
+  build ships, two of which the theme names.
+- [`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md): `test-qemu`'s paragraph
+  gains the page, rendered and compared.
+- `userspace/CLAUDE.md`: the licence line.
+- `third_party/stylo/PATCHES.md` and `third_party/anyrender_vello_cpu/PATCHES.md`.
 
 ---
 
