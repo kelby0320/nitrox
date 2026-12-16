@@ -40985,16 +40985,19 @@ gates. One PR, two sub-parts and a gate:
   - **`libkern`'s `beside-std` feature leaves out its `mem*`**, which `std`'s copy provides. A
     feature that removes, against Cargo's convention, because features unify: `libui` and
     `libsurface` take `libkern` with its defaults, so one that native programs turned on could not
-    be left off a port's copy. Only a port may name it, and a host test fails any manifest under
-    `userspace/` that does: a native program without them links `compiler_builtins`' misplaced
-    weak ones and fails at its first copy, not at its link.
+    be left off a port's copy. Only a port may name it, and every port that reaches `libkern`
+    must, as the ports' workspace unifies features across its members. A host test reads each
+    dependency on `libkern` to hold both: a native program without them links
+    `compiler_builtins`' misplaced weak ones and fails at its first copy, not at its link. CI
+    lints `libkern` without it too, as `--all-features` compiles `mem.rs` out.
   - **`std::os::nitrox::namespace::root()`** gives the namespace's raw handle, which `std` holds for
     the program's life. A port borrows it as a `libos` `Ref`, never a `Handle`. It is the only
     handle `std` gives, as a window, a font and every service are reached through it.
-  - **The two copies' statics are checked**: `libos`'s count for `block_on` is each copy's own, and
-    the window's crates hold none. The runtime and the heap stay `std`'s.
-  - `ports::CRATES` gains `libdraw`'s five crates at `userspace/Cargo.lock`'s versions, and leaves
-    out our own.
+  - **The two copies' statics are checked**, and held by a host test: `libos`'s count for
+    `block_on` is each copy's own, and the window's crates hold none. The runtime and the heap stay
+    `std`'s.
+  - `ports::CRATES` gains `libdraw`'s eight crates at `userspace/Cargo.lock`'s versions, pinned in
+    `ports/Cargo.lock`, and leaves out ours from `userspace/` while keeping `third_party/`'s.
 - **C.2, a port on the desktop**: each launcher entry is staged in the package that ships its
   program, as the profile server already merges every package's `applications/`. `std-window`, a
   test port, opens a `libui` window through `std`'s namespace: a swatch a click turns green and a

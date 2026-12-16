@@ -576,10 +576,18 @@ its sub-parts in the order below. Where it departs from the phase's outline:
   `libkern` dependency, and Cargo's unification turns it on for every crate in the port's build that
   reaches `libkern`.
   - **No native crate may name it**: a program built without `libkern`'s `mem*` links
-    `compiler_builtins`' weak ones, which this target misplaced (decision log, 2026-06-22), and
-    would fail at its first copy, not at its link. A host test in xtask fails any manifest under
-    `userspace/` that names it.
+    `compiler_builtins`' weak ones, which this target misplaces (`libkern/src/mem.rs`; decision log,
+    2026-06-23, Phase 2 slice 4's Part 3), and would fail at its first copy, not at its link.
+  - **Every port that reaches `libkern` must name it**, not one alone: `cargo xtask ports` builds
+    the workspace whole, and Cargo unifies features across its members, so one port naming it
+    would cover another's omission.
+  - **A host test in xtask holds both**, reading each manifest's dependency entries on `libkern`:
+    one under `userspace/` naming `beside-std` fails it, and so does a port reaching `libkern`
+    without naming it. `libkern`'s own `[features]`, which defines it, is not a dependency entry.
   - Without it a port fails its link, on the four symbols defined twice, as the spike found.
+  - **CI lints `libkern` without it too**: its userspace clippy runs with `--all-features`, which
+    compiles out `mem.rs`, the four functions every native program links. A run of `libkern` with
+    no features joins it, as the kernel has one for its own code a feature compiles out.
 - **`std::os::nitrox::namespace::root()`**, in a new file of our `std` beside `random`, marked
   stable as `random` is: the raw handle of the namespace the program resolves names in, held by
   `std` for the program's life (`pal/nitrox/start.rs`'s `ROOT`), or `None` if it was handed none.
@@ -588,6 +596,9 @@ its sub-parts in the order below. Where it departs from the phase's outline:
     `unsafe { Ref::<Namespace, NsReadOnly>::from_raw(RawHandle(raw), Rights::LOOKUP) }`. The
     `unsafe` is the port's, and its argument is `std`'s documented promise that the handle stays
     open. Never a `Handle`, which would close it on drop.
+  - **`None` reaches no spawned port**: a spawn given no namespace hands the child its parent's
+    root (`libos::Spawn::namespace`). The window opening through it holds the `Some` and its
+    `LOOKUP`, as a root without that right fails the first lookup.
 - **Two copies of `libkern` and `libos` in one program**: `std`'s, in the toolchain's library, and
   the port's, from `userspace/` by path.
   - **Their types are distinct**: a handle passes between them only as a raw value, as above.
@@ -596,16 +607,28 @@ its sub-parts in the order below. Where it departs from the phase's outline:
       own, read only by its own `block_on`, so neither sees the other's.
     - `libkern`'s `CLOSED`, which is test-only.
     - `librsproto`, `libdraw`, `libinput`, `libsurface` and `libui` hold none.
+    - **A host test holds it**: it reads the seven crates' sources and fails a non-test `static`
+      holding state, an atomic, a cell, a lock or a `static mut`, past `libos`'s `UNWATCHED`.
   - **The runtime stays `std`'s**: its thread owns the notification queue, and the heap is `std`'s.
     The port's crates reach `libheap`'s `LazyHeap` in `std`'s copy through `alloc`, as the global
     allocator.
 - **What a port's build gains**:
   - `libkern`, `libos`, `librsproto`, `libdraw`, `libinput`, `libsurface` and `libui`, by path.
-  - `libdraw`'s crates, at the versions `userspace/Cargo.lock` holds: `ab_glyph` 0.2.32,
-    `ab_glyph_rasterizer` 0.1.10, `owned_ttf_parser` 0.25.1, `ttf-parser` 0.25.1 and `libm` 0.2.16,
-    whose licences `assets/licenses` already carries.
-  - `ports::CRATES` gains those five. Its check leaves out our own crates, path dependencies with no
-    licence to carry, which today it would count as linked from outside the workspace.
+  - `libdraw`'s eight crates, at the versions `userspace/Cargo.lock` holds, whose licences
+    `assets/licenses` already carries:
+    - `ab_glyph` 0.2.32, `ab_glyph_rasterizer` 0.1.10, `owned_ttf_parser` 0.25.1, `ttf-parser`
+      0.25.1 and `libm` 0.2.16;
+    - `miniz_oxide` 0.9.1 and `adler2` 2.0.1, its inflate;
+    - `core_maths` 0.1.1, `ttf-parser`'s floats without `std`.
+  - **`ports/Cargo.lock` gains them, pinned by `cargo update --precise`** to userspace's versions,
+    as a fresh resolve takes the newest published (`ab_glyph` 0.2.33, `owned_ttf_parser` 0.25.3).
+    Userspace's lock is untouched.
+  - **The two copies' names stay apart**: Cargo passes the port's as `--extern`s by path, which
+    rustc takes over the sysroot's, where `std`'s are, as the spike built.
+  - `ports::CRATES` gains those eight. **Its check leaves out the crates from `userspace/`**, by their
+    manifest's path, which today it would count as linked from outside the workspace. It keeps
+    `third_party/`'s, `getrandom` and `ureq`, which are path sources too but whose licences ship
+    (`shipped_crates`). A host test of the filter runs over a tree that holds both.
 - **The rules change with it**: `userspace/CLAUDE.md`'s *What `std` stands on* gains how a port
   takes our crates, and `libkern/CLAUDE.md` gains the feature and who may name it.
 
@@ -613,9 +636,15 @@ its sub-parts in the order below. Where it departs from the phase's outline:
 
 - **Each launcher entry is staged in the package that ships its program**, not in the coreutils
   package alone (`rootfs.rs`).
-  - `GRAPHICAL_APPLICATIONS` stays the one list. Each entry goes to whichever package's programs
-    hold its `exec`, and the build fails an entry no package ships, as it fails one the coreutils
-    package lacks today.
+  - `GRAPHICAL_APPLICATIONS` stays the one list. **It is checked against every package the build
+    defines, in every mode**: system, coreutils, ripgrep, fetch and test. An entry no package ships
+    fails every build, as one the coreutils package lacks does today, so dropping `nxedit` from the
+    release still fails it.
+  - **Each entry is staged into its package if this mode stages that package**, so a release build
+    skips `std-window`'s along with the test package.
+  - **The rule moves out of `rootfs.rs`'s inline loop** into two functions, which the build and its
+    host test both call: the entries a package carries, given its programs, and an entry no
+    package ships.
   - `package_bytes` already hashes each package's entries, by its programs, so a package's store
     path moves with them.
   - The release root keeps its three entries in the coreutils package. The test package's entry is
@@ -635,16 +664,25 @@ its sub-parts in the order below. Where it departs from the phase's outline:
 ### The gate
 
 - **`check-terminal`, at its end, runs `std-window` from the shell**:
-  - It reads the program's rectangles, takes a screendump, and samples the swatch's centre: grey,
-    the window drawn.
+  - It takes a screendump before the launch and keeps it.
+  - It reads the program's rectangles. In the kept screendump, the swatch's centre must be none of
+    the swatch's three colours: grey `0x808080`, green `0x00A000` and blue `0x0000C0`. The test
+    desktop's teal is `0x13525D`, and the terminal's colours are its theme's. So a window that never
+    drew, or a sample at the wrong place, cannot pass.
+  - It samples the swatch's centre: grey, the window drawn.
   - It clicks the button: `clicked`, and the swatch green.
   - It types `k`: the key's line, and the swatch blue.
-  - It clicks the close button: `closed`, the shell's prompt again, and the swatch's pixel no
-    longer the window's.
+  - It clicks the close button: `closed`, the shell's prompt again, and the swatch's pixel none of
+    the three.
+  - **Each sample polls screendumps** until its colour comes, or 10 s pass, as `check-display`'s
+    `settle_and_capture` does. The program prints as it handles an event, before its frame is
+    composited, and a closed window leaves the screen on the compositor's turn.
 - **xtask's host tests**:
   - A package's entries are those whose programs it ships: a port's is staged in its own package,
     and an entry no package ships fails the build.
-  - No manifest under `userspace/` names `beside-std`.
+  - A dependency on `libkern` under `userspace/` names no `beside-std`, and every port's does.
+  - The seven crates hold no state in statics past `UNWATCHED`.
+  - The licence check's filter leaves out `userspace/`'s crates and keeps `third_party/`'s.
 - **Controls**, each failing a line:
   - `beside-std` dropped from `std-window`'s manifest: the port's link fails, on duplicate `mem*`;
   - the window never committed: the grey sample;
@@ -652,7 +690,10 @@ its sub-parts in the order below. Where it departs from the phase's outline:
   - the key not routed: its line;
   - the close button doing nothing: `closed`;
   - the entries staged in the coreutils package alone: the host test;
-  - a native crate naming `beside-std`: the host test.
+  - a native crate naming `beside-std`, or `std-window` not naming it: the host test;
+  - an atomic `static` added to `libui`: the statics' host test;
+  - the filter by path source alone, dropping `ureq`: its host test;
+  - an `unsafe` with no `SAFETY` comment in `mem.rs`: the new clippy run.
 
 ### What changes in the docs
 
