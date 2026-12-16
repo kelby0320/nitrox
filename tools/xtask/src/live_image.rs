@@ -46,11 +46,14 @@ fn assemble_live_image(bootx64: &Path, kernel: &Path, initramfs: &Path, out: &Pa
     let staged = tree_bytes(&staging)?;
     let part_mib = staged.div_ceil(MIB) + LIVE_ROOT_SLACK_MIB;
     let root_img_mib = part_mib + 2; // a MiB before the partition, room for the backup GPT after
-    if root_img_mib > LIVE_ROOT_MAX_MIB {
+    let (ceiling, named) = match mode.stages_test_data() {
+        true => (LIVE_TEST_ROOT_MAX_MIB, "LIVE_TEST_ROOT_MAX_MIB"),
+        false => (LIVE_ROOT_MAX_MIB, "LIVE_ROOT_MAX_MIB"),
+    };
+    if root_img_mib > ceiling {
         return Err(format!(
-            "root.img would be {root_img_mib} MiB, over the {LIVE_ROOT_MAX_MIB} MiB ceiling — the \
-             root stages {staged} bytes. The firmware reads all of it off a USB stick before the \
-             kernel runs; see LIVE_ROOT_MAX_MIB before raising it."
+            "root.img would be {root_img_mib} MiB, over the {ceiling} MiB ceiling — the root stages \
+             {staged} bytes. See {named} before raising it."
         )
         .into());
     }
@@ -227,13 +230,35 @@ pub(crate) fn live_limine_conf(base: &str) -> R<String> {
     Ok(format!("{}\n\n{report_entry}\n\n{install_entry}\n", with_timeout.trim_end()))
 }
 
-/// Total bytes of the regular files under `dir`.
+/// **What the tree at `dir` takes on ext4's 4 KiB blocks**: each file rounded up to whole blocks,
+/// and a block for each directory. A byte count runs short by most of a block a file, which a root
+/// of many small licence texts outgrew.
 fn tree_bytes(dir: &Path) -> R<u64> {
-    let mut total = 0;
+    const BLOCK: u64 = 4096;
+    let mut total = BLOCK;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let meta = entry.metadata()?;
-        total += if meta.is_dir() { tree_bytes(&entry.path())? } else { meta.len() };
+        total += if meta.is_dir() { tree_bytes(&entry.path())? } else { meta.len().div_ceil(BLOCK) * BLOCK };
     }
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A tree is counted in whole blocks**: a one-byte file and an empty directory beside it take a
+    /// block each, and the directory holding them a third.
+    #[test]
+    fn a_tree_is_counted_in_whole_blocks() {
+        let dir = std::env::temp_dir().join(format!("xtask-tree-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("empty")).unwrap();
+        fs::write(dir.join("one"), b"1").unwrap();
+        assert_eq!(tree_bytes(&dir).unwrap(), 3 * 4096);
+        fs::write(dir.join("two"), vec![0u8; 4097]).unwrap();
+        assert_eq!(tree_bytes(&dir).unwrap(), 5 * 4096, "4,097 bytes take two blocks");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

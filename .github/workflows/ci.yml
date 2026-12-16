@@ -45,6 +45,7 @@ jobs:
             kernel/target
             tools/target
             userspace/target
+            ports/target
             tools/build-cache/ripgrep
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'kernel/.cargo/config.toml', 'rust-toolchain.toml', 'userspace/rust-toolchain.toml', 'userspace/x86_64-unknown-nitrox.json') }}
           restore-keys: |
@@ -277,6 +278,7 @@ jobs:
             kernel/target
             tools/target
             userspace/target
+            ports/target
             tools/build-cache/ripgrep
             tools/build-cache/limine
           key: ${{ runner.os }}-cargo-integration-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'kernel/.cargo/config.toml', 'rust-toolchain.toml', 'userspace/rust-toolchain.toml', 'userspace/x86_64-unknown-nitrox.json') }}
@@ -309,6 +311,16 @@ jobs:
       # unit tests structurally cannot — every regression found during coreutils
       # Milestone 1 was caught here, and none of them would have failed the jobs
       # above. See docs/conventions/qemu-integration-tests.md.
+      # **`test-qemu` renders `blitz-render`'s page on the host too**, Blitz built for Linux, which no
+      # other group builds and so the integration cache does not hold: its own, keyed on what the
+      # build reads.
+      - name: Cache the host's blitz-render
+        if: matrix.group == 'harness'
+        uses: actions/cache@v4
+        with:
+          path: ports/target/release-small
+          key: ${{ runner.os }}-blitz-host-${{ hashFiles('ports/Cargo.lock', 'ports/**/Cargo.toml', 'userspace/rust-toolchain.toml', 'third_party/stylo/**', 'third_party/anyrender_vello_cpu/**') }}
+
       - name: cargo xtask test-qemu --kvm
         if: matrix.group == 'harness'
         run: cargo xtask test-qemu --kvm
@@ -462,6 +474,7 @@ jobs:
             kernel/target
             tools/target
             userspace/target
+            ports/target
             tools/build-cache/ripgrep
             tools/build-cache/limine
           key: ${{ runner.os }}-cargo-integration-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'kernel/.cargo/config.toml', 'rust-toolchain.toml', 'userspace/rust-toolchain.toml', 'userspace/x86_64-unknown-nitrox.json') }}

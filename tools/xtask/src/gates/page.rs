@@ -1,0 +1,85 @@
+//! **The page `blitz-render` paints, on the guest and on the host**: `test-qemu` holds the guest's
+//! pixels to the host's render of the same program at the same SIMD level, byte for byte.
+
+use crate::build::userspace_cargo;
+use crate::*;
+
+/// What a `blitz-render` run printed of its picture: the hash of its pixels, and one per band.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Rendered {
+    pub(crate) pixels: String,
+    pub(crate) bands: Vec<String>,
+}
+
+const BAND_ROWS: usize = 64;
+
+/// Build `blitz-render` for the host at the guest's profile, with our toolchain, and render its page
+/// at AVX2 from the faces the image stages. A host without AVX2 fails here, saying so.
+pub(crate) fn host_render() -> R<Rendered> {
+    let ports = repo_root().join("ports");
+    let mut cargo = userspace_cargo();
+    cargo.arg(format!("+{}", build_cache().join("toolchain").display()));
+    run(cargo.args(["build", "--locked", "-p", "blitz-render", "--profile", "release-small"]).current_dir(&ports))?;
+    let out = Command::new(ports.join("target/release-small/blitz-render"))
+        .args(["--simd", "avx2"])
+        .arg(repo_root().join("assets/fonts"))
+        .args(["-", "-"])
+        .output()
+        .map_err(|e| format!("run the host's blitz-render: {e}"))?;
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if !out.status.success() {
+        return Err(format!("the host's blitz-render failed ({}): {}", out.status, stderr.trim()).into());
+    }
+    let rendered = parse(&stdout).ok_or_else(|| format!("the host's blitz-render printed no picture: {stdout}"))?;
+    println!("xtask: the host renders blitz-render's page as {}", rendered.pixels);
+    Ok(rendered)
+}
+
+/// The picture `text` says a `blitz-render` run drew, its lines wherever they sit in a longer one.
+pub(crate) fn parse(text: &str) -> Option<Rendered> {
+    let after = |key: &str| text.lines().find_map(|l| l.split_once(key).map(|(_, rest)| rest.trim().to_string()));
+    let pixels = after("blitz-render: pixels ")?.split(';').next()?.trim().to_string();
+    let bands = after("blitz-render: bands ")?.split_whitespace().map(String::from).collect();
+    Some(Rendered { pixels, bands })
+}
+
+/// Hold the guest's picture, in `transcript`, to `host`'s; a mismatch names the rows that differ.
+pub(crate) fn check(transcript: &[u8], host: &Rendered) -> R<()> {
+    let text = String::from_utf8_lossy(transcript);
+    let guest = parse(&text).ok_or("no `blitz-render: pixels` line from the guest: the page did not render")?;
+    if &guest == host {
+        println!("xtask: the guest rendered blitz-render's page as the host does, {} ✓", host.pixels);
+        return Ok(());
+    }
+    let differ: Vec<String> = (host.bands.iter().zip(&guest.bands).enumerate())
+        .filter(|(_, (h, g))| h != g)
+        .map(|(i, _)| format!("rows {}..{}", i * BAND_ROWS, (i + 1) * BAND_ROWS))
+        .collect();
+    Err(format!(
+        "the guest's page is not the host's: pixels {} against {}, differing in {differ:?}",
+        guest.pixels, host.pixels
+    )
+    .into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOST: &str = "blitz-render: pixels 00ff; 3616 colours\nblitz-render: bands aaaa bbbb cccc\n";
+
+    /// **The guest's lines, inside boot-probe's, are held to the host's**, a difference by its band.
+    #[test]
+    fn the_guests_page_is_held_to_the_hosts_by_band() {
+        let host = parse(HOST).unwrap();
+        assert_eq!(host.bands, ["aaaa", "bbbb", "cccc"]);
+        let guest =
+            "boot-probe: blitz-render: pixels 00ff; 3616 colours\nboot-probe: blitz-render: bands aaaa bbbb cccc\n";
+        check(guest.as_bytes(), &host).unwrap();
+        let other =
+            "boot-probe: blitz-render: pixels 0100; 3616 colours\nboot-probe: blitz-render: bands aaaa bbbd cccc\n";
+        let why = check(other.as_bytes(), &host).unwrap_err().to_string();
+        assert!(why.contains("[\"rows 64..128\"]"), "{why}");
+        assert!(check(b"boot-probe: a page renders FAIL\n", &host).is_err());
+    }
+}

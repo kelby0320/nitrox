@@ -24,6 +24,7 @@ mod guest_input;
 mod help;
 mod host_test;
 mod image;
+mod licences;
 mod live_image;
 mod manual;
 mod miri;
@@ -511,6 +512,7 @@ fn main() -> ExitCode {
         Some("fetch-limine") => cmd_fetch_limine().map(|_| ()),
         Some("toolchain") => toolchain::cmd_toolchain(),
         Some("ports") => ports::cmd_ports(),
+        Some("licences") => licences::cmd_licences(),
         Some("clean") => cmd_clean(),
         Some("help") | Some("--help") | Some("-h") | None => {
             help::print_help();

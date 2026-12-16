@@ -81,7 +81,7 @@ A verdict is one bit, and some defects do not reach it. `test-qemu` therefore al
 against the **captured serial transcript** after a PASS, and a transcript check failing fails
 the run.
 
-`test-qemu` has ten (the list is `cmd_test_qemu`'s PASS arm, and it wins over this count); the ones with a story worth
+`test-qemu` has fourteen (the list is `cmd_test_qemu`'s PASS arm, and it wins over this count); the ones with a story worth
 keeping are below, and `check_ahci_msi_path`, `check_block_read_selftest` and
 `check_oversize_refused` each carry theirs in a doc comment. **`check_login_chain`** requires
 `session-mgr: received fs + profile endpoints; auth resolved from /svc/auth` (the wording changed
@@ -105,6 +105,13 @@ requires `display-selftest: PASSED`, and **`check_every_service_started`** forbi
 without them: the demo chain stopped at `session user bind FAIL` with half the spawns missing, a
 forced display-selftest failure printed `FAILED` and `exited code=1`, and a service pointed at a
 nonexistent path simply never started.
+
+**`page::check`** (Phase 9 Part D) holds the picture boot-probe's `blitz-render` paints to the
+host's. Before the boot, xtask builds `blitz-render` for the host at the guest's profile and
+renders its page at AVX2 from `assets/fonts`. After it, the guest's `blitz-render: pixels` line
+must carry the host's hash, and a mismatch names each band of 64 rows that differs. boot-probe's
+own verdict sees only that the page rendered, as it cannot know the host's picture, which is why
+this is a transcript check. A host without AVX2 fails before the boot, saying so.
 
 **`check-terminal` has one of its own: `check_service_attribution`**, and *why it is there* is
 the useful part. `service-mgr` supervises seven children in a test image, and a supervisor that mixes
@@ -446,7 +453,7 @@ each time.
 |---|---|---|---|
 | `check-images` | `images` | 147 | A test or live image differing from the release one in anything new: a build-mode feature changing a program's bytes, or the live root not the release root. |
 | `check-shutdown` | `images` | 76 | `with power shutdown`'s sequence, the root left clean on the host, and the clock set and kept across a reboot. |
-| `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI; two NICs, an e1000e over MSI and an e1000 over INTx, each answered by QEMU's network through its interrupt, and its link taken down and brought back over QMP; `fetch` over HTTPS from three `openssl s_server`s on the host (ports 47443 to 47445), TLS 1.3 and 1.2, refused by name and by issuer, from a session's namespace too, the page's hash held to the served file's; its `--help`, `-o` with its length said, `-qO` with no scheme, and `--timeout` against a fourth port that never answers (47446) and an address no host holds. Each port must be free on the host. |
+| `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI; two NICs, an e1000e over MSI and an e1000 over INTx, each answered by QEMU's network through its interrupt, and its link taken down and brought back over QMP; `fetch` over HTTPS from three `openssl s_server`s on the host (ports 47443 to 47445), TLS 1.3 and 1.2, refused by name and by issuer, from a session's namespace too, the page's hash held to the served file's; its `--help`, `-o` with its length said, `-qO` with no scheme, and `--timeout` against a fourth port that never answers (47446) and an address no host holds; a page Blitz paints, its pixels the host's render of it. Each port must be free on the host. |
 | `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — a script asking and displaying in the window, its first error and its stage's sibling there, `OSC 7` back to `nxterm`, the PS/2 locks and lights read from QEMU's trace, and a port's window run from the shell. |
 | `check-fbcon` | `harness` | 35 | A machine with no serial port: the boot and a panic read off the screen with the kernel's own glyphs. |
 | `test-interactive` | `release` | 120 / 32 | The release image's serial login and shell, its 72 steps through the real `login()` and `tty` layer, a Ctrl-C at `nitrox login:` among them. |

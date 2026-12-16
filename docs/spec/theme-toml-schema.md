@@ -187,9 +187,9 @@ from launching.
 **Naming a proportional face in `font_mono` is a theme breaking its own terminal**, and it is not
 refused, because nothing that reads the file can tell: `libterm` takes a cell's width from one
 glyph's advance, so a proportional face yields a plausible number and then draws every column at
-the wrong x. It is stated here instead. The two shipped faces are `DejaVuSans.ttf` and
-`DejaVuSansMono.ttf`, both under `/system/fonts`, which is the only directory a session binds for
-them.
+the wrong x. It is stated here instead. The built-in theme names `DejaVuSans.ttf` and `DejaVuSansMono.ttf`, two
+of the ten DejaVu faces under `/system/fonts`, which holds every face the build ships and is the
+only directory a session binds for them.
 
 **Read to the nearest hundredth of a pixel**, which is finer than a rasteriser resolves and is
 not about precision: whatever draws with a size reports it to the console, and `check-terminal`

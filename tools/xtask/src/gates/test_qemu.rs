@@ -83,6 +83,7 @@ pub(crate) fn write_mbr_parts(img: &Path, parts: &[(u32, u32, u8)]) -> R<()> {
 pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
     preflight_accel(accel)?;
     cmd_image(BuildMode::TestHarness)?;
+    let page = super::page::host_render()?;
     let ovmf = locate_ovmf()?;
 
     // A hung boot fails the run; 90 s is generous for the demand-paging demo's emulated-AHCI
@@ -225,6 +226,7 @@ pub(crate) fn cmd_test_qemu(accel: Accel) -> R<()> {
             check_servers_are_service_mgrs(&transcript)?;
             check_power_node(&transcript)?;
             check_hardware_facts(&transcript)?;
+            super::page::check(&transcript, &page)?;
             check_hot_plug(&transcript, &hot)?;
             check_link_flaps(&flaps)?;
             check_peers(&mut peers)?;

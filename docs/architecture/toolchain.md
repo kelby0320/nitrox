@@ -9,7 +9,9 @@ wait in the kernel, and `Instant` reads the monotonic clock. Since 2026-12-04 (P
 has files and directories, stdin, the working directory, the wall clock and random bytes, and since
 2026-12-04 (Part D.6) it starts children and waits on them, as the shell starts stages. Since
 2026-12-07 (Part F) it builds ripgrep 16.0.0, one dependency patched, which every image carries as
-`/bin/rg`. Since 2026-12-12 (Phase 8 Part D.3) it has `std::net`, over `netstack`.
+`/bin/rg`. Since 2026-12-12 (Phase 8 Part D.3) it has `std::net`, over `netstack`. Since
+2026-12-16 (Phase 9 Part D) it builds Blitz, HTML and CSS rendered on the CPU, whose picture on the
+guest `test-qemu` holds to the host's.
 
 ## What builds what
 
@@ -152,7 +154,7 @@ spawn takes; its entry in an executable segment's file bytes; its ELF and progra
 first loaded segment (where `__ehdr_start` points); and a non-empty `PT_TLS` whose template lies in
 a segment's file bytes, at its own offset. The loader's bounds are mirrored in `ports.rs`, and a
 test holds them to the kernel's source. The ports are the workspace's `members`. CI runs it after
-the toolchain step; from a clean target it takes about twenty seconds.
+the toolchain step; from a clean target it takes about three minutes, most of them Blitz's.
 
 It also requires the `stdio: bytes` note of each. **Without an entry, lld keeps nothing**: a `std`
 program with no `_start` linked to an empty image, `std` and its crates collected away.
@@ -190,7 +192,7 @@ reach, and the port's by path.
   `userspace/Cargo.lock`'s versions.
 
 **The test ports**, `std-hello`, `std-panic`, `std-overflow`, `std-stop`, `std-threads`, `std-files`,
-`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process`, `std-net`, `std-big` and `std-window`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
+`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process`, `std-net`, `std-big`, `std-window` and `blitz-render`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
 ports` first. boot-probe runs each as a stage (`std_programs.rs`): `std-hello` prints its arguments,
 its environment and a thread-local starting at 100, then returns 72 from `main`; `std-panic` says
 why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs into its stack's guard and
@@ -241,6 +243,9 @@ loopback, a connected socket's stray dropped; and is refused IPv6.
 whose screen centres it prints. A click on the button turns the swatch green and a key blue, each
 said once its frame is committed, and the close button ends it. `check-terminal` runs it from a
 shell, and it carries the test package's launcher entry, "Port Window".
+
+`blitz-render` paints a page with Blitz, below, and boot-probe runs it on its own page
+(`page.rs`).
 
 ### ripgrep
 
@@ -316,3 +321,39 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   on the host takes a connection and never answers, for `--timeout`, beside an address on the
   first NIC's network no host holds.
 
+### Blitz
+
+**Blitz is the engine `nxweb` draws pages with**: DioxusLabs' HTML and CSS engine, at
+0.3.0-beta.7, its crates from crates.io pinned with `=`. It parses with `html5ever`, styles with
+Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, through `anyrender`.
+`blitz-render`, a test port, paints a page with it to a picture, with no window and no network.
+- **Its features**: `blitz-dom` without its defaults, with `svg`, `woff` and `floats`; `blitz-paint`
+  with `svg`. System fonts, accessibility and ICU's case mapping are off.
+- **Two crates are vendored, each with one change** (`third_party/<crate>/PATCHES.md`):
+  - **Stylo 0.25.0**, where a target that is not Unix, Windows or wasm32 takes wasm32's thread
+    handle, which joins nothing. Blitz styles on the calling thread, so Stylo's pool, the only
+    thread it would join, never starts.
+  - **`anyrender_vello_cpu` 0.20.0**, which gains `with_settings`: a renderer whose painters, a
+    pattern tile's among them, take `vello_cpu`'s settings, its SIMD level among them. Without it
+    `vello_cpu` detects the level itself.
+- **The SIMD level is pinned where pictures are compared.** The levels draw a little apart: four
+  pixels of `blitz-render`'s page, each one step in one channel, differ between AVX2 and SSE4.2.
+  Our kernel enables AVX but not AVX-512 (`arch/x86_64/fpu.rs`), so a host with AVX-512 detects a
+  level its guest cannot. `blitz-render --simd avx2` narrows the detected level to AVX2, and is
+  refused where the CPU has none.
+- **A port reads its fonts at start**, each `.ttf` in the directory it is given, in name order,
+  through `fontique`'s `register_fonts`, system fonts off. The generic families map by family name:
+  `serif` is DejaVu Serif, `monospace` DejaVu Sans Mono, the rest DejaVu Sans. **Every bold a page
+  asks for is a face of its own**, as Blitz never draws a synthesised bold, only a skew: Sans has
+  its bold, oblique and bold oblique, Sans Mono the same, and Serif its bold.
+- **It is built at `release-small`**, 8.5 MB, in `ports::SMALL_TEST`: by `cargo xtask ports` alone,
+  never by a release build.
+- **What it links is in `ports::CRATES`**, 233 crates with the other ports'. 14 are MPL-2.0,
+  accepted by name (`licences::MPL_CRATES`), each with a `SOURCE` note beside its licence;
+  `cargo xtask licences` copies the others' texts from Cargo's registry.
+- **`test-qemu` holds its picture**: boot-probe runs `blitz-render --simd avx2 /system/fonts - -` on
+  its own page, which prints the pixels' FNV-1a hash, one for each band of 64 rows, and its times
+  and peak. xtask builds it for the host at the same profile, renders the page from `assets/fonts`,
+  which `/system/fonts` holds whole, and requires the guest's hash be the host's, naming the bands
+  that differ. It refuses a fonts directory with no face and a picture of fewer than 256 colours,
+  so a page drawn blank on both sides cannot agree with itself.

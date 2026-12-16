@@ -5,6 +5,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "blitz-render",
     "fetch",
     "std-big",
     "std-child",
@@ -38,3 +39,8 @@ strip = true
 getrandom = { path = "../third_party/getrandom" }
 # A body cut short is an error (`third_party/ureq/PATCHES.md`).
 ureq = { path = "../third_party/ureq" }
+# A thread handle for Nitrox, wasm32's, which joins nothing (`third_party/stylo/PATCHES.md`).
+stylo = { path = "../third_party/stylo" }
+# A renderer made with `vello_cpu`'s settings, its SIMD level among them
+# (`third_party/anyrender_vello_cpu/PATCHES.md`).
+anyrender_vello_cpu = { path = "../third_party/anyrender_vello_cpu" }

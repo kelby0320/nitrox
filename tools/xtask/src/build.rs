@@ -111,6 +111,7 @@ pub(crate) const TEST_PORTS: &[&str] = &[
     "std-filter",
     "std-net",
     "std-window",
+    "blitz-render",
 ];
 
 /// Everything in the `test` package: [`TEST_PROGRAMS`], [`TEST_CRATE_PROGRAMS`], then [`TEST_PORTS`].
