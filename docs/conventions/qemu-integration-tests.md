@@ -447,7 +447,7 @@ each time.
 | `check-images` | `images` | 147 | A test or live image differing from the release one in anything new: a build-mode feature changing a program's bytes, or the live root not the release root. |
 | `check-shutdown` | `images` | 76 | `with power shutdown`'s sequence, the root left clean on the host, and the clock set and kept across a reboot. |
 | `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI; two NICs, an e1000e over MSI and an e1000 over INTx, each answered by QEMU's network through its interrupt, and its link taken down and brought back over QMP; `fetch` over HTTPS from three `openssl s_server`s on the host (ports 47443 to 47445), TLS 1.3 and 1.2, refused by name and by issuer, from a session's namespace too, the page's hash held to the served file's; its `--help`, `-o` with its length said, `-qO` with no scheme, and `--timeout` against a fourth port that never answers (47446) and an address no host holds. Each port must be free on the host. |
-| `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — a script asking and displaying in the window, its first error and its stage's sibling there, `OSC 7` back to `nxterm`, and the PS/2 locks and lights read from QEMU's trace. |
+| `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — a script asking and displaying in the window, its first error and its stage's sibling there, `OSC 7` back to `nxterm`, the PS/2 locks and lights read from QEMU's trace, and a port's window run from the shell. |
 | `check-fbcon` | `harness` | 35 | A machine with no serial port: the boot and a panic read off the screen with the kernel's own glyphs. |
 | `test-interactive` | `release` | 120 / 32 | The release image's serial login and shell, its 72 steps through the real `login()` and `tty` layer, a Ctrl-C at `nitrox login:` among them. |
 | `check-login` | `release` | 61 | The graphical greeter on PS/2, then the desktop driven step by step: menus, windows, the overview, Files, the editor, the clipboard, dialogs, and Files' and the editor's context menus. |
@@ -570,6 +570,13 @@ service in init's namespace, which holds no manual. The page's rows are read bec
 alternate screen the harness reports every row a chunk changed, not only those the cursor passed;
 with that off, the gate fails at the second page's last row, and with `shown` never set, at the
 first page's status.
+Since Phase 9 Part C it **runs a port's window**: `std-window`, a `std` program on `libui`, typed at
+the second tab's shell. It prints where its swatch, its button, its close button and its title bar
+are, and the gate samples the swatch from screendumps, each polled to 10 s: grey once drawn, green
+after a click on the button, blue after `k`, blue where a drag of its title bar took it, and none
+of the three once the close button has ended it and the shell prompts again. A screendump from
+before the launch must show none of the three there, so a sample at the wrong place cannot pass,
+and the window unmoved shows no blue where the drag ends.
 
 `cargo xtask check-login` is the **graphical login gate**, on the release image as
 `test-interactive` and `check-logout` are. It drives the greeter with the PS/2 injection

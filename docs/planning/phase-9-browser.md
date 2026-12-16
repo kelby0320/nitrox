@@ -6,7 +6,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
 parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14; Part B detailed
-2026-12-15, built 2026-12-15; Part C detailed 2026-12-15.**
+2026-12-15, built 2026-12-15; Part C detailed 2026-12-15, built 2026-12-15.**
 
 ---
 
@@ -703,6 +703,21 @@ its sub-parts in the order below. Where it departs from the phase's outline:
 - [`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md): `check-terminal`'s
   paragraph gains the port run at its end.
 - `userspace/CLAUDE.md` and `userspace/libkern/CLAUDE.md`, as above.
+
+**Built 2026-12-15**, one commit, its host tests and the gate each held by a control that fails
+it. Where it departs:
+- **`std` reaches its root through `crate::sys::start`**: `os/` is outside `sys`, whose `pal` is
+  private, and `sys` re-exports the platform layer.
+- **`std`'s copies are built by `-Z build-std`**, in a resolve of their own, not taken from a
+  sysroot: the ports build that way, so a port's `beside-std` never reaches them.
+- **`owned_ttf_parser` 0.25.1 is yanked on crates.io.** Both locks hold it, as userspace's did
+  before, and Cargo builds a yanked version a lockfile names; a move to 0.25.3 is the native
+  programs' change as much as the ports'.
+- **`std-window` is 346 KB**, and its step runs at the gate's end, in the second window's new tab,
+  so no earlier step meets its window.
+- **The swatch's first-sample control draws it `0x818080`**, one off grey, rather than committing
+  nothing: a window that commits nothing never prints its targets, and its first colour is what the
+  sample reads.
 
 ---
 

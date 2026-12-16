@@ -4,4 +4,6 @@
 #![doc(cfg(target_os = "nitrox"))]
 
 #[stable(feature = "nitrox_ext", since = "1.0.0")]
+pub mod namespace;
+#[stable(feature = "nitrox_ext", since = "1.0.0")]
 pub mod random;

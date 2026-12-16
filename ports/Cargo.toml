@@ -21,6 +21,7 @@ members = [
     "std-stdin",
     "std-stop",
     "std-threads",
+    "std-window",
 ]
 
 # `fetch`'s, which `cargo xtask ports` builds it at: a TLS client is 3.9 MB at `release`, of the

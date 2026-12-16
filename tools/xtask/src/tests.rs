@@ -818,3 +818,40 @@ fn a_keg_is_appended_to_the_path_and_never_twice() {
     assert_eq!(path_with_kegs(&once, std::slice::from_ref(&keg)).unwrap(), once, "already there, left alone");
     assert_eq!(path_with_kegs(OsStr::new("/usr/bin"), &[]).unwrap(), OsString::from("/usr/bin"), "no keg, no change");
 }
+
+/// **A package carries the entries of the programs it ships**: the release's three in the coreutils
+/// package, a port's in the test package, each package staged with its own by the function the build
+/// stages every package through, and no other; an entry no package ships fails every build,
+/// whichever packages it stages.
+#[test]
+fn each_package_carries_its_own_programs_entries() {
+    let execs = |entries: Vec<(&'static str, &'static str)>| entries.into_iter().map(|e| e.0).collect::<Vec<_>>();
+    assert_eq!(execs(entries_of(&profile_programs())), ["nxterm", "nxfiles", "nxedit"]);
+    assert_eq!(execs(entries_of(&crate::build::test_package())), ["std-window"]);
+    assert!(unshipped_entry(&defined_packages()).is_none());
+    let release: Vec<_> = defined_packages().into_iter().filter(|p| !p.test).collect();
+    assert!(unshipped_entry(&release).is_some_and(|why| why.contains("std-window")), "the test package's own");
+    let root = std::env::temp_dir().join(format!("xtask-entries-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let elf = root.join("elf");
+    fs::write(&elf, b"\x7fELF").unwrap();
+    let mut staged_somewhere = Vec::new();
+    for package in defined_packages() {
+        let dir = root.join(package.name);
+        stage_package(&dir, package.name, &package.programs, &|_| elf.clone()).unwrap();
+        assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), package.programs.len(), "{}", package.name);
+        let mut staged: Vec<String> = match fs::read_dir(dir.join("applications")) {
+            Ok(files) => files.map(|f| f.unwrap().file_name().into_string().unwrap()).collect(),
+            Err(_) => Vec::new(),
+        };
+        staged.sort();
+        let mut want: Vec<String> =
+            entries_of(&package.programs).iter().map(|(exec, _)| format!("{exec}.toml")).collect();
+        want.sort();
+        assert_eq!(staged, want, "the {} package's entries", package.name);
+        staged_somewhere.extend(staged);
+    }
+    assert_eq!(staged_somewhere.len(), GRAPHICAL_APPLICATIONS.len(), "each entry staged, once: {staged_somewhere:?}");
+    let _ = fs::remove_dir_all(&root);
+}

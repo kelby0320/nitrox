@@ -1,0 +1,15 @@
+[package]
+name = "std-window"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Our window crates, beside `std`. Every port that reaches `libkern` names `beside-std`, which leaves
+# out the `mem*` that `std`'s own copy provides (`docs/architecture/toolchain.md`).
+[dependencies]
+libdraw = { path = "../../userspace/libdraw", features = ["io"] }
+libkern = { path = "../../userspace/libkern", features = ["beside-std"] }
+libos = { path = "../../userspace/libos" }
+librsproto = { path = "../../userspace/librsproto" }
+libsurface = { path = "../../userspace/libsurface" }
+libui = { path = "../../userspace/libui" }

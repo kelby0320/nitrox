@@ -31,24 +31,33 @@ const MAX_IMAGE_BYTES: u64 = 16_777_216;
 const MAX_LOADS: u64 = 64;
 
 /// **The crates the ports link from outside their workspace**, for our target, as `cargo tree -e
-/// normal` must say: each has its licences in `assets/licenses`.
-pub(crate) const CRATES: [(&str, &str); 22] = [
+/// normal` must say: each has its licences in `assets/licenses`. Our own from `userspace/` are not
+/// among them, as they carry none.
+pub(crate) const CRATES: [(&str, &str); 30] = [
+    ("ab_glyph", "0.2.32"),
+    ("ab_glyph_rasterizer", "0.1.10"),
+    ("adler2", "2.0.1"),
     ("base64", "0.23.1"),
     ("bytes", "1.12.2"),
     ("cfg-if", "1.0.5"),
+    ("core_maths", "0.1.1"),
     ("getrandom", "0.4.4"),
     ("graviola", "0.4.6"),
     ("http", "1.6.0"),
     ("httparse", "1.10.1"),
     ("itoa", "1.0.19"),
+    ("libm", "0.2.16"),
     ("log", "0.4.35"),
+    ("miniz_oxide", "0.9.1"),
     ("once_cell", "1.21.4"),
+    ("owned_ttf_parser", "0.25.1"),
     ("percent-encoding", "2.3.2"),
     ("rustls", "0.23.49"),
     ("rustls-graviola", "0.4.6"),
     ("rustls-pki-types", "1.16.0"),
     ("rustls-webpki", "0.103.17"),
     ("subtle", "2.6.1"),
+    ("ttf-parser", "0.25.1"),
     ("untrusted", "0.9.0"),
     ("ureq", "3.6.0"),
     ("ureq-proto", "0.7.2"),
@@ -129,8 +138,19 @@ fn linked_by_ports(ports: &Path, members: &[String]) -> R<Vec<(String, String)>>
     if !out.status.success() {
         return Err(format!("cargo tree of the ports failed: {}", String::from_utf8_lossy(&out.stderr)).into());
     }
-    let crates = listed(&String::from_utf8_lossy(&out.stdout));
-    Ok(crates.into_iter().filter(|(name, _)| !members.contains(name)).collect())
+    Ok(outside(&String::from_utf8_lossy(&out.stdout), members, &repo_root().join("userspace")))
+}
+
+/// The crates `tree` lists that are neither a member nor ours from `userspace`, whose path a line
+/// names after its version. A `third_party/` crate is a path source too, and stays: its licences
+/// ship.
+fn outside(tree: &str, members: &[String], userspace: &Path) -> Vec<(String, String)> {
+    let ours = |line: &str| {
+        let path = line.split_once(" (").and_then(|(_, rest)| rest.split_once(')')).map(|(path, _)| path);
+        path.is_some_and(|p| Path::new(p).starts_with(userspace))
+    };
+    let kept: String = tree.lines().filter(|line| !ours(line)).map(|line| format!("{line}\n")).collect();
+    listed(&kept).into_iter().filter(|(name, _)| !members.contains(name)).collect()
 }
 
 /// The crates a `cargo tree --prefix none` lists, each once, as its lines name them.

@@ -9,6 +9,10 @@ core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core
 [features]
 # Built as a dependency of `std`, which names `core` and `alloc` through its own workspace.
 rustc-dep-of-std = ["dep:core"]
+# In a port, beside `std`, whose copy of this crate provides `memcpy` and its kin: this one leaves
+# them out. It removes, as a port's build unifies it onto the copy every crate there reaches. Only
+# a port names it, and every port that reaches this crate must (`docs/architecture/toolchain.md`).
+beside-std = []
 
 # `nitrox` is a real `target_os` — `x86_64-unknown-nitrox.json` names it, and `lib.rs` asks whether
 # this is a Nitrox target to refuse one it has no syscall assembly for. rustc knows the value only

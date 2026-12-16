@@ -148,6 +148,16 @@ So, of the seven:
   toolchain` or `ports`, which runs it. A hand `cargo +nitrox` builds with the last assembly's copy,
   which `abi-sync-check` does not read.
 
+**A port may also take our crates by path, beside `std`'s copies**, as `std-window` takes
+`libui`: [`toolchain.md`](../docs/architecture/toolchain.md) § *A port beside
+our crates*. So, for every crate a port may take:
+- **No state in a static** but `libos`'s count for `block_on`: a port holds two copies, and state in
+  one is not in the other. A host test in xtask reads every `static` in each crate of ours the
+  ports' lockfile names, against a list of those that may stay.
+- **A port names `libkern`'s `beside-std`, and no crate here does**, which a host test holds.
+- **A port reaches the namespace through `std::os::nitrox::namespace::root()`**, borrowed as a
+  `libos` `Ref`.
+
 ## Async-first
 
 Every potentially-blocking syscall returns a `PendingOperation` handle. The thread blocks via `sys_wait` on a list of waitable handles, never inside another syscall.

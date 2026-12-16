@@ -97,7 +97,7 @@ programs build on the pinned nightly with its `rust-src` library patched.
 | `io::error` | `io/error/nitrox.rs`: a code is a `KError`'s wire value | its kind is `libos::Error::kind()`'s |
 | `thread_local` | native TLS (`has-thread-local` in the spec); the guard arm Hermit's and Xous's share, `enable() {}` | a spawned thread's run ends with them |
 | `random` | `random/nitrox.rs` | `libos::entropy`, the `/dev/entropy` the namespace binds, waiting while the generator is unseeded; with none, `fill_bytes` panics and `HashMap`'s keys are addresses, as `unsupported`'s are |
-| `os` | `os/nitrox/`: `std::os::nitrox::random::fill`, the generator's bytes or why there are none (`NotFound` with no generator), marked stable, so a crate asks for it with no `#![feature]`. It is what `getrandom`'s arm for Nitrox calls (`third_party/getrandom`): `std::fs` cannot read the generator, a device node, and would take its empty answer while unseeded for an end of file | `random`'s `fill` |
+| `os` | `os/nitrox/`, marked stable, so a crate asks with no `#![feature]`: `std::os::nitrox::random::fill`, the generator's bytes or why there are none (`NotFound` with no generator), which `getrandom`'s arm for Nitrox calls (`third_party/getrandom`), as `std::fs` cannot read the generator, a device node, and would take its empty answer while unseeded for an end of file; and `namespace::root`, the raw handle of the namespace the program resolves names in, for a port's own `libos` (§ *A port beside our crates*) | `random`'s `fill`; `start.rs`'s `ROOT` |
 | `args`, `env` | `args/nitrox.rs`, `env/nitrox.rs` | the setup message's `argv` and environment, as strings (`libstream::setup::environment_strings`); `set_var` changes this copy |
 | `stdio` | `stdio/nitrox.rs`: raw bytes; stdin a message at a time from the channel the stage is fed, else a line at a time from its terminal (`ReadLine`, its newline put back, `Ctrl-D` its end, and a read `Ctrl-C` cut short read again, the stop being the shell's to ask); stdout and stderr a message a write | the stage's channels, as `pipe::Stream`s; a panic's message on stderr; one request at a time on the terminal |
 | `pipe` | `pipe/nitrox.rs`: a pipe is one end of an IPC channel, raw bytes a message a write, an empty message read past and the stream ended by its last message or its close; `io::pipe` a channel's two ends | `libstream`'s `IpcPort` |
@@ -161,8 +161,36 @@ program with no `_start` linked to an empty image, `std` and its crates collecte
 to `ports::CRATES`, as `rg`'s is to its list, and the image's licence check takes that list. Their
 lockfile names more, for other systems, which nothing builds.
 
+### A port beside our crates
+
+**A port may take our crates from `userspace/` by path**, as `std-window` takes `libui`, so a `std`
+program opens a window as a native one does. Its program then holds two copies of `libkern` and
+`libos`: `std`'s, built with `rustc-dep-of-std`, and its own. Cargo builds the two apart: `std`'s
+from the toolchain's library by `-Z build-std`, in a resolve of its own that a port's features never
+reach, and the port's by path.
+- **`libkern`'s `beside-std` feature leaves out its `mem*`**, which `std`'s copy provides: with both,
+  the link fails on four symbols defined twice. It removes rather than adds, as features unify:
+  `libui` and `libsurface` take `libkern` with its defaults. **Every port that reaches `libkern`
+  names it**, as `cargo xtask ports` builds the workspace whole and one port's would cover another's
+  omission, **and no native crate does**: a program without `libkern`'s `mem*` links
+  `compiler_builtins`' weak ones, which this target misplaces, and fails at its first copy. A host
+  test in xtask holds both: no native crate's manifest names the feature, and each port its
+  lockfile shows reaching `libkern` names it on that dependency. CI lints `libkern` without the
+  feature too.
+- **The namespace is `std::os::nitrox::namespace::root()`**, held by `std` for the program's life,
+  its right `LOOKUP`. A port borrows it: `unsafe { Ref::<Namespace, NsReadOnly>::from_raw(RawHandle(raw),
+  Rights::LOOKUP) }`, never a `Handle`, which would close it. A handle passes between the two copies
+  only as a raw value, as their types are distinct.
+- **The copies keep no state apart**: `libos`'s count of polls for `block_on` is each copy's own and
+  read only by it, and the crates of ours a port takes hold no other state in a static: a host test
+  reads every `static` in each one the ports' lockfile names, against a list of those that may stay.
+  The runtime thread and the heap stay `std`'s; the port's crates reach `LazyHeap` through `alloc`.
+- **The licence check leaves our own crates out**, by their path under `userspace/`, and keeps
+  `third_party/`'s, whose licences ship. `ports/Cargo.lock` holds the crates they bring at
+  `userspace/Cargo.lock`'s versions.
+
 **The test ports**, `std-hello`, `std-panic`, `std-overflow`, `std-stop`, `std-threads`, `std-files`,
-`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process`, `std-net` and `std-big`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
+`std-stdin`, `std-env`, `std-clock`, `std-random`, `std-child`, `std-process`, `std-net`, `std-big` and `std-window`, are staged into the test image's `test` package (`TEST_PORTS` in `build.rs`), and a test image's build runs `cargo xtask
 ports` first. boot-probe runs each as a stage (`std_programs.rs`): `std-hello` prints its arguments,
 its environment and a thread-local starting at 100, then returns 72 from `main`; `std-panic` says
 why on stderr and ends `Crashed` with `CRASH_ABORTED`; `std-overflow` runs into its stack's guard and
@@ -208,6 +236,11 @@ and one that would block, and its end after ours; is refused a port nothing list
 timeout while another writes what the peer waits for before it answers**, which a socket held by
 one lock would wait on for good; reads through a clone; sends, peeks and receives UDP over
 loopback, a connected socket's stray dropped; and is refused IPv6.
+
+`std-window` opens a `libui` window through `namespace::root`: a swatch, a button and a close button,
+whose screen centres it prints. A click on the button turns the swatch green and a key blue, each
+said once its frame is committed, and the close button ends it. `check-terminal` runs it from a
+shell, and it carries the test package's launcher entry, "Port Window".
 
 ### ripgrep
 

@@ -282,3 +282,210 @@ fn a_program_carries_the_stdio_note() {
     let found = check_linked(&elsewhere).unwrap_err();
     assert!(found.contains("no `stdio: bytes` note"), "its bytes in a segment that is no note: {found}");
 }
+
+/// **The licence check counts a `third_party/` crate and leaves out ours from `userspace/`**, both
+/// path sources, and a member.
+#[test]
+fn the_ports_crates_leave_out_userspaces_and_keep_third_partys() {
+    let tree = "base64 v0.23.1\n\
+                libkern v0.1.0 (/repo/userspace/libkern)\n\
+                libos v0.1.0 (/repo/userspace/libos) (*)\n\
+                std-window v0.1.0 (/repo/ports/std-window)\n\
+                ureq v3.6.0 (/repo/third_party/ureq)\n\
+                ureq v3.6.0 (/repo/third_party/ureq) (*)\n";
+    let crates = outside(tree, &["std-window".to_string()], Path::new("/repo/userspace"));
+    assert_eq!(crates, [("base64".to_string(), "0.23.1".to_string()), ("ureq".to_string(), "3.6.0".to_string())]);
+}
+
+/// Each package `lock` names, with the names of the packages it depends on.
+fn lock_graph(lock: &str) -> Vec<(String, Vec<String>)> {
+    let mut graph: Vec<(String, Vec<String>)> = Vec::new();
+    let (mut in_package, mut in_dependencies) = (false, false);
+    for line in lock.lines() {
+        if line.starts_with('[') {
+            in_package = line == "[[package]]";
+            in_dependencies = false;
+        } else if !in_package {
+            continue;
+        } else if let Some(name) = line.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) {
+            graph.push((name.to_string(), Vec::new()));
+        } else if line == "dependencies = [" {
+            in_dependencies = true;
+        } else if line == "]" {
+            in_dependencies = false;
+        } else if in_dependencies && let Some(last) = graph.last_mut() {
+            let dependency = line.trim().trim_start_matches('"').split([' ', '"']).next().unwrap_or("");
+            last.1.push(dependency.to_string());
+        }
+    }
+    graph
+}
+
+/// Whether `from` depends on `to` in `graph`, directly or through others.
+fn reaches(graph: &[(String, Vec<String>)], from: &str, to: &str) -> bool {
+    let mut seen = vec![from.to_string()];
+    let mut next = vec![from.to_string()];
+    while let Some(name) = next.pop() {
+        for (_, dependencies) in graph.iter().filter(|(n, _)| *n == name) {
+            for d in dependencies {
+                if d == to {
+                    return true;
+                }
+                if !seen.contains(d) {
+                    seen.push(d.clone());
+                    next.push(d.clone());
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `manifest` without its comments.
+fn uncommented(manifest: &str) -> String {
+    manifest.lines().map(|l| l.split('#').next().unwrap_or("").trim_end()).collect::<Vec<_>>().join("\n")
+}
+
+/// Every declaration of the dependency `name` in `manifest`'s dependency tables: an inline table,
+/// dotted keys, or a table of its own.
+fn dependency(manifest: &str, name: &str) -> String {
+    let mut found = String::new();
+    let (mut table, mut own) = (false, false);
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            let header = line.trim_matches(['[', ']']);
+            table = header.ends_with("dependencies");
+            own = header.ends_with(&format!("dependencies.{name}"));
+        } else if own || (table && line.split(['=', '.', ' ']).next() == Some(name)) {
+            found.push_str(line);
+            found.push('\n');
+        }
+    }
+    found
+}
+
+/// The `Cargo.toml` of the workspace in `dir` and of each crate directly under it.
+fn manifests(dir: &str) -> Vec<PathBuf> {
+    let mut found = vec![repo_root().join(dir).join("Cargo.toml")];
+    for entry in fs::read_dir(repo_root().join(dir)).expect("the crates are listed") {
+        found.push(entry.expect("a crate").path().join("Cargo.toml"));
+    }
+    found.retain(|m| m.is_file());
+    found
+}
+
+/// **Only a port names `beside-std`, and every port that reaches `libkern` does**: a native program
+/// without `libkern`'s `mem*` links `compiler_builtins`' misplaced ones, and the ports' workspace
+/// unifies features, so one port's naming it would hide another's omission. Cargo turns the feature
+/// on only where a manifest names it, so no manifest a native program is built from may, but
+/// `libkern`'s own, which defines it; a port reaching `libkern` by any path its lockfile records
+/// names it on its own dependency, or on the workspace's that dependency inherits.
+#[test]
+fn only_a_port_names_beside_std_and_every_port_reaching_libkern_does() {
+    let libkern = repo_root().join("userspace/libkern/Cargo.toml");
+    let native: Vec<_> = manifests("userspace").into_iter().chain(manifests("third_party")).collect();
+    assert!(native.len() > 50 && native.contains(&libkern), "the native manifests were found");
+    for manifest in &native {
+        let text = uncommented(&fs::read_to_string(manifest).expect("a manifest"));
+        let named: Vec<&str> = text.lines().filter(|l| l.contains("beside-std")).collect();
+        let allowed: &[&str] = if *manifest == libkern { &["beside-std = []"] } else { &[] };
+        assert_eq!(named, allowed, "{} names `beside-std`", manifest.display());
+    }
+    let ports = repo_root().join("ports");
+    let graph = lock_graph(&fs::read_to_string(ports.join("Cargo.lock")).expect("the ports' lockfile"));
+    let workspace = uncommented(&fs::read_to_string(ports.join("Cargo.toml")).expect("the ports' workspace"));
+    let mut reaching = 0;
+    for manifest in manifests("ports").into_iter().filter(|m| m.parent() != Some(ports.as_path())) {
+        let text = uncommented(&fs::read_to_string(&manifest).expect("a port's manifest"));
+        let name = text.lines().find_map(|l| l.strip_prefix("name = \"")).and_then(|n| n.strip_suffix('"'));
+        if !reaches(&graph, name.expect("a port's name"), "libkern") {
+            continue;
+        }
+        reaching += 1;
+        let mut declared = dependency(&text, "libkern");
+        if declared.contains("workspace") {
+            declared += &dependency(&workspace, "libkern");
+        }
+        assert!(
+            declared.contains("\"beside-std\""),
+            "{} reaches `libkern` with no `beside-std` on its dependency or the one it inherits: {declared:?}",
+            manifest.display()
+        );
+    }
+    assert!(reaching > 0, "a port reaching `libkern` was found");
+}
+
+/// The names of the `static`s a line of Rust declares, its comment aside: `'static` is a lifetime.
+fn statics_declared(line: &str) -> Vec<&str> {
+    let code = line.split("//").next().unwrap_or("");
+    let mut names = Vec::new();
+    let mut from = 0;
+    while let Some(at) = code[from..].find("static").map(|i| i + from) {
+        from = at + "static".len();
+        let word = |c: char| c == '_' || c.is_alphanumeric();
+        let after = &code[from..];
+        if code[..at].chars().next_back().is_some_and(|c| c == '\'' || word(c)) || !after.starts_with(' ') {
+            continue;
+        }
+        let after = after.trim_start();
+        let after = after.strip_prefix("mut ").map_or(after, str::trim_start);
+        let name = after.split(|c: char| !word(c)).next().unwrap_or("");
+        if !name.is_empty() {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// **The crates a port takes beside `std` keep no state in statics**, but `libos`'s count for
+/// `block_on`, each copy's own: a port holds two copies of `libkern` and `libos`, and state in one
+/// is not in the other. The crates are every one of ours the ports' lockfile names, and every
+/// `static` outside a test file is read, whatever its type: one not listed here with why it may stay
+/// fails.
+#[test]
+fn the_crates_beside_std_keep_no_state_in_statics() {
+    const KEPT: [(&str, &str); 5] = [
+        ("libos/src/exec.rs UNWATCHED", "each copy's `block_on` counts its own polls"),
+        ("libos/src/exec.rs VTABLE", "a table of functions, never written"),
+        ("libos/src/exec.rs CLONE_VTABLE", "a table of functions, never written"),
+        ("libos/src/exec.rs FOREIGN", "a test's, in `exec.rs`'s test module"),
+        ("libkern/src/channel.rs CLOSED", "a test's, in `channel.rs`'s test module"),
+    ];
+    let userspace = repo_root().join("userspace");
+    let lock = fs::read_to_string(repo_root().join("ports/Cargo.lock")).expect("the ports' lockfile");
+    let crates: Vec<String> = lock_graph(&lock)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| userspace.join(name).join("Cargo.toml").is_file())
+        .collect();
+    assert!(crates.iter().any(|c| c == "libui") && crates.len() >= 7, "our crates in the ports: {crates:?}");
+    let mut files = Vec::new();
+    for c in &crates {
+        let mut dirs = vec![userspace.join(c).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(&dir).expect("a source directory") {
+                let path = entry.expect("a source entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for path in &files {
+        let shown = path.strip_prefix(&userspace).unwrap_or(path).display().to_string();
+        if shown.contains("/tests") || shown.ends_with("tests.rs") || shown.contains("mock") {
+            continue;
+        }
+        for line in fs::read_to_string(path).expect("a source file").lines() {
+            found.extend(statics_declared(line).into_iter().map(|name| format!("{shown} {name}")));
+        }
+    }
+    let kept: Vec<&str> = KEPT.iter().map(|(s, _)| *s).collect();
+    let stale: Vec<_> = kept.iter().filter(|k| !found.iter().any(|f| f == *k)).collect();
+    assert!(stale.is_empty(), "kept but not found, so the scan or the list has gone stale: {stale:?}");
+    let unkept: Vec<_> = found.iter().filter(|f| !kept.contains(&f.as_str())).collect();
+    assert!(unkept.is_empty(), "a static two copies would each keep, or one to list with why: {unkept:?}");
+}
