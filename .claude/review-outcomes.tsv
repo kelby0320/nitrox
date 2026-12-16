@@ -1542,3 +1542,11 @@ date	pr	head	finding	lens	severity	verdict	outcome	commit	note
 2026-12-16	514	b0a3d94d	11	rules-and-docs	optional	demonstrated	fixed	8919b246	dpkg -S: Serif from fonts-dejavu-core, obliques from -extra, mono faces from -mono, all 2.37-8; each named
 2026-12-16	514	b0a3d94d	12	rules-and-docs	optional	demonstrated	fixed	8919b246	Stylo 0.24, anyrender_vello_cpu 0.19/0.20 and beta.6 figures say which version they measure
 2026-12-16	514	b0a3d94d	13	rules-and-docs	optional	unverified	fixed	8919b246	release root 39 MiB today from 21.2 MB staged, 43 after D, 55 with nxweb marked an estimate; LIVE_ROOT_MAX_MIB's 8 MiB comment corrected in the build
+2026-12-16	515	0b9cae49	1	error-paths	worth-fixing	demonstrated	fixed	e116cd6c	reproduced (junk .ttf: 2486 colours, exit 0; Sans alone passed); fonts refuses no face parsing and a missing DejaVu family; blitz-render host tests in cargo xtask test, failing with the checks undone
+2026-12-16	515	0b9cae49	2	logic+tests	optional	demonstrated	fixed	e116cd6c	reproduced by a short-bands test case (differing in []); bands compared to the longer list
+2026-12-16	515	0b9cae49	3	logic+error-paths	optional	demonstrated	fixed	e116cd6c	one_set refuses a crate whose versions' texts differ; a vendored copy only at its own version (package_version); control: one_set accepting differing texts
+2026-12-16	515	0b9cae49	4	error-paths	optional	demonstrated	fixed	e116cd6c	reproduced by the reviewer's state (no dir, note in .c.new): note lost; old dir renamed aside, note found in dir, .old or .new
+2026-12-16	515	0b9cae49	5	tests	optional	demonstrated	fixed	e116cd6c	faces_in split out and tested with a fixture; control: the check disabled fails it
+2026-12-16	515	0b9cae49	6	tests	optional	demonstrated	fixed	e116cd6c	blank page refused by a host test; control: the colour floor off fails it
+2026-12-16	515	0b9cae49	7	rules-and-docs+architecture	optional	demonstrated	fixed	e116cd6c	recounted: 18 calls in the PASS arm, 15 read the transcript; doc says fifteen
+2026-12-16	515	0b9cae49	8	architecture	optional	demonstrated	fixed	e116cd6c	PlatformThreadHandle only in get_thread_handles, which nothing calls; shutdown joins std handles; toolchain.md, PATCHES.md, ports/Cargo.toml corrected
