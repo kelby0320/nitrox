@@ -41026,3 +41026,42 @@ gates. One PR, two sub-parts and a gate:
   without `beside-std`; clippy's no-feature run; six host tests.
 - **`owned_ttf_parser` 0.25.1 is yanked on crates.io**, held by both lockfiles, as userspace's held
   it before; a move to 0.25.3 is a change of the native programs' too.
+
+## 2026-12-16 — Phase 9 Part D detailed: Blitz on Nitrox
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part D*, on `main` at #513's merge
+(`dcb74294`). It was read from:
+- Blitz's source, and beta.7's published manifests;
+- the CPU renderer and its SIMD detection;
+- Stylo's thread handles, and `compiler_builtins`' maths;
+- the ports' build, and the image's fonts, licences and live root;
+- `test-qemu`.
+
+The spike also ran on the guest. One PR, three sub-parts:
+
+- **The spike ran on Nitrox for the first time**: 17 ms, with a 21.6 MB peak. **Its pixels are
+  Linux's, byte for byte, at the same SIMD level**, AVX2. The page included rotations, gradients in
+  Oklab and OKLCH, and `color-mix`, though the guest's `libm` is `compiler_builtins`' and the
+  host's is glibc's. So D.3 compares exactly. Should its own page meet a last-bit difference that
+  is not a bug, the build takes the cause out of the page or gives the comparison a tolerance.
+- **The maintainer's calls**:
+  - Blitz 0.3.0-beta.7, not the beta.6 the spike measured;
+  - the fourteen MPL-2.0 crates accepted by name, each with a note of where its source is;
+  - a ceiling of 80 MiB for the test live image of its own, the release's staying 64 MiB. It was
+    first 128 MiB, chosen on firmware read time alone. The review showed the live root is a RAM
+    disk held in the guest's memory: `check-copy` and `check-storage` passed at 80 MiB on the
+    256 MiB gate machine, and the copy failed at about 100;
+  - a face for every bold a page asks for, as Blitz never draws a synthesised bold.
+- **D.1**:
+  - Blitz's crates are pinned with `=`, with `floats`, `svg` and `woff` on.
+  - Stylo is vendored with its Nitrox arm.
+  - `anyrender_vello_cpu` is vendored with a constructor that takes `vello_cpu`'s settings.
+    Nothing else lets a caller pin the SIMD level, and our kernel enables no AVX-512.
+  - A new `cargo xtask licences` copies the licences. 24 crates publish none at beta.7, and theirs
+    come from their repositories.
+- **D.2**:
+  - Seven DejaVu faces join: Serif and its bold, and the obliques and bolds of Sans and Sans Mono.
+    They come from Ubuntu's DejaVu 2.37 packages, which the three already shipped came from.
+  - `/system/fonts` stages every face, and a port registers them in name order.
+- **D.3**: `blitz-render`, a test port, renders its page in `test-qemu` at AVX2, and xtask compares
+  its hash with the host's render from the same source.
