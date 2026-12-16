@@ -571,11 +571,12 @@ alternate screen the harness reports every row a chunk changed, not only those t
 with that off, the gate fails at the second page's last row, and with `shown` never set, at the
 first page's status.
 Since Phase 9 Part C it **runs a port's window**: `std-window`, a `std` program on `libui`, typed at
-the second tab's shell. It prints where its swatch, its button and its close button are, and the
-gate samples the swatch from screendumps, each polled to 10 s: grey once drawn, green after a click
-on the button, blue after `k`, and none of the three once the close button has ended it and the
-shell prompts again. A screendump from before the launch must show none of the three there, so a
-sample at the wrong place cannot pass.
+the second tab's shell. It prints where its swatch, its button, its close button and its title bar
+are, and the gate samples the swatch from screendumps, each polled to 10 s: grey once drawn, green
+after a click on the button, blue after `k`, blue where a drag of its title bar took it, and none
+of the three once the close button has ended it and the shell prompts again. A screendump from
+before the launch must show none of the three there, so a sample at the wrong place cannot pass,
+and the window unmoved shows no blue where the drag ends.
 
 `cargo xtask check-login` is the **graphical login gate**, on the release image as
 `test-interactive` and `check-logout` are. It drives the greeter with the PS/2 injection

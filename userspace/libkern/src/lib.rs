@@ -31,8 +31,9 @@ pub mod net;
 pub mod syscall;
 pub mod syscaps;
 
-// Freestanding `mem*` intrinsics — only for the bare build; under `cargo test`
-// libkern is a host `std` crate and must not redefine libc's `mem*`, nor beside `std` in a port.
+// Freestanding `mem*`, which a bare program has nowhere else. A host build above this crate links
+// them in libc's place, slower and as correct; its own tests leave them out, as does a port, whose
+// `std` brings them.
 #[cfg(not(any(test, feature = "beside-std")))]
 pub mod mem;
 

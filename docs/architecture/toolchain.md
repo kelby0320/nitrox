@@ -174,16 +174,17 @@ reach, and the port's by path.
   names it**, as `cargo xtask ports` builds the workspace whole and one port's would cover another's
   omission, **and no native crate does**: a program without `libkern`'s `mem*` links
   `compiler_builtins`' weak ones, which this target misplaces, and fails at its first copy. A host
-  test in xtask reads each manifest's dependency on `libkern` to hold both, and CI lints `libkern`
-  without the feature too.
+  test in xtask holds both: no native crate's manifest names the feature, and each port its
+  lockfile shows reaching `libkern` names it on that dependency. CI lints `libkern` without the
+  feature too.
 - **The namespace is `std::os::nitrox::namespace::root()`**, held by `std` for the program's life,
   its right `LOOKUP`. A port borrows it: `unsafe { Ref::<Namespace, NsReadOnly>::from_raw(RawHandle(raw),
   Rights::LOOKUP) }`, never a `Handle`, which would close it. A handle passes between the two copies
   only as a raw value, as their types are distinct.
 - **The copies keep no state apart**: `libos`'s count of polls for `block_on` is each copy's own and
-  read only by it, and the crates a window takes hold no other state in a static, which a host test
-  holds. The runtime thread and the heap stay `std`'s; the port's crates reach `LazyHeap` through
-  `alloc`.
+  read only by it, and the crates of ours a port takes hold no other state in a static: a host test
+  reads every `static` in each one the ports' lockfile names, against a list of those that may stay.
+  The runtime thread and the heap stay `std`'s; the port's crates reach `LazyHeap` through `alloc`.
 - **The licence check leaves our own crates out**, by their path under `userspace/`, and keeps
   `third_party/`'s, whose licences ship. `ports/Cargo.lock` holds the crates they bring at
   `userspace/Cargo.lock`'s versions.

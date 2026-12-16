@@ -1,7 +1,8 @@
 //! **A `std` program's window**: `libui` beside `std`, opened through the namespace `std` gives. It
-//! says where its swatch, its button and its close button are on the screen; a click on the button
-//! turns the swatch green, a key blue, and the close button ends it. Each line follows the commit
-//! of the frame it describes; `check-terminal` runs it from the shell and samples the swatch.
+//! says where its swatch, its button, its close button and its title bar are on the screen; a click
+//! on the button turns the swatch green, a key blue, its title bar moves it, and the close button or
+//! the desktop's request ends it. Each line follows the commit of the frame it describes;
+//! `check-terminal` runs it from the shell and samples the swatch.
 
 use std::process::ExitCode;
 
@@ -79,7 +80,8 @@ fn run(root: Ref<'static, Namespace, NsReadOnly>) -> Result<(), &'static str> {
     let mut top =
         Child::open_sized(&mut session, Role::Normal, (0, 0), SIZE, &first, &font, &theme, 2).ok_or("no window")?;
     let origin = session.window(top.id()).and_then(|w| w.configured()).ok_or("never configured")?;
-    for (what, key) in [("swatch", SWATCH_KEY), ("button", BUTTON_KEY), ("close", TITLE_CLOSE_KEY)] {
+    let targets = [("swatch", SWATCH_KEY), ("button", BUTTON_KEY), ("close", TITLE_CLOSE_KEY), ("title", TITLE_KEY)];
+    for (what, key) in targets {
         let (x, y) = centre(&first, &font, &theme, key).ok_or("a target not laid out")?;
         println!("std-window: {what} at {},{}", origin.x + x, origin.y + y);
     }
@@ -97,7 +99,12 @@ fn run(root: Ref<'static, Namespace, NsReadOnly>) -> Result<(), &'static str> {
         };
         let shown = view.element(top.hovered_key(), &theme);
         let mut clicked = false;
-        for msg in top.route(&shown, &font, &theme, &event) {
+        let mut msgs = top.route(&shown, &font, &theme, &event);
+        if let WindowEvent::CloseRequested = event {
+            println!("std-window: asked to close");
+            msgs.push(Msg::Close);
+        }
+        for msg in msgs {
             match msg {
                 Msg::Green => {
                     view.swatch = GREEN;
@@ -108,7 +115,13 @@ fn run(root: Ref<'static, Namespace, NsReadOnly>) -> Result<(), &'static str> {
                     top.close(&mut session);
                     return Ok(());
                 }
-                Msg::Drag => {}
+                Msg::Drag => {
+                    if let Some(mut w) = session.window(top.id())
+                        && w.start_move().is_err()
+                    {
+                        eprintln!("std-window: the compositor refused the move");
+                    }
+                }
             }
         }
         if !top.present(&mut session, &view.element(top.hovered_key(), &theme), &font, &theme) {

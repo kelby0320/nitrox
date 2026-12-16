@@ -553,7 +553,7 @@ pub(crate) fn profile_programs() -> Vec<&'static str> {
 }
 
 /// The applications a person launches, and what to call them: the display name and the filter come
-/// from one entry, staged in the package that ships its program (`stage_entries`). **Every `exec`
+/// from one entry, staged in the package that ships its program (`stage_package`). **Every `exec`
 /// must be a program some package ships** (`unshipped_entry`): an entry naming one no package has
 /// builds clean, lists in the menu, and opens no window.
 pub(crate) const GRAPHICAL_APPLICATIONS: [(&str, &str); 4] =

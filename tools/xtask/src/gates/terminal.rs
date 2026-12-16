@@ -416,8 +416,9 @@ const SWATCH: [(u8, u8, u8); 3] = [(0x80, 0x80, 0x80), (0x00, 0xA0, 0x00), (0x00
 
 /// **A port's window**: `std-window`, a `std` program on our window crates, run from the shell as a
 /// person runs one. Its swatch is sampled from screendumps: grey once drawn, green after a click on
-/// its button, blue after a key, and none of the three once its close button has ended it. The spot
-/// was none of them before the launch, so a sample in the wrong place cannot pass.
+/// its button, blue after a key, blue where a drag of its title bar took it, and none of the three
+/// once its close button has ended it. The spot was none of them before the launch, so a sample in
+/// the wrong place cannot pass; the window unmoved shows no blue at the spot it was dragged to.
 fn a_port_opens_a_window(qmp: &mut Qmp, session: &mut Session, work: &Path) -> R<()> {
     let shot = work.join("terminal-port.ppm");
     qmp.screendump(&shot)?;
@@ -429,7 +430,7 @@ fn a_port_opens_a_window(qmp: &mut Qmp, session: &mut Session, work: &Path) -> R
         let (x, y) = line.trim().split_once(',').ok_or_else(|| format!("no point in {line:?}"))?;
         Ok((x.parse()?, y.parse()?))
     };
-    let (swatch, button, close) = (at("swatch")?, at("button")?, at("close")?);
+    let (swatch, button, close, title) = (at("swatch")?, at("button")?, at("close")?, at("title")?);
     let was = pixel(&before, swatch)?;
     if SWATCH.contains(&was) {
         return Err(
@@ -443,11 +444,23 @@ fn a_port_opens_a_window(qmp: &mut Qmp, session: &mut Session, work: &Path) -> R
     press(qmp, "k")?;
     session.expect("nxterm: grid> std-window: key 37")?;
     await_pixel(qmp, &shot, swatch, |p| p == SWATCH[2], "blue, after the key")?;
+    // Paced, as `check-login`'s drag is: a burst can overrun the input ring and end the gesture.
+    const MOVE: (i32, i32) = (120, 90);
+    press_at(qmp, session, title.0, title.1)?;
+    session.expect("compositor: interactive move of window ")?;
+    for _ in 0..6 {
+        qmp.send_motion(MOVE.0 / 6, MOVE.1 / 6)?;
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    qmp.send_button("left", false)?;
+    qmp.pointer = Some((title.0 + MOVE.0, title.1 + MOVE.1));
+    let (swatch, close) = ((swatch.0 + MOVE.0, swatch.1 + MOVE.1), (close.0 + MOVE.0, close.1 + MOVE.1));
+    await_pixel(qmp, &shot, swatch, |p| p == SWATCH[2], "blue, dragged by its title bar")?;
     click_at(qmp, session, close.0, close.1)?;
     session.expect("nxterm: grid> std-window: closed")?;
     session.expect("nxterm: grid> />")?;
     await_pixel(qmp, &shot, swatch, |p| !SWATCH.contains(&p), "none of the swatch's, the window gone")?;
-    println!("  ok: a port's window drew, took a click and a key, and closed, back to the shell");
+    println!("  ok: a port's window drew, took a click and a key, moved, and closed, back to the shell");
     Ok(())
 }
 
