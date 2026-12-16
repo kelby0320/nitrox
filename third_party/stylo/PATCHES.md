@@ -14,3 +14,4 @@ its own. Phase 9 Part D of Nitrox's plan says why it is vendored, and the decisi
 
 | Change | The test |
 |---|---|
+| **A thread handle for a target that is not Unix, Windows or wasm32**, in `global_style_data.rs`: such a target takes wasm32's `DummyThreadHandle`, which joins nothing. 0.25.0 names no `PlatformThreadHandle` for it, and fails to build. Blitz styles on the calling thread, so Stylo's pool, the only thread the handle would join, never starts | `cargo xtask ports`: `blitz-render`'s build for our target, which fails on `PlatformThreadHandle` with the change reverted |

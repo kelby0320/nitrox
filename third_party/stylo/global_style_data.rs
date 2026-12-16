@@ -27,16 +27,16 @@ pub type PlatformThreadHandle = RawHandle;
 
 /// A noop thread join handle for wasm
 /// The usize field is a dummy field to make this type non-zero sized so as not to confuse FFI
-#[cfg(all(target_arch = "wasm32", not(feature = "gecko")))]
+#[cfg(any(all(target_arch = "wasm32", not(feature = "gecko")), not(any(unix, windows, target_arch = "wasm32"))))]
 pub struct DummyThreadHandle;
-#[cfg(all(target_arch = "wasm32", not(feature = "gecko")))]
+#[cfg(any(all(target_arch = "wasm32", not(feature = "gecko")), not(any(unix, windows, target_arch = "wasm32"))))]
 impl DummyThreadHandle {
     /// A noop thread join method for wasm
     pub fn join(&self) {
         // Do nothing
     }
 }
-#[cfg(all(target_arch = "wasm32", not(feature = "gecko")))]
+#[cfg(any(all(target_arch = "wasm32", not(feature = "gecko")), not(any(unix, windows, target_arch = "wasm32"))))]
 /// Platform-specific handle to a thread.
 pub type PlatformThreadHandle = DummyThreadHandle;
 
@@ -143,7 +143,7 @@ impl StyleThreadPool {
             let handle = join_handle.as_pthread_t();
             #[cfg(windows)]
             let handle = join_handle.as_raw_handle();
-            #[cfg(all(target_arch = "wasm32", not(feature = "gecko")))]
+            #[cfg(any(all(target_arch = "wasm32", not(feature = "gecko")), not(any(unix, windows, target_arch = "wasm32"))))]
             let handle = {
                 let _ = join_handle;
                 DummyThreadHandle
