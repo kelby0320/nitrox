@@ -19,6 +19,19 @@ impl VelloCpuImageRenderer {
         }
     }
 
+    /// Create a renderer whose render context takes `settings`: its SIMD level among them, which
+    /// [`new`](ImageRenderer::new) detects.
+    pub fn with_settings(width: u32, height: u32, settings: vello_cpu::RenderSettings) -> Self {
+        Self {
+            scene: VelloCpuScenePainter::with_settings(
+                width as u16,
+                height as u16,
+                ImageCacheConfig::default(),
+                settings,
+            ),
+        }
+    }
+
     /// Enable or disable caching of rasterized glyphs in Vello's glyph atlas.
     ///
     /// Defaults to `false`.

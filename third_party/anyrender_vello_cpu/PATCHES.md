@@ -12,3 +12,4 @@ log's entries of 2026-12-16.
 
 | Change | The test |
 |---|---|
+| **`with_settings`, on `VelloCpuImageRenderer` and `VelloCpuScenePainter`**, in `src/image_renderer.rs` and `src/scene.rs`: a renderer whose render context takes `vello_cpu::RenderSettings`, its SIMD level among them, which `new` detects. A pattern tile's painter takes its parent's settings | `blitz-render` on the host: its page at `--simd sse4.2` and at `--simd avx2` hash apart, and alike with the settings ignored; `test-qemu` holds the guest's picture at AVX2 to the host's |

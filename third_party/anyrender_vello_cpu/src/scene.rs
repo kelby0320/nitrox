@@ -168,8 +168,19 @@ impl VelloCpuScenePainter {
     }
 
     pub fn with_image_cache_config(width: u16, height: u16, config: ImageCacheConfig) -> Self {
+        Self::with_settings(width, height, config, vello_cpu::RenderSettings::default())
+    }
+
+    /// A painter whose render context, and every pattern tile's, takes `settings`: its SIMD level
+    /// among them, which [`new`](Self::new) detects.
+    pub fn with_settings(
+        width: u16,
+        height: u16,
+        config: ImageCacheConfig,
+        settings: vello_cpu::RenderSettings,
+    ) -> Self {
         Self {
-            render_ctx: vello_cpu::RenderContext::new(width, height),
+            render_ctx: vello_cpu::RenderContext::new_with(width, height, settings),
             resources: vello_cpu::Resources::new(),
             image_cache: ImageCache::new(config),
             pattern_cache: HashMap::new(),
@@ -295,7 +306,9 @@ impl VelloCpuScenePainter {
             *used = self.frame;
             return Some((pixmap.clone(), pixel_transform));
         }
-        let mut painter = VelloCpuScenePainter::new(width, height);
+        let settings = *self.render_ctx.render_settings();
+        let mut painter =
+            VelloCpuScenePainter::with_settings(width, height, ImageCacheConfig::default(), settings);
         pattern.scene().replay(
             &mut painter,
             scale * Affine::translate(-tile.origin().to_vec2()),
