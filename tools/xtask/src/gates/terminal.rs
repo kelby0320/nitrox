@@ -395,6 +395,8 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
     session.expect("nxsh: interactive shell")?;
     println!("  ok: Ctrl+Shift+T opened a second tab with a shell of its own");
 
+    a_port_opens_a_window(&mut qmp, &mut session, &work)?;
+
     let _ = session.child.kill();
     let _ = fs::remove_file(&qmp_sock);
 
@@ -407,6 +409,72 @@ pub(crate) fn cmd_check_terminal(accel: Accel, size: DisplaySize) -> R<()> {
          reached the grid ✓"
     );
     Ok(())
+}
+
+/// `std-window`'s swatch: grey once drawn, green after its button, blue after a key.
+const SWATCH: [(u8, u8, u8); 3] = [(0x80, 0x80, 0x80), (0x00, 0xA0, 0x00), (0x00, 0x00, 0xC0)];
+
+/// **A port's window**: `std-window`, a `std` program on our window crates, run from the shell as a
+/// person runs one. Its swatch is sampled from screendumps: grey once drawn, green after a click on
+/// its button, blue after a key, and none of the three once its close button has ended it. The spot
+/// was none of them before the launch, so a sample in the wrong place cannot pass.
+fn a_port_opens_a_window(qmp: &mut Qmp, session: &mut Session, work: &Path) -> R<()> {
+    let shot = work.join("terminal-port.ppm");
+    qmp.screendump(&shot)?;
+    let before = parse_ppm(&fs::read(&shot)?)?;
+    type_at_terminal(qmp, "std-window")?;
+    let mut at = |what: &str| -> R<(i32, i32)> {
+        session.expect(&format!("nxterm: grid> std-window: {what} at "))?;
+        let line = session.rest_of_line()?;
+        let (x, y) = line.trim().split_once(',').ok_or_else(|| format!("no point in {line:?}"))?;
+        Ok((x.parse()?, y.parse()?))
+    };
+    let (swatch, button, close) = (at("swatch")?, at("button")?, at("close")?);
+    let was = pixel(&before, swatch)?;
+    if SWATCH.contains(&was) {
+        return Err(
+            format!("the screen at the swatch {swatch:?} was {was:?} before the launch, a swatch colour").into()
+        );
+    }
+    await_pixel(qmp, &shot, swatch, |p| p == SWATCH[0], "grey, the window drawn")?;
+    click_at(qmp, session, button.0, button.1)?;
+    session.expect("nxterm: grid> std-window: clicked")?;
+    await_pixel(qmp, &shot, swatch, |p| p == SWATCH[1], "green, after the click")?;
+    press(qmp, "k")?;
+    session.expect("nxterm: grid> std-window: key 37")?;
+    await_pixel(qmp, &shot, swatch, |p| p == SWATCH[2], "blue, after the key")?;
+    click_at(qmp, session, close.0, close.1)?;
+    session.expect("nxterm: grid> std-window: closed")?;
+    session.expect("nxterm: grid> />")?;
+    await_pixel(qmp, &shot, swatch, |p| !SWATCH.contains(&p), "none of the swatch's, the window gone")?;
+    println!("  ok: a port's window drew, took a click and a key, and closed, back to the shell");
+    Ok(())
+}
+
+/// The colour at `(x, y)` in a parsed screendump.
+fn pixel((w, h, rgb): &(u32, u32, Vec<u8>), (x, y): (i32, i32)) -> R<(u8, u8, u8)> {
+    if x < 0 || y < 0 || x as u32 >= *w || y as u32 >= *h {
+        return Err(format!("({x}, {y}) is off the {w}x{h} screen").into());
+    }
+    let i = (y as usize * *w as usize + x as usize) * 3;
+    Ok((rgb[i], rgb[i + 1], rgb[i + 2]))
+}
+
+/// Screendump until the colour at `at` is `want`'s, or 10 s pass: a program prints as it handles an
+/// event, before its frame is composited.
+fn await_pixel(qmp: &mut Qmp, shot: &Path, at: (i32, i32), want: impl Fn((u8, u8, u8)) -> bool, what: &str) -> R<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        qmp.screendump(shot)?;
+        let seen = pixel(&parse_ppm(&fs::read(shot)?)?, at)?;
+        if want(seen) {
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!("the swatch at {at:?} never showed {what}: it is {seen:?}").into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// **A right click keeps the selection and opens the menu at the press**: its Copy copies Find's

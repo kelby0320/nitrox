@@ -58,7 +58,10 @@ through `/bin` that reaches this one. See
 
 **A package carries its own applications**, which is the point of putting them here rather than
 in a file the image build writes: installing a package brings its entries and removing one takes
-them away, with no list anywhere that has to be kept in step.
+them away, with no list anywhere that has to be kept in step. The image build stages each entry in
+the package that ships its program (`stage_entries` in `tools/xtask/src/rootfs.rs`): the release's
+three in the coreutils package, and the test package's `std-window`, a port, in its own. An entry
+no package the build defines ships fails every build, whichever packages it stages.
 
 ## What an entry is not
 

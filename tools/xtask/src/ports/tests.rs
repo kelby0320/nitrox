@@ -282,3 +282,101 @@ fn a_program_carries_the_stdio_note() {
     let found = check_linked(&elsewhere).unwrap_err();
     assert!(found.contains("no `stdio: bytes` note"), "its bytes in a segment that is no note: {found}");
 }
+
+/// **The licence check counts a `third_party/` crate and leaves out ours from `userspace/`**, both
+/// path sources, and a member.
+#[test]
+fn the_ports_crates_leave_out_userspaces_and_keep_third_partys() {
+    let tree = "base64 v0.23.1\n\
+                libkern v0.1.0 (/repo/userspace/libkern)\n\
+                libos v0.1.0 (/repo/userspace/libos) (*)\n\
+                std-window v0.1.0 (/repo/ports/std-window)\n\
+                ureq v3.6.0 (/repo/third_party/ureq)\n\
+                ureq v3.6.0 (/repo/third_party/ureq) (*)\n";
+    let crates = outside(tree, &["std-window".to_string()], Path::new("/repo/userspace"));
+    assert_eq!(crates, [("base64".to_string(), "0.23.1".to_string()), ("ureq".to_string(), "3.6.0".to_string())]);
+}
+
+/// Each `libkern = ...` dependency line in the `Cargo.toml` of every crate in `dir`, by crate name.
+fn libkern_dependencies(dir: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(repo_root().join(dir)).expect("the crates are listed") {
+        let manifest = entry.expect("a crate").path().join("Cargo.toml");
+        let Ok(text) = fs::read_to_string(&manifest) else { continue };
+        let name = manifest.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+        let line =
+            text.lines().find(|l| l.trim_start().starts_with("libkern ") || l.trim_start().starts_with("libkern="));
+        found.push((name.unwrap_or_default(), line.unwrap_or("").to_string()));
+    }
+    found
+}
+
+/// **Only a port names `beside-std`, and every port that reaches `libkern` does**: a native program
+/// without `libkern`'s `mem*` links `compiler_builtins`' misplaced ones, and the ports' workspace
+/// unifies features, so one port's naming it would hide another's omission. `libkern`'s own
+/// `[features]` is not a dependency line.
+#[test]
+fn only_a_port_names_beside_std_and_every_port_reaching_libkern_does() {
+    let native = libkern_dependencies("userspace");
+    assert!(native.iter().filter(|(_, line)| !line.is_empty()).count() > 10, "the userspace crates' lines were found");
+    for (name, line) in &native {
+        assert!(!line.contains("beside-std"), "`userspace/{name}` names `beside-std`: {line}");
+    }
+    let mut reaching = 0;
+    for entry in fs::read_dir(repo_root().join("ports")).expect("the ports are listed") {
+        let manifest = entry.expect("a port").path().join("Cargo.toml");
+        let Ok(text) = fs::read_to_string(&manifest) else { continue };
+        if !text.contains("../../userspace/") {
+            continue;
+        }
+        reaching += 1;
+        let names = text.lines().any(|l| l.trim_start().starts_with("libkern") && l.contains("\"beside-std\""));
+        assert!(names, "{} reaches `userspace/` with no `libkern` naming `beside-std`", manifest.display());
+    }
+    assert!(reaching > 0, "a port reaching our crates was found");
+}
+
+/// **The crates a port takes beside `std` keep no state in statics**, but `libos`'s count for
+/// `block_on`, each copy's own: a port holds two copies of `libkern` and `libos`, and state in one
+/// is not in the other. `CLOSED` is a host test's, in a `thread_local!` no target build has.
+#[test]
+fn the_crates_beside_std_keep_no_state_in_statics() {
+    const CRATES: [&str; 7] = ["libkern", "libos", "librsproto", "libdraw", "libinput", "libsurface", "libui"];
+    const KEPT: [&str; 2] = ["libos/src/exec.rs UNWATCHED", "libkern/src/channel.rs CLOSED"];
+    const STATE: [&str; 6] = ["Atomic", "Cell", "Mutex", "Lock", "Once", "static mut"];
+    let mut stateful = Vec::new();
+    let mut files = Vec::new();
+    for c in CRATES {
+        let mut dirs = vec![repo_root().join("userspace").join(c).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(&dir).expect("a source directory") {
+                let path = entry.expect("a source entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    let userspace = repo_root().join("userspace");
+    for path in &files {
+        let shown = path.strip_prefix(&userspace).unwrap_or(path).display().to_string();
+        let tests = shown.contains("/tests") || shown.ends_with("tests.rs") || shown.contains("mock");
+        let text = fs::read_to_string(path).expect("a source file");
+        for line in text.lines().map(str::trim) {
+            let Some(decl) = line.split_once("static ").filter(|(before, _)| !before.contains("//")).map(|(_, d)| d)
+            else {
+                continue;
+            };
+            let Some((name, ty)) = decl.split_once(':') else { continue };
+            let name = name.trim_start_matches("mut ").trim();
+            if !tests && STATE.iter().any(|s| line.contains("static mut") || ty.contains(s)) {
+                stateful.push(format!("{shown} {name}"));
+            }
+        }
+    }
+    assert!(stateful.iter().any(|s| s == KEPT[0]), "the scan finds `UNWATCHED`, or its pattern has gone stale");
+    let unkept: Vec<_> = stateful.iter().filter(|s| !KEPT.contains(&s.as_str())).collect();
+    assert!(unkept.is_empty(), "state in a static two copies would split: {unkept:?}");
+}

@@ -818,3 +818,22 @@ fn a_keg_is_appended_to_the_path_and_never_twice() {
     assert_eq!(path_with_kegs(&once, std::slice::from_ref(&keg)).unwrap(), once, "already there, left alone");
     assert_eq!(path_with_kegs(OsStr::new("/usr/bin"), &[]).unwrap(), OsString::from("/usr/bin"), "no keg, no change");
 }
+
+/// **A package carries the entries of the programs it ships**: the release's three in the coreutils
+/// package, a port's in the test package, staged as files there and nowhere else; an entry no
+/// package ships fails every build, whichever packages it stages.
+#[test]
+fn each_package_carries_its_own_programs_entries() {
+    let execs = |entries: Vec<(&'static str, &'static str)>| entries.into_iter().map(|e| e.0).collect::<Vec<_>>();
+    assert_eq!(execs(entries_of(&profile_programs())), ["nxterm", "nxfiles", "nxedit"]);
+    assert_eq!(execs(entries_of(&crate::build::test_package())), ["std-window"]);
+    assert!(unshipped_entry(&defined_packages()).is_none());
+    let release: Vec<_> = defined_packages().into_iter().filter(|(name, _)| *name != "test").collect();
+    assert!(unshipped_entry(&release).is_some_and(|why| why.contains("std-window")), "the test package's own");
+    let dir = std::env::temp_dir().join(format!("xtask-entries-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    stage_entries(&dir, "/store/x-test-0.1.0", &crate::build::test_package()).unwrap();
+    let staged: Vec<_> = fs::read_dir(dir.join("applications")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(staged, ["std-window.toml"]);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -553,11 +553,11 @@ pub(crate) fn profile_programs() -> Vec<&'static str> {
 }
 
 /// The applications a person launches, and what to call them: the display name and the filter come
-/// from one entry. **Every `exec` must be a program [`profile_programs`] ships**, asserted in
-/// `assemble_image`: an entry naming a program the package lacks builds clean, lists in the menu,
-/// and opens no window.
-pub(crate) const GRAPHICAL_APPLICATIONS: [(&str, &str); 3] =
-    [("nxterm", "Terminal"), ("nxfiles", "Files"), ("nxedit", "Text Editor")];
+/// from one entry, staged in the package that ships its program (`stage_entries`). **Every `exec`
+/// must be a program some package ships** (`unshipped_entry`): an entry naming one no package has
+/// builds clean, lists in the menu, and opens no window.
+pub(crate) const GRAPHICAL_APPLICATIONS: [(&str, &str); 4] =
+    [("nxterm", "Terminal"), ("nxfiles", "Files"), ("nxedit", "Text Editor"), ("std-window", "Port Window")];
 
 /// Pack the initramfs CPIO `newc` archive at `out`: the config manifests and the `init` ELF.
 pub(crate) fn build_initramfs(out: &Path, mode: BuildMode) -> R<()> {

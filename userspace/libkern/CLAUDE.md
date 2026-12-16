@@ -22,6 +22,10 @@ That's it. No higher-level abstractions, no async executor, no typed handles, no
 - **No external crates.** Same rule as the kernel. Anything `libkern` needs must be implemented in `libkern` or be in `core`.
 - **A dependency of `std`**, through its `rustc-dep-of-std` feature: `std` makes its calls through
   `libkern` and `libos` (`userspace/CLAUDE.md`, *What `std` stands on*).
+- **`beside-std` leaves out `mem.rs`**, the `mem*` every native program links, for a port whose
+  `std` provides them. **Only a port names it, and every port that reaches this crate must**; a
+  native crate naming it would link `compiler_builtins`' misplaced ones. A host test in xtask holds
+  both, and CI's clippy runs this crate without it, as `--all-features` compiles `mem.rs` out.
 
 The "no `alloc`" rule is the most-violated rule for newcomers. Don't import `Vec`, `String`, `Box`, or `BTreeMap`. Don't write `cfg(feature = "alloc")` to add them either — `libkern` is no-alloc, period. If you need a dynamic structure, the layer above (`libos`) is the right place.
 

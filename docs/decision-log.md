@@ -41006,3 +41006,23 @@ gates. One PR, two sub-parts and a gate:
   and the swatch is sampled from a screendump at each step. `check-input`'s windows are services
   whose order and focus its phases depend on. No gate logs in to a test image, so the launcher
   entry is held by a host test, and `nxweb`'s, in Part E, is the first a gate lists.
+
+## 2026-12-15 — Phase 9 Part C built: a window for a `std` program
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part C*, on `phase-9/c-window`, one commit:
+- **C.1, native crates beside `std`**: `libkern`'s `beside-std` leaves out `mem.rs`, which a port
+  names and no native crate may, held by a host test over every manifest's dependency on `libkern`;
+  CI lints `libkern` without it too. `std::os::nitrox::namespace::root()` gives the namespace's raw
+  handle, borrowed by a port as a `libos` `Ref`. A host test holds the window's crates to no state
+  in a static but `libos`'s count for `block_on`. `ports::CRATES` gains `libdraw`'s eight crates,
+  pinned in `ports/Cargo.lock` to userspace's versions, and its check leaves out `userspace/`'s
+  crates by their path while keeping `third_party/`'s.
+- **C.2, a port on the desktop**: each launcher entry is staged in the package that ships its
+  program, checked against every package the build defines, in two functions the build and its
+  host test both call. `std-window`, a test port of 346 KB, carries the test package's entry.
+- **The gate**: `check-terminal` runs `std-window` from its second tab's shell and samples its
+  swatch from screendumps: grey, green after a click, blue after a key, and gone after its close.
+  Controls: four boots, one each for the first colour, the click, the key and the close; the link
+  without `beside-std`; clippy's no-feature run; six host tests.
+- **`owned_ttf_parser` 0.25.1 is yanked on crates.io**, held by both lockfiles, as userspace's held
+  it before; a move to 0.25.3 is a change of the native programs' too.

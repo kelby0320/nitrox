@@ -88,27 +88,12 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     println!("xtask: store package {cu_store}/bin/ ({} programs)", programs.len());
 
     // **The desktop entries**, one per graphical application, projected at `/applications`: *"is
-    // this graphical?"* cannot be read off a binary. **An entry naming a program the package does
-    // not ship is a build error.**
-    for (exec, name) in GRAPHICAL_APPLICATIONS {
-        if !programs.contains(&exec) {
-            return Err(format!(
-                "the desktop entry for {name:?} names {exec:?}, which `profile_programs()` does \
-                 not ship — the menu would list it and launching it would open nothing"
-            )
-            .into());
-        }
+    // this graphical?"* cannot be read off a binary. **An entry no package ships is a build error**,
+    // in every mode, whichever packages this one stages.
+    if let Some(why) = unshipped_entry(&defined_packages()) {
+        return Err(why.into());
     }
-    let apps_dir = staging.join(cu_store.trim_start_matches('/')).join("applications");
-    fs::create_dir_all(&apps_dir)?;
-    for (exec, name) in GRAPHICAL_APPLICATIONS {
-        fs::write(
-            apps_dir.join(format!("{exec}.toml")),
-            format!("# Desktop entry — see docs/spec/desktop-entry.md\nname = \"{name}\"\nexec = \"{exec}\"\n"),
-        )
-        .map_err(|e| format!("stage the {exec} desktop entry: {e}"))?;
-    }
-    println!("xtask: store package {cu_store}/applications/ ({} entries)", GRAPHICAL_APPLICATIONS.len());
+    stage_entries(&staging.join(cu_store.trim_start_matches('/')), &cu_store, &programs)?;
     // **The manual's pages**, beside `man` in its package, projected read-only at `/system/manual`.
     stage_manual(&staging.join(cu_store.trim_start_matches('/')).join("manual"))?;
 
@@ -144,6 +129,7 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
                 .map_err(|e| format!("stage {prog} into the store: {e}"))?;
         }
         println!("xtask: store package {test_store}/bin/ ({} test programs)", programs.len());
+        stage_entries(&staging.join(test_store.trim_start_matches('/')), &test_store, &programs)?;
         // The authority the gate's TLS servers' leaf is signed by, at `/system/tls/nitrox-test.pem`.
         let tls = staging.join(test_store.trim_start_matches('/')).join("tls");
         fs::create_dir_all(&tls)?;
@@ -320,6 +306,49 @@ pub(crate) fn splice_into(dst: &Path, offset: u64, src: &Path) -> R<()> {
     let mut f = fs::OpenOptions::new().write(true).open(dst)?;
     f.seek(SeekFrom::Start(offset))?;
     f.write_all(&data)?;
+    Ok(())
+}
+
+/// Every package a build defines, by name, with its programs, whether or not its mode stages it.
+pub(crate) fn defined_packages() -> Vec<(&'static str, Vec<&'static str>)> {
+    vec![
+        ("system", SYSTEM_SERVICES.to_vec()),
+        ("coreutils", profile_programs()),
+        ("ripgrep", vec!["rg"]),
+        ("fetch", vec!["fetch"]),
+        ("test", crate::build::test_package()),
+    ]
+}
+
+/// The desktop entries a package holding `programs` carries: those whose program it ships.
+pub(crate) fn entries_of(programs: &[&str]) -> Vec<(&'static str, &'static str)> {
+    GRAPHICAL_APPLICATIONS.iter().copied().filter(|(exec, _)| programs.contains(exec)).collect()
+}
+
+/// Why an entry names a program no package in `packages` ships, if one does: the menu would list it
+/// and launching it would open nothing.
+pub(crate) fn unshipped_entry(packages: &[(&str, Vec<&str>)]) -> Option<String> {
+    let (exec, name) =
+        GRAPHICAL_APPLICATIONS.iter().find(|(exec, _)| !packages.iter().any(|(_, p)| p.contains(exec)))?;
+    Some(format!("the desktop entry for {name:?} names {exec:?}, which no package ships"))
+}
+
+/// Stage the entries of the package `store`, holding `programs`, under its directory `dir`.
+pub(crate) fn stage_entries(dir: &Path, store: &str, programs: &[&str]) -> R<()> {
+    let entries = entries_of(programs);
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let apps = dir.join("applications");
+    fs::create_dir_all(&apps)?;
+    for (exec, name) in &entries {
+        fs::write(
+            apps.join(format!("{exec}.toml")),
+            format!("# Desktop entry — see docs/spec/desktop-entry.md\nname = \"{name}\"\nexec = \"{exec}\"\n"),
+        )
+        .map_err(|e| format!("stage the {exec} desktop entry: {e}"))?;
+    }
+    println!("xtask: store package {store}/applications/ ({} entries)", entries.len());
     Ok(())
 }
 
