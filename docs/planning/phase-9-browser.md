@@ -754,10 +754,23 @@ One PR, its sub-parts in the order below. Where it departs from the phase's outl
 - **Fourteen crates are MPL-2.0**, which the dependency bar did not name. They are accepted by name,
   each with a note beside its licence saying where its source is (the maintainer's call,
   2026-12-16).
-- **The test live image gets a ceiling of its own, 128 MiB** (the maintainer's call, 2026-12-16).
-  D's port, fonts and licences bring its root to the release ceiling of 64 MiB, and E's `nxweb`
-  would pass it. Only QEMU's firmware reads the test stick. The release stick keeps 64 MiB: its
-  root reaches about 55 MiB with E's `nxweb`.
+- **The test live image gets a ceiling of its own, 80 MiB**, the maintainer's call (2026-12-16),
+  made again after the review once its cost was measured.
+  - **The live root is a RAM disk**, held in the guest's memory for the whole session
+    ([`boot-flow.md`](../architecture/boot-flow.md)), so each MiB of root is a MiB the kernel
+    cannot manage.
+  - **On the 256 MiB gate machine**, `check-copy` passed with the test live root at 50, 64 and 80
+    MiB, and `check-storage` at 80. The review's run at about 100 MiB left 26 MiB free, and the
+    copy failed. At 128 MiB the machine printed nothing in 400 s.
+  - **D brings the test live root to about 65 MiB.** That is today's 33.0 MB staged, plus the port
+    (about 10 MB), the faces (2.9 MB) and the licences (about 1.8 MB), and the 18 MiB the build
+    adds for slack and the partition table. E's `nxweb` would bring it to about 75 MiB, and E
+    measures again before adding it.
+  - **The release stick keeps 64 MiB.** Its root is 39 MiB today, from 21.2 MB staged, and about
+    43 MiB after D. If `nxweb` is about `blitz-render`'s 10 MB plus `fetch`'s 2.2 MB, E brings it
+    to about 55 MiB. That is an estimate, not a measurement.
+  - **The build puts the test ceiling beside `LIVE_ROOT_MAX_MIB`**, its reason the machine's
+    memory, and corrects that constant's comment, which says the release root stages about 8 MiB.
 
 ### What the detail pass measured (2026-12-16)
 
@@ -782,7 +795,8 @@ boot-probe step kept in the scratchpad, not the repository:
     MPL-2.0; the other 23 BSD, Zlib, 0BSD or Unlicense, alone or offered beside MIT and Apache-2.0.
   - **24 have a build script**, each generating Rust: Stylo's properties, ICU's data, `libm`'s
     configuration and the like. None compiles C.
-  - **18 publish no licence file**.
+  - **18 of its registry crates publish no licence file**, and the five it took by path publish
+    none either. Beta.7 makes it 24 (D.1).
 
 ### D.1 The crates
 
@@ -809,13 +823,19 @@ boot-probe step kept in the scratchpad, not the repository:
   - Its four `cfg` arms are 0.24's, which the spike patched; docs.rs's source of 0.25.0 has them
     unchanged.
   - The only thread it would join is in Stylo's pool, which sequential styling never starts.
-  - Stylo 0.24 is 323 files and 5.9 MB.
+  - Stylo 0.24 is 323 files and 5.9 MB; 0.25 is counted by the build.
 - **`anyrender_vello_cpu` 0.20, vendored in `third_party/anyrender_vello_cpu`**, with one change:
-  - `VelloCpuImageRenderer::with_settings(width, height, settings)`, which hands
-    `vello_cpu::RenderSettings` to its `RenderContext`;
-  - `resize` keeps those settings.
-
-  0.19 is 1,436 lines; the change is about twenty.
+  `VelloCpuImageRenderer::with_settings(width, height, settings)`, which hands
+  `vello_cpu::RenderSettings` to its painter's `RenderContext`.
+  - **The painter keeps the settings for every painter it makes.** `pattern_pixmap` draws a
+    pattern's tile in a painter of its own, made with `VelloCpuScenePainter::new` and so the
+    detected level. An SVG `<pattern>` would otherwise escape the pin on a host with AVX-512.
+  - **`resize` already keeps them in 0.20**, through `reset_with`; 0.19 rebuilt with
+    `RenderContext::new`.
+  - **`vello_common`'s pixel conversions also detect their own level**: premultiply, unpremultiply
+    and RGBA to RGB. They are integer arithmetic, so the result is the same at every level, and
+    they stay unpatched.
+  - 0.20's source is 1,493 lines; the change is about thirty.
 - **Both are named in `ports/Cargo.toml`'s `[patch.crates-io]`**, as `getrandom` and `ureq` are.
   Upstream's rule for Stylo and `anyrender` is that fixes go there; ours stay ours, as Phase 7's and
   8's did.
@@ -835,48 +855,75 @@ boot-probe step kept in the scratchpad, not the repository:
     other crate's directory, and one of the fourteen's without its note. A further MPL crate is a
     new decision.
 - **The licence texts**:
-  - **`cargo xtask licences`**, new, copies each crate's `LICENSE*`, `COPYING*` and `NOTICE*` from
-    Cargo's registry into `assets/licenses/<crate>/`. It covers each crate `shipped_crates` names
-    that has no directory there, and lists those that publish no licence file. The check stays
-    `dependency_licences`'s. A bump re-runs the command.
-  - **The 18 that publish none** take their texts from their repositories at the published version,
-    as each one's `repository` names:
+  - **`cargo xtask licences`**, new, copies each crate's `LICENSE*`, `COPYING*` and `NOTICE*`
+    from Cargo's registry into `assets/licenses/<crate>/`.
+    - **It covers every crate `shipped_crates` names**, not only those with no directory: it
+      writes a crate's files whose registry text differs from ours, so a bump that changes a
+      licence is caught.
+    - **It writes a crate's directory whole or not at all**, built beside it and renamed into
+      place, so an interrupted run leaves no half-copied directory that `dependency_licences`
+      would accept.
+    - It lists the crates that publish no licence file, whose texts a person adds.
+    - The check stays `dependency_licences`'s.
+  - **A `SOURCE` note names its crate's version**, and the host test fails a note whose version
+    is not the one `ports::CRATES` holds, so a bump of an MPL crate fails until its note moves.
+  - **The 24 that publish none at beta.7** take their texts from their repositories at the
+    published version, as each one's `repository` names. They are counted from beta.7's published
+    archives:
     - Stylo's six;
+    - Blitz's four, `blitz-dom`, `blitz-html`, `blitz-paint` and `blitz-traits`, with
+      `stylo_taffy`. The spike took them by path from a checkout, so its census did not count them;
+    - `parley_web`, new at beta.7;
     - `taffy`;
     - `anyrender`, `anyrender_svg` and `anyrender_vello_cpu`;
     - `selectors`, `app_units`, `to_shmem` and `to_shmem_derive`;
     - `wuff`, `void`, `debug_timer` and `image_filters_types`.
-  - Beta.6's crates hold 339 files, 1.7 MB.
+  - Beta.6's registry crates hold 339 licence files, 1.7 MB.
   - **They ship in every image from D**: `shipped_crates` takes `ports::CRATES` whole, test ports'
     crates among them. E's `nxweb` ships them in the release, and holding them back a part would
     need a second list.
 - **`ports::CRATES` gains them**, about 240 entries, and moves to a file of its own,
   `tools/xtask/src/ports/crates.rs`. `ports/Cargo.lock` gains about 215 packages; `userspace/`'s
   lock is untouched.
-- **`blitz-render` is in `SMALL`**, built at `release-small` (10 MB at beta.6, under spawn's 16
-  MiB). It is built by `cargo xtask ports` alone, where test ports are, never by `cmd_shipped`.
+- **`blitz-render` is built at `release-small`**: 10 MB at beta.6, under spawn's 16 MiB.
+  - **It is not in `SMALL`**: `cmd_shipped` builds every member of `SMALL`, and every release
+    build runs `cmd_shipped`.
+  - **A list of its own, the test ports built at `release-small`**, is built by `cmd_ports`
+    alone, where the other test ports are.
+  - **`build_small` takes the list it builds**, and `userspace_bin_path` resolves both lists to
+    the same directory.
 
 ### D.2 Fonts
 
-- **Four faces join `assets/fonts`**: DejaVu Serif, Serif Bold, Sans Oblique and Sans Mono
-  Oblique.
-  - They are 1,628,424 bytes, from DejaVu 2.37 as Ubuntu's `fonts-dejavu` packages it.
-  - That package is where the three already there came from: `DejaVuSans.ttf` is the same file,
-    byte for byte. Nothing is fetched.
-  - `LICENSE-DejaVu.txt` covers them.
+- **Seven faces join `assets/fonts`, so that every bold a page asks for is a face of its own.**
+  Blitz never draws a synthesised bold: `blitz-paint` applies a synthesis's skew, but not its
+  embolden, and its `font-embolden` feature is macOS-style stem darkening, not a bold.
+  - **The four the outline named**: DejaVu Serif, Serif Bold, Sans Oblique and Sans Mono Oblique.
+    With those alone, `fontique` matches bold italic sans to Sans Oblique, at regular weight, where
+    today it takes Sans Bold, skewed. Bold mono draws regular too.
+  - **Three more, the maintainer's call (2026-12-16)**: Sans Bold Oblique, Sans Mono Bold and Sans
+    Mono Bold Oblique.
+  - **Serif italic stays synthesised**, a skew of Serif or Serif Bold, which Blitz draws.
+  - **They are 2,863,252 bytes**, from DejaVu 2.37 as Ubuntu packages it, at 2.37-8:
+    - Serif and Serif Bold from `fonts-dejavu-core`, which also holds Sans and Sans Bold;
+    - Sans Oblique and Sans Bold Oblique from `fonts-dejavu-extra`;
+    - the three Mono faces from `fonts-dejavu-mono`, which also holds Sans Mono.
+
+    `DejaVuSans.ttf` in `assets/fonts` is the core package's, byte for byte. Nothing is fetched.
+  - `LICENSE-DejaVu.txt` covers them all, and its header, which names `fonts-dejavu-core`, gains
+    the other two packages.
 - **`/system/fonts` stages every `.ttf` in `assets/fonts`**, not the theme's faces alone, so the
   faces a page may use are by construction the ones the host renders with. The theme names two of
   them, as before. Terminus's `.psf` is the console's and stays out.
 - **A port reads the collection at start**, not compiled in:
   - it registers each `.ttf` in the directory it is given, **in name order**, with `fontique`'s
     `Collection::register_fonts`, system fonts off;
-  - `fontique` groups faces by family name, so DejaVu Sans gains its oblique.
+  - `fontique` groups faces by family name, so DejaVu Sans gains its obliques, and DejaVu Sans Mono
+    its bold and obliques.
 - **The generic families map by family name**:
   - `serif` is DejaVu Serif;
   - `monospace` is DejaVu Sans Mono;
   - `sans-serif`, `system-ui` and the rest are DejaVu Sans.
-
-  Bold oblique, serif italic and bold mono stay synthesised.
 
 ### D.3 A page rendered in a gate
 
@@ -884,8 +931,12 @@ boot-probe step kept in the scratchpad, not the repository:
   - **Its arguments**:
     - `PAGE` is a file, or `-` for its own page, compiled in;
     - `OUT` is a PPM to write, or `-` for none;
-    - `--simd avx2` narrows the detected level to AVX2 (`Level::as_avx2`), and is refused where the
-      CPU has no AVX2; without it, the detected level is used.
+    - `--simd avx2` or `--simd sse4.2` narrows the detected level (`Level::as_avx2`,
+      `Level::as_sse4_2`), and is refused where the CPU lacks it; without it, the detected level is
+      used.
+  - **It refuses what would render nothing**: a fonts directory with no face in it, and a buffer
+    of fewer than 256 distinct colours. Anti-aliased text and gradients make thousands, so a blank
+    page, or one drawn without fonts on both sides, fails instead of agreeing with itself.
   - **It renders** a viewport of 1024×768 at scale 1 in the light scheme, on white: the document is
     parsed, resolved, and painted by `blitz-paint` into `anyrender_vello_cpu`'s buffer, its
     renderer made `with_settings` at the level.
@@ -907,10 +958,19 @@ boot-probe step kept in the scratchpad, not the repository:
   -`. It requires an exit with 0 and the three lines, which it prints; its own verdict is that the
   page rendered.
 - **xtask compares**:
-  - before the boot, it builds `blitz-render` for the host, at the same profile with our toolchain,
-    and runs it on `assets/fonts`;
-  - after the boot, the guest's `pixels` line must be the host's. On a mismatch, it names the bands
-    that differ.
+  - **Before the boot**, it builds `blitz-render` for the host, at the same profile with our
+    toolchain, and runs `blitz-render --simd avx2 assets/fonts - -`.
+  - **After the boot**, the guest's `pixels` line must be the host's. On a mismatch, it names the
+    bands that differ.
+  - **It fails, never skips**:
+    - a host whose CPU has no AVX2, saying so;
+    - a host render that exits with anything but 0;
+    - a guest that prints no `pixels` line.
+  - **The guest has AVX2 in every gate**: `-cpu host` under KVM, and `-cpu max` under TCG, which
+    QEMU's 7.2 and later emulate with AVX2. The kernel enables AVX wherever CPUID offers it.
+- **If D.3's page meets a difference that is not a bug**, a last bit apart between the two
+  `libm`s, the bands say where. The build then either takes the cause out of the page, or gives
+  the comparison a tolerance, per channel and per pixel count, and says which.
 - **The time and the peak are printed, not held**: E sizes from them.
 - **CI**:
   - `ports/target` joins both caches. Their keys already hash `ports/`'s lock and manifests.
@@ -924,12 +984,14 @@ boot-probe step kept in the scratchpad, not the repository:
   - `blitz-render`'s bands line parsed, and a differing band named.
 - **Controls**, each failing a line:
   - the guest's buffer with one pixel changed: the hash, and the one band;
+  - an empty page, or no faces, on both sides: `blitz-render`'s refusal;
   - a face left out of `/system/fonts`: the hash;
   - Stylo's arm removed: the port's build;
   - `blitz-render` exiting with 1: boot-probe's verdict;
   - an MPL text in another crate's directory, or a `SOURCE` note missing: the host test.
-- **And a measurement**: the guest at SSE4.2 against the host at AVX2, which says whether the pin
-  carries weight on this page.
+- **And a measurement**: the guest at `--simd sse4.2` against the host at AVX2, which says whether
+  the pin carries weight on this page. The review's probe found it does on some scenes: a rotated
+  clip over translucent OKLCH gradients hashed differently at AVX2 and at SSE4.2.
 
 ### What changes in the docs
 
