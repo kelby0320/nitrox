@@ -330,9 +330,10 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
 - **Its features**: `blitz-dom` without its defaults, with `svg`, `woff` and `floats`; `blitz-paint`
   with `svg`. System fonts, accessibility and ICU's case mapping are off.
 - **Two crates are vendored, each with one change** (`third_party/<crate>/PATCHES.md`):
-  - **Stylo 0.25.0**, where a target that is not Unix, Windows or wasm32 takes wasm32's thread
-    handle, which joins nothing. Blitz styles on the calling thread, so Stylo's pool, the only
-    thread it would join, never starts.
+  - **Stylo 0.25.0**, where a target that is not Unix, Windows or wasm32 takes wasm32's
+    `DummyThreadHandle`. The type is only what `get_thread_handles` reports of the pool's threads,
+    for a profiler, and nothing here calls it. The pool joins its threads through `std`'s handles,
+    which ours has, so a document styled in parallel would be safe too.
   - **`anyrender_vello_cpu` 0.20.0**, which gains `with_settings`: a renderer whose painters, a
     pattern tile's among them, take `vello_cpu`'s settings, its SIMD level among them. Without it
     `vello_cpu` detects the level itself.
@@ -355,5 +356,6 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
   its own page, which prints the pixels' FNV-1a hash, one for each band of 64 rows, and its times
   and peak. xtask builds it for the host at the same profile, renders the page from `assets/fonts`,
   which `/system/fonts` holds whole, and requires the guest's hash be the host's, naming the bands
-  that differ. It refuses a fonts directory with no face and a picture of fewer than 256 colours,
-  so a page drawn blank on both sides cannot agree with itself.
+  that differ. It refuses faces of which none parses, or lacking a DejaVu family its generics
+  name, and a picture of fewer than 256 colours. So a page drawn blank, or without its text, on
+  both sides cannot agree with itself. Its own host tests, in `cargo xtask test`, hold both.

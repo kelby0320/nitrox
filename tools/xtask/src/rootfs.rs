@@ -266,19 +266,26 @@ pub(crate) fn splice_into(dst: &Path, offset: u64, src: &Path) -> R<()> {
 /// notice that covers them. A page's faces are then the host's by construction, as is the theme's,
 /// which must be among them.
 pub(crate) fn staged_faces() -> R<Vec<PathBuf>> {
-    let assets = repo_root().join("assets/fonts");
+    let theme = libdraw::theme::Theme::light();
+    faces_in(
+        &repo_root().join("assets/fonts"),
+        &[theme.font_ui.as_str(), libdraw::text::UI_BOLD_FONT_PATH, theme.font_mono.as_str()],
+    )
+}
+
+/// [`staged_faces`] from `assets`, whose `.ttf`s must include each of `theme`'s, by guest path.
+fn faces_in(assets: &Path, theme: &[&str]) -> R<Vec<PathBuf>> {
     let mut faces = Vec::new();
-    for entry in fs::read_dir(&assets)? {
+    for entry in fs::read_dir(assets)? {
         let path = entry?.path();
         if path.extension().is_some_and(|e| e == "ttf") {
             faces.push(path);
         }
     }
     faces.sort();
-    let theme = libdraw::theme::Theme::light();
-    for face in [theme.font_ui.as_str(), libdraw::text::UI_BOLD_FONT_PATH, theme.font_mono.as_str()] {
-        let path = font_asset(face)?;
-        if !faces.contains(&path) {
+    for face in theme {
+        let name = font_asset(face)?.file_name().map(|n| assets.join(n));
+        if !name.is_some_and(|n| faces.contains(&n)) {
             return Err(format!("the theme's face {face} is not a .ttf in {}", assets.display()).into());
         }
     }
@@ -354,6 +361,19 @@ fn stage_entries(dir: &Path, store: &str, programs: &[&str]) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A theme face missing from the fonts fails the build**, and one there passes.
+    #[test]
+    fn a_theme_face_missing_from_the_fonts_is_refused() {
+        let dir = std::env::temp_dir().join(format!("xtask-faces-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("A.ttf"), b"a").unwrap();
+        assert_eq!(faces_in(&dir, &["/system/fonts/A.ttf"]).unwrap().len(), 2, "A and the notice");
+        let why = faces_in(&dir, &["/system/fonts/A.ttf", "/system/fonts/B.ttf"]).unwrap_err().to_string();
+        assert!(why.contains("/system/fonts/B.ttf"), "{why}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// **`/system/fonts` holds every face in `assets/fonts`, the theme's among them**, and its notice:
     /// not the theme's faces alone, so a page's faces on the guest are the host's.

@@ -1031,6 +1031,9 @@ control that fails them. Where it departs:
   `/system/licenses` holds 256 crates' texts, in every image.
 - **`LICENSE-DejaVu.txt` is unchanged**: the three DejaVu packages ship the same copyright file,
   byte for byte, so it covers the new faces as it is.
+- **The Stylo patch is safe on firmer ground than the detail said.** `PlatformThreadHandle` is only
+  what `get_thread_handles` reports of the pool's threads, which nothing calls. The pool joins its
+  threads through `std`'s handles, so styling in parallel would be safe too.
 - **A live image sizes its roots by blocks, not bytes**: each file rounded up to whole 4 KiB
   blocks, and a block for each directory. The test live image's `install-root.img`, sized by bytes
   and 4 MiB more, ran out of blocks under 185 more licence directories of small files. The release

@@ -35,14 +35,20 @@ pub(crate) const SOURCE: &str = "SOURCE";
 pub(crate) fn cmd_licences() -> R<()> {
     let dir = repo_root().join("assets/licenses");
     let (mut written, mut none) = (Vec::new(), Vec::new());
-    for (name, version) in shipped_versions()? {
-        let from = source_of(&name, &version)?;
-        let texts = licence_files(&from)?;
+    let shipped = shipped_versions()?;
+    let mut names: Vec<&str> = shipped.iter().map(|(n, _)| n.as_str()).collect();
+    names.dedup();
+    for name in names {
+        let mut sets = Vec::new();
+        for (_, version) in shipped.iter().filter(|(n, _)| n == name) {
+            sets.push((version.clone(), licence_files(&source_of(name, version)?)?));
+        }
+        let texts = one_set(name, &sets)?;
         if texts.is_empty() {
-            none.push(format!("{name} {version}"));
-        } else if !same_texts(&dir.join(&name), &texts)? {
-            replace_whole(&dir.join(&name), &texts)?;
-            written.push(format!("{name} {version}"));
+            none.push(name.to_string());
+        } else if !same_texts(&dir.join(name), &texts)? {
+            replace_whole(&dir.join(name), &texts)?;
+            written.push(name.to_string());
         }
     }
     println!("xtask: licences written for {} crates: {written:?}", written.len());
@@ -82,10 +88,28 @@ pub(crate) fn locked_versions(lock: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Where the crate `name` at `version` is: `third_party/<name>` if vendored, else Cargo's registry.
+/// **The licence texts of a crate shipped at each version in `sets`**, which must be the same at
+/// every one: the crate has one directory, so texts that differ by version are a person's to settle.
+fn one_set(name: &str, sets: &[(String, Vec<PathBuf>)]) -> R<Vec<PathBuf>> {
+    let Some((first, texts)) = sets.first() else { return Ok(Vec::new()) };
+    let read = |files: &[PathBuf]| -> R<Vec<(Option<std::ffi::OsString>, Vec<u8>)>> {
+        files.iter().map(|f| Ok((f.file_name().map(|n| n.to_os_string()), fs::read(f)?))).collect()
+    };
+    let want = read(texts)?;
+    for (version, other) in &sets[1..] {
+        if read(other)? != want {
+            return Err(format!("{name} ships at {first} and {version}, whose licence texts differ").into());
+        }
+    }
+    Ok(texts.clone())
+}
+
+/// Where the crate `name` at `version` is: `third_party/<name>` if vendored at that version, else
+/// Cargo's registry.
 fn source_of(name: &str, version: &str) -> R<PathBuf> {
     let vendored = repo_root().join("third_party").join(name);
-    if vendored.join("Cargo.toml").is_file() {
+    let manifest = fs::read_to_string(vendored.join("Cargo.toml")).unwrap_or_default();
+    if package_version(&manifest) == Some(version) {
         return Ok(vendored);
     }
     let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
@@ -98,6 +122,12 @@ fn source_of(name: &str, version: &str) -> R<PathBuf> {
         }
     }
     Err(format!("{name} {version} is not in Cargo's registry: build what takes it first").into())
+}
+
+/// The version a manifest's `[package]` gives.
+fn package_version(manifest: &str) -> Option<&str> {
+    let package = manifest.split("[package]").nth(1)?.split("\n[").next()?;
+    package.lines().find_map(|l| l.trim().strip_prefix("version = \"")?.strip_suffix('"'))
 }
 
 /// The licence files at the top of a crate's directory, by name, sorted.
@@ -142,21 +172,29 @@ fn same_texts(dir: &Path, texts: &[PathBuf]) -> R<bool> {
 /// Make `dir` hold `texts`, keeping its [`SOURCE`] note: built beside it, then renamed into place.
 fn replace_whole(dir: &Path, texts: &[PathBuf]) -> R<()> {
     let name = dir.file_name().and_then(|n| n.to_str()).ok_or("a licence directory with no name")?;
-    let fresh = dir.with_file_name(format!(".{name}.new"));
-    if fresh.exists() {
-        fs::remove_dir_all(&fresh)?;
+    let (fresh, old) = (dir.with_file_name(format!(".{name}.new")), dir.with_file_name(format!(".{name}.old")));
+    // An interrupted run may have left the note in either copy beside the directory, or there alone.
+    let note = [dir, old.as_path(), fresh.as_path()].iter().map(|d| d.join(SOURCE)).find(|n| n.is_file());
+    let note = note.map(fs::read).transpose()?;
+    for stale in [&fresh, &old] {
+        if stale.exists() {
+            fs::remove_dir_all(stale)?;
+        }
     }
     fs::create_dir_all(&fresh)?;
     for text in texts {
         fs::copy(text, fresh.join(text.file_name().ok_or("a licence with no name")?))?;
     }
-    if dir.join(SOURCE).is_file() {
-        fs::copy(dir.join(SOURCE), fresh.join(SOURCE))?;
+    if let Some(note) = note {
+        fs::write(fresh.join(SOURCE), note)?;
     }
     if dir.exists() {
-        fs::remove_dir_all(dir)?;
+        fs::rename(dir, &old)?;
     }
     fs::rename(&fresh, dir)?;
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+    }
     Ok(())
 }
 
@@ -258,6 +296,45 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("c").join("LICENSE-MIT")).unwrap(), "MIT, new\n");
         assert!(dir.join("c").join(SOURCE).is_file(), "the note kept");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it");
+        let _ = fs::remove_dir_all(&from);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// **A crate shipped at two versions takes their texts only if they are the same**, and a
+    /// vendored copy only at its own version.
+    #[test]
+    fn two_versions_must_agree_and_a_vendored_copy_holds_its_own() {
+        let (a, b) = (scratch("v1"), scratch("v2"));
+        fs::write(a.join("LICENSE-MIT"), "MIT\n").unwrap();
+        fs::write(b.join("LICENSE-MIT"), "MIT\n").unwrap();
+        let sets = |a: &Path, b: &Path| {
+            vec![("1.0.0".to_string(), licence_files(a).unwrap()), ("2.0.0".to_string(), licence_files(b).unwrap())]
+        };
+        assert_eq!(one_set("c", &sets(&a, &b)).unwrap().len(), 1);
+        fs::write(b.join("NOTICE"), "a notice\n").unwrap();
+        let why = one_set("c", &sets(&a, &b)).unwrap_err().to_string();
+        assert!(why.contains("c ships at 1.0.0 and 2.0.0"), "{why}");
+        let manifest = "[package]\nname = \"c\"\nversion = \"0.25.0\"\n\n[dependencies.d]\nversion = \"1.0.0\"\n";
+        assert_eq!(package_version(manifest), Some("0.25.0"));
+        let _ = fs::remove_dir_all(&a);
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    /// **A replacement interrupted between its renames loses no note**: the next run finds the note
+    /// in the copy an earlier one left beside the directory, and leaves nothing beside it after.
+    #[test]
+    fn an_interrupted_replacement_keeps_its_note() {
+        let (from, dir) = (scratch("from-i"), scratch("to-i"));
+        fs::write(from.join("LICENSE"), "MPL\n").unwrap();
+        let texts = licence_files(&from).unwrap();
+        for left in [".c.new", ".c.old"] {
+            write(&dir, left, "LICENSE", "MPL\n");
+            write(&dir, left, SOURCE, "c 1.0.0 is MPL-2.0.\n");
+            replace_whole(&dir.join("c"), &texts).unwrap();
+            assert!(dir.join("c").join(SOURCE).is_file(), "the note kept from {left}");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it after {left}");
+            fs::remove_dir_all(dir.join("c")).unwrap();
+        }
         let _ = fs::remove_dir_all(&from);
         let _ = fs::remove_dir_all(&dir);
     }

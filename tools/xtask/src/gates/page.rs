@@ -51,9 +51,9 @@ pub(crate) fn check(transcript: &[u8], host: &Rendered) -> R<()> {
         println!("xtask: the guest rendered blitz-render's page as the host does, {} ✓", host.pixels);
         return Ok(());
     }
-    let differ: Vec<String> = (host.bands.iter().zip(&guest.bands).enumerate())
-        .filter(|(_, (h, g))| h != g)
-        .map(|(i, _)| format!("rows {}..{}", i * BAND_ROWS, (i + 1) * BAND_ROWS))
+    let differ: Vec<String> = (0..host.bands.len().max(guest.bands.len()))
+        .filter(|&i| host.bands.get(i) != guest.bands.get(i))
+        .map(|i| format!("rows {}..{}", i * BAND_ROWS, (i + 1) * BAND_ROWS))
         .collect();
     Err(format!(
         "the guest's page is not the host's: pixels {} against {}, differing in {differ:?}",
@@ -81,5 +81,8 @@ mod tests {
         let why = check(other.as_bytes(), &host).unwrap_err().to_string();
         assert!(why.contains("[\"rows 64..128\"]"), "{why}");
         assert!(check(b"boot-probe: a page renders FAIL\n", &host).is_err());
+        let short = "boot-probe: blitz-render: pixels 0100; 3616 colours\nboot-probe: blitz-render: bands aaaa bbbb\n";
+        let why = check(short.as_bytes(), &host).unwrap_err().to_string();
+        assert!(why.contains("[\"rows 128..192\"]"), "a band the guest lacks differs: {why}");
     }
 }
