@@ -374,3 +374,194 @@ fn a_table_rebuilt_keeps_no_earlier_anonymous_box() {
     }
     assert!(counts.windows(3).all(|w| w[0] == w[2]), "nodes after each build, as inline-table then table: {counts:?}");
 }
+
+/// The children of the element `selector` names as its layout lays them out.
+fn layout_children(doc: &HtmlDocument, selector: &str) -> Vec<blitz_traits::node_id::NodeId> {
+    let id = doc.as_ref().query_selector(selector).unwrap().unwrap();
+    let children = doc.as_ref().get_node(id).unwrap().layout_children.borrow();
+    children.iter().flatten().copied().collect()
+}
+
+/// **Width and height attributes HTML refuses give an image no size**: `inf`, a negative, a
+/// percentage and a zero keep no place for an image never read, and the page is drawn; a canvas
+/// whose width is refused takes its default. One given a width alone by its style takes its height by the
+/// attributes' ratio.
+#[test]
+fn refused_width_and_height_attributes_give_no_size() {
+    let block = "<div style='width:40px;height:20px;background:rgb(40,60,200)'></div>";
+    let image = |x: u32, attrs: &str, style: &str| {
+        placed(x, 0, &format!("<img src=missing.png {attrs} style='display:block;height:auto;{style}'>{block}"))
+    };
+    let body = [
+        image(0, "width=inf height=30", ""),
+        image(50, "width=40 height=inf", ""),
+        image(100, "width=-40 height=30", ""),
+        image(150, "width=40 height=50%", ""),
+        image(300, "width=0 height=30", ""),
+        image(200, "width=40 height=30", "width:20px"),
+        placed(250, 0, &format!("<canvas width=inf height=20 style='display:block'></canvas>{block}")),
+    ]
+    .concat();
+    let pixels = squares("refused", &body);
+    for x in [20, 70, 120, 170, 320] {
+        assert_eq!(at(&pixels, 400, x, 10), BLUE, "no place kept at {x}");
+    }
+    assert_eq!(at(&pixels, 400, 210, 10), WHITE, "a 20 by 15 place");
+    assert_eq!(at(&pixels, 400, 210, 20), BLUE, "the block below it");
+    assert_eq!(at(&pixels, 400, 270, 30), BLUE, "the block below a 20 pixel canvas");
+}
+
+/// **A table's own height is its rows', and a caption is added to it**, as CSS 2.1 § 17.4 has it:
+/// a table 100 pixels tall with a 20 pixel caption is 120 tall in a block.
+#[test]
+fn a_tables_own_height_is_its_rows_and_its_caption_is_added() {
+    let body = "<table style='height:100px;border-spacing:0'><caption style='height:20px;background:rgb(40,60,200)'>\
+                </caption><tr><td style='padding:0;width:40px;background:rgb(30,180,60)'></td></tr></table>";
+    let pixels = squares("own", body);
+    assert_eq!(at(&pixels, 400, 2, 10), BLUE, "the caption");
+    assert_eq!(at(&pixels, 400, 2, 115), GREEN, "the rows, 100 tall below it");
+    assert_eq!(at(&pixels, 400, 2, 125), WHITE, "nothing past them");
+}
+
+/// **A restyle that builds no box keeps a table's anonymous boxes, and restyles them from the box
+/// they were made in**: a colour given the table reaches its loose text with the same anonymous
+/// cell, and loose text in a row keeps the row's colour.
+#[test]
+fn a_restyle_keeps_a_tables_anonymous_boxes_and_their_inheritance() {
+    let mut doc = laid_out(
+        "<body style='margin:0;font:40px/1 sans-serif'><div id=t style='display:table'>HH</div>\
+         <div id=r style='display:table'><div style='display:table-row;color:rgb(30,180,60)'>HH</div></div></body>",
+    );
+    let (before, row_before) = (layout_children(&doc, "#t"), layout_children(&doc, "#r"));
+    for (selector, property, value) in [("#t", "color", "rgb(200,40,40)"), ("#r", "background-color", "white")] {
+        let id = doc.as_ref().query_selector(selector).unwrap().unwrap();
+        doc.as_mut().mutate().set_style_property(id, property, value);
+    }
+    doc.as_mut().resolve_frame(Timestamp::ZERO);
+    assert_eq!((layout_children(&doc, "#t"), layout_children(&doc, "#r")), (before, row_before), "the same cells");
+    let pixels = Painter::new(level()).paint(doc.as_mut(), 400, 300).to_vec();
+    let ink = |rows: std::ops::Range<u32>| {
+        let pixels = &pixels;
+        rows.flat_map(move |y| (0..80).map(move |x| at(pixels, 400, x, y))).filter(|p| *p != WHITE).collect::<Vec<_>>()
+    };
+    let (red, green) = (ink(0..40), ink(40..80));
+    assert!(red.iter().any(|p| p[0] > 150 && p[1] < 80), "the table's text in its new colour");
+    assert!(green.iter().any(|p| p[1] > 150 && p[0] < 80), "the row's text in the row's colour");
+}
+
+/// **A selection from text in an anonymous cell reads**, and outlives a restyle in the table.
+#[test]
+fn a_selection_from_an_anonymous_cell_reads() {
+    let mut doc =
+        laid_out("<body><div id=t style='display:table'>loose <b id=b>text</b></div><p id=p>after</p></body>");
+    let cell = layout_children(&doc, "#t")[0];
+    let p = doc.as_ref().query_selector("#p").unwrap().unwrap();
+    doc.as_mut().set_text_selection(cell, 0, p, 5);
+    assert_eq!(doc.as_ref().get_selected_text().as_deref(), Some("loose text after"));
+    let b = doc.as_ref().query_selector("#b").unwrap().unwrap();
+    doc.as_mut().mutate().set_style_property(b, "font-style", "italic");
+    doc.as_mut().resolve_frame(Timestamp::ZERO);
+    assert_eq!(doc.as_ref().get_selected_text().as_deref(), Some("loose text after"), "after a restyle");
+}
+
+/// **Captions on both sides of a table each keep their side**: above, the rows, below.
+#[test]
+fn captions_on_both_sides_keep_their_sides() {
+    let body = "<table style='border-spacing:0'>\
+                <caption style='height:20px;background:rgb(40,60,200)'></caption>\
+                <caption style='caption-side:bottom;height:20px;background:rgb(200,40,40)'></caption>\
+                <tr><td style='padding:0'><img src=g.png style='display:block'></td></tr></table>";
+    let pixels = squares("sides", body);
+    let column: Vec<[u8; 3]> = [10, 40, 70, 90].iter().map(|&y| at(&pixels, 400, 20, y)).collect();
+    assert_eq!(column, [BLUE, GREEN, RED, WHITE], "rows 10, 40, 70 and 90");
+}
+
+/// **A caption's border and padding are its layout's**, its background clipped to its content
+/// box, and **its overflow is its own**: a block wider than the table reaches past it.
+#[test]
+fn a_captions_border_padding_and_overflow_are_kept() {
+    let caption = "<caption style='border:4px solid rgb(0,0,0);padding:6px;background:rgb(40,60,200);\
+                   background-clip:content-box;height:20px'><div style='width:300px;height:5px'></div></caption>";
+    let html = format!(
+        "<table id=t style='border-spacing:0'>{caption}<tr><td style='padding:0'><img src=g.png style='display:block'></td></tr></table>"
+    );
+    let pixels = squares("framed", &html);
+    assert_eq!(at(&pixels, 400, 1, 1), [0, 0, 0], "its border");
+    assert_eq!(at(&pixels, 400, 7, 7), WHITE, "its padding, unpainted");
+    assert_eq!(at(&pixels, 400, 15, 15), BLUE, "its content box");
+    let doc = laid_out(&format!("<body style='margin:0'>{}</body>", html.replace("<img", "<img width=40 height=40")));
+    let caption = doc.as_ref().query_selector("caption").unwrap().unwrap();
+    let overflow = doc.as_ref().get_node(caption).unwrap().final_layout().scrollable_overflow_rect;
+    assert!(overflow.right() >= 300.0, "the caption's overflow reaches its wide block: {overflow:?}");
+}
+
+/// **An inline table's baseline is its first row's, below a caption above it**: its text sits on
+/// the line's.
+#[test]
+fn an_inline_tables_baseline_is_below_its_caption() {
+    let body = "<div style='font:40px/1 sans-serif'>HH<span style='display:inline-table'>\
+                <span style='display:table-caption;height:30px'></span>\
+                <span style='display:table-row'><span style='display:table-cell'>HH</span></span></span></div>";
+    let pixels = squares("baseline", body);
+    let inked_rows = |x: std::ops::Range<u32>| {
+        let pixels = &pixels;
+        (0..120).filter(move |&y| x.clone().any(|x| at(pixels, 400, x, y)[0] < 100)).collect::<Vec<_>>()
+    };
+    let (outside, inside) = (inked_rows(0..50), inked_rows(70..120));
+    assert!(!outside.is_empty() && outside == inside, "on one baseline: {outside:?} and {inside:?}");
+}
+
+/// **What the walk sorts is placed as its kind says**: a positioned box makes no column and is
+/// drawn where it is put; a box styled a caption in a row is a cell's content beside the row's
+/// cell; and loose children after a real cell make a cell of their own after it.
+#[test]
+fn the_walk_places_each_kind_of_child() {
+    let cell = |file: &str| format!("<div style='display:table-cell'><img src={file} style='display:block'></div>");
+    let body = [
+        placed(0, 0, &format!(
+            "<div style='display:table;border-spacing:10px'><img src=r.png style='position:absolute;left:300px;top:0'>{}</div>",
+            cell("g.png")
+        )),
+        placed(0, 100, &format!(
+            "<div style='display:table;border-spacing:0'><div style='display:table-row'>{}\
+             <div style='display:table-caption'><img src=b.png style='display:block'></div></div></div>",
+            cell("g.png")
+        )),
+        placed(0, 150, &format!(
+            "<div style='display:table;border-spacing:0;line-height:0'><img src=r.png>{}<img src=b.png></div>",
+            cell("g.png")
+        )),
+    ]
+    .concat();
+    let pixels = squares("kinds", &body);
+    assert_eq!(at(&pixels, 400, 320, 20), RED, "the positioned image, where it is put");
+    assert_eq!(at(&pixels, 400, 15, 30), GREEN, "the cell, one spacing in: no column before it");
+    assert_eq!(at(&pixels, 400, 20, 120), GREEN, "the row's cell");
+    assert_eq!(at(&pixels, 400, 60, 120), BLUE, "the caption-styled box, beside it");
+    let row: Vec<[u8; 3]> = [20, 60, 100].iter().map(|&x| at(&pixels, 400, x, 170)).collect();
+    assert_eq!(row, [RED, GREEN, BLUE], "loose, cell, loose");
+}
+
+/// **A table's, a row group's and a row's `::before` and `::after` are drawn**, wrapped as their
+/// loose children are; one styled a cell is a cell, its border the collapsed table's.
+#[test]
+fn a_table_boxs_pseudo_elements_are_drawn() {
+    let style = "<style>.b::before, .a::after { content: ''; display: inline-block; width: 40px; height: 40px }\
+                 .b::before { background: rgb(200,40,40) } .a::after { background: rgb(40,60,200) }\
+                 .c::before { content: ''; display: table-cell; width: 20px; height: 20px; \
+                 border: 4px solid rgb(0,0,0) }</style>";
+    let body = [
+        style.to_string(),
+        placed(0, 0, "<div class=b style='display:table'></div>"),
+        placed(60, 0, "<div style='display:table'><div class=a style='display:table-row-group'></div></div>"),
+        placed(120, 0, "<div style='display:table'><div class='b a' style='display:table-row'></div></div>"),
+        placed(0, 100, "<div class=c style='display:table;border-collapse:collapse'></div>"),
+    ]
+    .concat();
+    let pixels = squares("pseudo", &body);
+    assert_eq!(at(&pixels, 400, 20, 20), RED, "a table's ::before");
+    assert_eq!(at(&pixels, 400, 80, 20), BLUE, "a row group's ::after");
+    let row: Vec<[u8; 3]> = [140, 180].iter().map(|&x| at(&pixels, 400, x, 20)).collect();
+    assert_eq!(row, [RED, BLUE], "a row's, in one cell");
+    assert_eq!(at(&pixels, 400, 10, 101), [0, 0, 0], "a ::before cell's border, the collapsed table's");
+}

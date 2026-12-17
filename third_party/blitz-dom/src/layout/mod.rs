@@ -88,6 +88,20 @@ fn tag_intrinsic_sizes(
     (IntrinsicSizes::default(), DEFAULT_OBJECT_SIZE)
 }
 
+/// An element's `width` and `height` attributes in pixels, read by HTML's rules for dimension
+/// values: a percentage, or a value those rules refuse (`inf`, a negative), is none.
+pub(crate) fn dimension_attrs(element: &crate::node::ElementData) -> taffy::Size<Option<f32>> {
+    use style::servo::attr::{LengthOrPercentageOrAuto, parse_length};
+    let read = |name| match element.attr(name).map(parse_length) {
+        Some(LengthOrPercentageOrAuto::Length(length)) => Some(length.to_f32_px()),
+        _ => None,
+    };
+    taffy::Size {
+        width: read(local_name!("width")),
+        height: read(local_name!("height")),
+    }
+}
+
 pub(crate) fn resolve_calc_value(calc: CalcHandle, parent_size: f32) -> f32 {
     let calc = unsafe { &*(calc.ptr() as *const CalcLengthPercentage) };
     let result = calc.resolve(CSSPixelLength::new(parent_size));
@@ -438,14 +452,7 @@ impl LayoutPassState<'_> {
                     // are already part of the style. They are only read here for the
                     // elements whose attributes determine their *intrinsic* size
                     // (canvas, custom widgets on canvas tags, and an image not yet loaded).
-                    let attr_size = taffy::Size {
-                        width: element_data
-                            .attr(local_name!("width"))
-                            .and_then(|val| val.parse::<f32>().ok()),
-                        height: element_data
-                            .attr(local_name!("height"))
-                            .and_then(|val| val.parse::<f32>().ok()),
-                    };
+                    let attr_size = dimension_attrs(element_data);
 
                     // Get the element's intrinsic dimensions and default object size
                     let (intrinsic_sizes, default_object_size) = match &element_data.special_data {

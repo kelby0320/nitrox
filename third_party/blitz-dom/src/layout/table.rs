@@ -31,7 +31,7 @@ use taffy::{
 use crate::BaseDocument;
 use crate::layout::LayoutPassState;
 
-use super::construct::create_anonymous_node;
+use super::construct::{create_anonymous_node, flush_pseudo_elements};
 use super::damage::{CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC};
 use super::resolve_calc_value;
 
@@ -53,6 +53,8 @@ pub struct TableContext {
     /// The table's captions, in document order. They take no part in the table grid: each is laid
     /// out across the table, above or below its rows.
     pub captions: Vec<TableCaption>,
+    /// Each anonymous row and cell made for the table, with the box whose style it inherits.
+    pub(crate) anonymous_holders: Vec<(NodeId, NodeId)>,
     pub computed_grid_info: AtomicRefCell<Option<DetailedGridInfo<Atom>>>,
     pub border_style: Option<ServoArc<Border>>,
     pub border_collapse: BorderCollapse,
@@ -136,12 +138,28 @@ pub struct TableCaption {
     pub below: bool,
 }
 
-/// What the walk of a table generates beside its grid: the anonymous rows and cells it wrapped
-/// loose children in, which the table's next construction frees, and the captions it found.
-#[derive(Default)]
+/// What the walk of `table` generates beside its grid: the anonymous rows and cells it wrapped
+/// loose children in, which the table's next construction frees, each with the box it was made in,
+/// and the captions it found.
 struct Generated {
+    table: NodeId,
     anonymous: Vec<NodeId>,
+    holders: Vec<(NodeId, NodeId)>,
     captions: Vec<TableCaption>,
+}
+
+impl Generated {
+    /// An anonymous row or cell, styled as `pseudo` from `holder`, recorded. A cell's parent is the
+    /// table, whose layout children list it, as a selection in an anonymous box needs.
+    fn make(&mut self, doc: &mut BaseDocument, holder: NodeId, pseudo: &PseudoElement) -> NodeId {
+        let node_id = create_anonymous_node(doc, holder, pseudo);
+        if *pseudo == PseudoElement::ServoAnonymousTableCell {
+            doc.nodes[node_id].parent = Some(self.table);
+        }
+        self.anonymous.push(node_id);
+        self.holders.push((node_id, holder));
+        node_id
+    }
 }
 
 /// Where a list of children sits in a table, for the anonymous boxes CSS 2.1 § 17.2.1 wraps around
@@ -213,24 +231,29 @@ struct Run {
     cell: Option<NodeId>,
 }
 
-/// `children` of `parent`, a box at `level`, as the walk takes them: each run of those that do not
-/// belong at `level` wrapped in an anonymous cell, and at a table or a row group, a run of those and
-/// of cells in an anonymous row (CSS 2.1 § 17.2.1). The anonymous boxes borrow their children, and
-/// are added to `anonymous`.
+/// The children of `parent`, a box at `level`, as the walk takes them, its `::before` first and its
+/// `::after` last: each run of those that do not belong at `level` wrapped in an anonymous cell,
+/// and at a table or a row group, a run of those and of cells in an anonymous row (CSS 2.1
+/// § 17.2.1). The anonymous boxes borrow their children, and are recorded in `generated`.
 fn fixed_children(
     doc: &mut BaseDocument,
     parent: NodeId,
     children: &[NodeId],
     level: Level,
-    anonymous: &mut Vec<NodeId>,
+    generated: &mut Generated,
 ) -> Vec<NodeId> {
+    let node = &doc.nodes[parent];
+    let listed: Vec<NodeId> = (node.before().into_iter())
+        .chain(children.iter().copied())
+        .chain(node.after())
+        .collect();
     let mut fixed = Vec::new();
     fix_up(
         doc,
         parent,
-        children,
+        &listed,
         level,
-        anonymous,
+        generated,
         &mut Run::default(),
         &mut fixed,
     );
@@ -242,7 +265,7 @@ fn fix_up(
     parent: NodeId,
     children: &[NodeId],
     level: Level,
-    anonymous: &mut Vec<NodeId>,
+    generated: &mut Generated,
     run: &mut Run,
     fixed: &mut Vec<NodeId>,
 ) {
@@ -261,7 +284,7 @@ fn fix_up(
                 doc.nodes[child_id]
                     .remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
                 let children = doc.nodes[child_id].children.clone();
-                fix_up(doc, parent, &children, level, anonymous, run, fixed);
+                fix_up(doc, parent, &children, level, generated, run, fixed);
             }
             Fit::Cell if level == Level::Row => {
                 run.cell = None;
@@ -269,7 +292,7 @@ fn fix_up(
             }
             Fit::Cell => {
                 run.cell = None;
-                let row = open_row(doc, parent, anonymous, run, fixed);
+                let row = open_row(doc, parent, generated, run, fixed);
                 doc.nodes[row].children.push(child_id);
             }
             Fit::Loose => {
@@ -278,14 +301,10 @@ fn fix_up(
                     None => {
                         let holder = match level {
                             Level::Row => parent,
-                            _ => open_row(doc, parent, anonymous, run, fixed),
+                            _ => open_row(doc, parent, generated, run, fixed),
                         };
-                        let cell = create_anonymous_node(
-                            doc,
-                            holder,
-                            &PseudoElement::ServoAnonymousTableCell,
-                        );
-                        anonymous.push(cell);
+                        let cell =
+                            generated.make(doc, holder, &PseudoElement::ServoAnonymousTableCell);
                         match level {
                             Level::Row => fixed.push(cell),
                             _ => doc.nodes[holder].children.push(cell),
@@ -304,15 +323,14 @@ fn fix_up(
 fn open_row(
     doc: &mut BaseDocument,
     parent: NodeId,
-    anonymous: &mut Vec<NodeId>,
+    generated: &mut Generated,
     run: &mut Run,
     fixed: &mut Vec<NodeId>,
 ) -> NodeId {
     if let Some(row) = run.row {
         return row;
     }
-    let row = create_anonymous_node(doc, parent, &PseudoElement::ServoAnonymousTableRow);
-    anonymous.push(row);
+    let row = generated.make(doc, parent, &PseudoElement::ServoAnonymousTableRow);
     fixed.push(row);
     run.row = Some(row);
     row
@@ -469,13 +487,18 @@ pub(crate) fn build_table_context(
             _ => 1,
         }
     };
-    let mut generated = Generated::default();
+    let mut generated = Generated {
+        table: table_root_node_id,
+        anonymous: Vec::new(),
+        holders: Vec::new(),
+        captions: Vec::new(),
+    };
     let fixed = fixed_children(
         doc,
         table_root_node_id,
         &children,
         Level::Table,
-        &mut generated.anonymous,
+        &mut generated,
     );
     for order in 0..3 {
         for child_id in fixed.iter().copied() {
@@ -637,6 +660,7 @@ pub(crate) fn build_table_context(
             rows,
             columns,
             captions: generated.captions,
+            anonymous_holders: generated.holders,
             computed_grid_info: AtomicRefCell::new(None),
             border_collapse,
             border_style: first_cell_border,
@@ -784,15 +808,11 @@ fn collect_table_cells(
         | DisplayInside::TableHeaderGroup
         | DisplayInside::TableFooterGroup
         | DisplayInside::Contents => {
+            // A row group is no layout child, so nothing else makes its pseudo-elements
+            flush_pseudo_elements(doc, node_id);
             let first_row = rows.len();
             let children = std::mem::take(&mut doc.nodes[node_id].children);
-            let fixed = fixed_children(
-                doc,
-                node_id,
-                &children,
-                Level::RowGroup,
-                &mut generated.anonymous,
-            );
+            let fixed = fixed_children(doc, node_id, &children, Level::RowGroup, generated);
             for child_id in fixed.iter().copied() {
                 doc.nodes[child_id]
                     .remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
@@ -821,6 +841,9 @@ fn collect_table_cells(
             }
         }
         DisplayInside::TableRow => {
+            // A row is no layout child, so nothing else makes its pseudo-elements
+            flush_pseudo_elements(doc, node_id);
+            let node = &mut doc.nodes[node_id];
             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
             *row += 1;
             cursor.start_row();
@@ -837,13 +860,7 @@ fn collect_table_cells(
             });
 
             let children = std::mem::take(&mut doc.nodes[node_id].children);
-            let fixed = fixed_children(
-                doc,
-                node_id,
-                &children,
-                Level::Row,
-                &mut generated.anonymous,
-            );
+            let fixed = fixed_children(doc, node_id, &children, Level::Row, generated);
             for child_id in fixed.iter().copied() {
                 collect_table_cells(
                     doc,
@@ -885,8 +902,8 @@ fn collect_table_cells(
                 style.border = taffy::Rect::ZERO.map(style_helpers::length);
             }
 
-            // An anonymous cell has no border to give the collapsed model
-            if first_cell_border.is_none() && !node.is_anonymous() {
+            // A cell the walk made has no border to give the collapsed model
+            if first_cell_border.is_none() && !generated.anonymous.contains(&node_id) {
                 *first_cell_border = Some(stylo_style.clone_border());
             }
 

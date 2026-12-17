@@ -4356,13 +4356,11 @@ mod change_tracking_tests {
 /// Whether `image` arriving for `element` changes the size it was laid out at: its `width` and
 /// `height` attributes, both or neither, until then.
 fn arrival_resizes(element: &ElementData, image: &ImageData) -> bool {
-    let attr = |name| {
-        let value = element
-            .attr(name)
-            .and_then(|value| value.parse::<f32>().ok());
-        value.filter(|value| *value > 0.0)
-    };
-    let before = attr(local_name!("width")).zip(attr(local_name!("height")));
+    let attrs = crate::layout::dimension_attrs(element);
+    let before = attrs
+        .width
+        .zip(attrs.height)
+        .filter(|(width, height)| *width > 0.0 && *height > 0.0);
     match image {
         ImageData::Raster(raster) => before != Some((raster.width as f32, raster.height as f32)),
         #[cfg(feature = "svg")]

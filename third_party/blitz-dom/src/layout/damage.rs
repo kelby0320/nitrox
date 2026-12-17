@@ -4,7 +4,7 @@ use markup5ever::local_name;
 use stylo_taffy::CopyStyleGetters;
 
 use crate::net::ResourceHandler;
-use crate::node::NodeFlags;
+use crate::node::{NodeFlags, SpecialElementData};
 use crate::stylo::BlitzNode;
 use crate::tree::NodeTree;
 use crate::{
@@ -203,7 +203,7 @@ impl BaseDocument {
             return RestyleDamage::empty();
         }
 
-        // Cascade once from the owner, sharing the result across its anonymous boxes.
+        // Cascade once from the owner, sharing the result across its anonymous blocks.
         let style = {
             let Some(parent_style) = self.nodes[node_id].primary_styles() else {
                 return RestyleDamage::empty();
@@ -221,6 +221,11 @@ impl BaseDocument {
         let anonymous_blocks = std::mem::take(&mut self.nodes[node_id].anonymous_blocks);
         let mut damage_for_parent = RestyleDamage::empty();
         for &anonymous_id in &anonymous_blocks {
+            // A table's anonymous row or cell keeps its own pseudo-element, styled from the box it
+            // was made in: styled as a block, it would be rebuilt at every restyle.
+            let style = self
+                .table_box_style(node_id, anonymous_id)
+                .unwrap_or(style.clone());
             let (mut damage, changed) = {
                 // Skip boxes whose node, style data, or previous style is unavailable.
                 let Some(node) = self.nodes.get_mut(anonymous_id) else {
@@ -272,6 +277,37 @@ impl BaseDocument {
         // Restore the ownership list and return the combined damage.
         self.nodes[node_id].anonymous_blocks = anonymous_blocks;
         damage_for_parent
+    }
+
+    /// The style of `anonymous_id`, if it is an anonymous row or cell of the table `owner`: its own
+    /// pseudo-element's, cascaded from the box it was made in.
+    fn table_box_style(
+        &self,
+        owner: NodeId,
+        anonymous_id: NodeId,
+    ) -> Option<style::servo_arc::Arc<ComputedValues>> {
+        let pseudo = self.nodes.get(anonymous_id)?.primary_styles()?.pseudo()?;
+        if !matches!(
+            pseudo,
+            PseudoElement::ServoAnonymousTableRow | PseudoElement::ServoAnonymousTableCell
+        ) {
+            return None;
+        }
+        let SpecialElementData::TableRoot(table) = &self.nodes[owner].element_data()?.special_data
+        else {
+            return None;
+        };
+        let (_, holder) = *table
+            .anonymous_holders
+            .iter()
+            .find(|(id, _)| *id == anonymous_id)?;
+        let parent_style = self.nodes.get(holder)?.primary_styles()?;
+        let read_guard = self.guard.read();
+        let guards = StylesheetGuards::same(&read_guard);
+        Some(
+            self.stylist
+                .style_for_anonymous::<BlitzNode>(&guards, &pseudo, &parent_style),
+        )
     }
 
     /// Mark every node in the document with `ALL_DAMAGE` (non-incremental

@@ -288,3 +288,20 @@ fn an_image_with_a_width_and_height_keeps_its_place_before_it_comes() {
     let text = |pixels: &[u8]| pixels.chunks(600 * 4).map(|row| row[..440 * 4].to_vec()).collect::<Vec<_>>();
     assert!(text(&early) == text(&whole), "the text wrapped before the picture came");
 }
+
+/// **An image arriving at the size its attributes gave leaves the page as it was laid out**, which
+/// was right: beside a float, the page settles as the host's render.
+#[test]
+fn an_image_arriving_at_its_attributes_size_leaves_the_page_right() {
+    let dir = scratch("same");
+    fs::create_dir_all(dir.join("slow")).unwrap();
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 120, 120);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.write_header().unwrap().write_image_data(&[30, 120, 200].repeat(120 * 120)).unwrap();
+    fs::write(dir.join("slow/square.png"), png).unwrap();
+    let float = "<div style='float:right;margin:0 0 8px 8px'>\
+                 <img src=slow/square.png width=120 height=120 style='display:block'></div>";
+    let (_served, mut browser) = late(&dir, &format!("{float}{PROSE}{PROSE}"));
+    assert!(settled(&mut browser) == rendered(&dir, "late.html", 0.0), "the text wrapped around the float");
+}
