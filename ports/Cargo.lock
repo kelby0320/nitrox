@@ -1102,9 +1102,12 @@ dependencies = [
  "blitz-html",
  "blitz-paint",
  "blitz-traits",
+ "data-url",
  "fearless_simd",
  "parley",
  "peniko",
+ "percent-encoding",
+ "png",
  "vello_cpu",
 ]
 
