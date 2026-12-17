@@ -381,9 +381,10 @@ pub fn run(asked: Args) -> Result<(), String> {
         {
             browser.paste(text);
         }
-        page_changed |= browser.wants_frame();
         let mut damage = None;
-        if page_changed && let Some(rgba) = browser.frame() {
+        if browser.needs_frame(page_changed)
+            && let Some(rgba) = browser.frame()
+        {
             chrome.take_page(rgba);
             damage = Some(());
         }

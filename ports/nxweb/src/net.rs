@@ -1,26 +1,29 @@
-//! The network as Blitz asks it: a page's resources fetched on six threads, and a navigation on a
+//! The network as Blitz asks it: six of a page's resources fetched at once, and a navigation on a
 //! thread of its own. Every request a page makes ends in its handler's `bytes` or `error`, once, and
 //! only then is it counted done and the window rung.
 
-use std::collections::VecDeque;
 use std::io::Cursor;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use libhttps::jar::Jar;
 use libhttps::trust::Trust;
 use libhttps::ureq::http::Method;
 use libhttps::{Answer, Choices, Client, Failure, said};
 use libpage::blitz_traits::net::{AbortSignal, Bytes, NetHandler, NetProvider, Request, Url};
-use libpage::local;
+use libpage::{kind, local};
 
-use crate::cache::{self, Cache, Kept, Key};
+use crate::cache::{self, Cache, Kept, Key, Said};
 use crate::forms;
 use crate::history::Asked;
+use crate::pool::{Pool, Stopped, Work};
 
 /// How many of a page's resources are fetched at once, from one host or from all.
 pub const RESOURCE_THREADS: usize = 6;
+/// How many threads more each pool may start in place of those a fetch stopped still holds: a
+/// blocked read cannot be woken, and ends at its timeout.
+pub const STUCK_THREADS: usize = 18;
 /// The longest body taken, in bytes.
 pub const BODY_LIMIT: u64 = 16 * 1024 * 1024;
 /// The most pixels an image may have, so that it decodes to at most 64 MiB.
@@ -56,10 +59,8 @@ struct Shared {
     missing: Vec<&'static str>,
     jar: Jar,
     cache: Mutex<Cache>,
-    jobs: Mutex<VecDeque<Job>>,
-    job_ready: Condvar,
-    navigation: Mutex<Option<(u64, Asked, AbortSignal)>>,
-    navigation_ready: Condvar,
+    resources: Arc<Pool>,
+    navigations: Arc<Pool>,
     arrived: Mutex<Option<Arrived>>,
     ring: Arc<dyn Ring>,
 }
@@ -86,34 +87,38 @@ impl Net {
             missing,
             jar: Jar::new(),
             cache: Mutex::new(Cache::new(cache::LIMIT)),
-            jobs: Mutex::new(VecDeque::new()),
-            job_ready: Condvar::new(),
-            navigation: Mutex::new(None),
-            navigation_ready: Condvar::new(),
+            resources: Pool::new(RESOURCE_THREADS, STUCK_THREADS),
+            navigations: Pool::new(1, STUCK_THREADS),
             arrived: Mutex::new(None),
             ring,
         });
-        for _ in 0..RESOURCE_THREADS {
-            let shared = shared.clone();
-            std::thread::spawn(move || shared.fetch_resources());
-        }
-        let navigator = shared.clone();
-        std::thread::spawn(move || navigator.navigate());
         Net { shared }
     }
 
     /// A provider for one document: `remote` if its page came over the network, so `file:` is
     /// refused it.
     pub fn provider(&self, remote: bool) -> Arc<Provider> {
-        Arc::new(Provider { shared: self.shared.clone(), remote, running: Arc::new(AtomicUsize::new(0)) })
+        Arc::new(Provider {
+            shared: self.shared.clone(),
+            remote,
+            running: Arc::new(AtomicUsize::new(0)),
+            stops: Arc::new(AtomicU64::new(0)),
+        })
     }
 
     /// Fetch `asked` as navigation `generation`, in place of any not yet started; `stop` ends it.
-    pub fn go(&self, generation: u64, asked: Asked, stop: AbortSignal) {
-        if let Ok(mut slot) = self.shared.navigation.lock() {
-            *slot = Some((generation, asked, stop));
-            self.shared.navigation_ready.notify_one();
-        }
+    /// With `any_age`, as history asks, an answer kept is shown however old.
+    pub fn go(&self, generation: u64, asked: Asked, stop: AbortSignal, any_age: bool) {
+        let shared = self.shared.clone();
+        let signal = stop.clone();
+        let stopped: Stopped = Arc::new(move || signal.aborted());
+        let run = Box::new(move || shared.navigate(generation, asked, stop, any_age));
+        self.shared.navigations.replace(Work { stopped, run });
+    }
+
+    /// A navigation was stopped: what waits need not wait on its thread.
+    pub fn stopped(&self) {
+        self.shared.navigations.stopped();
     }
 
     /// The last navigation's answer, if one has come.
@@ -128,10 +133,10 @@ impl Net {
         }
     }
 
-    /// Keep `kept` under `key`.
+    /// Keep `kept` under `key`, for history alone.
     pub fn keep(&self, key: Key, kept: Kept) {
         if let Ok(mut cache) = self.shared.cache.lock() {
-            cache.put(key, kept);
+            cache.put(key, kept, None);
         }
     }
 
@@ -146,12 +151,19 @@ pub struct Provider {
     shared: Arc<Shared>,
     remote: bool,
     running: Arc<AtomicUsize>,
+    stops: Arc<AtomicU64>,
 }
 
 impl Provider {
     /// How many of its document's requests are not yet answered.
     pub fn running(&self) -> usize {
         self.running.load(Ordering::Acquire)
+    }
+
+    /// Stop every request its document has made so far; those it makes after are fetched.
+    pub fn stop(&self) {
+        self.stops.fetch_add(1, Ordering::AcqRel);
+        self.shared.resources.stopped();
     }
 }
 
@@ -163,10 +175,18 @@ impl NetProvider for Provider {
             "file" if self.remote => Some(String::from("a page from the network may not read files")),
             "data" => None,
             "file" | "http" | "https" => {
-                if let Ok(mut jobs) = self.shared.jobs.lock() {
-                    jobs.push_back(job);
-                    self.shared.job_ready.notify_one();
-                }
+                let (signal, stops) = (job.request.signal.clone(), self.stops.clone());
+                let asked_at = stops.load(Ordering::Acquire);
+                let stopped: Stopped = Arc::new(move || {
+                    signal.as_ref().is_some_and(AbortSignal::aborted) || stops.load(Ordering::Acquire) != asked_at
+                });
+                let (shared, check) = (self.shared.clone(), stopped.clone());
+                let run = Box::new(move || {
+                    let result =
+                        if check() { Err(String::from("stopped")) } else { shared.resource(&job.request, &*check) };
+                    shared.answer(job, result);
+                });
+                self.shared.resources.push(Work { stopped, run });
                 return;
             }
             scheme => Some(format!("nxweb fetches no {scheme}: URL")),
@@ -175,108 +195,80 @@ impl NetProvider for Provider {
             Some(why) => self.shared.answer(job, Err(why)),
             None => {
                 let result = local(&job.request.url).unwrap_or_else(|| Err(String::from("not data")));
-                let url = job.request.url.to_string();
-                self.shared.answer(job, result.map(|bytes| (url, bytes)))
+                self.shared.answer(job, result)
             }
         }
     }
 }
 
 impl Shared {
-    /// A resource thread: each request queued, fetched and answered.
-    fn fetch_resources(&self) {
-        loop {
-            let Ok(mut jobs) = self.jobs.lock() else { return };
-            let job = loop {
-                match jobs.pop_front() {
-                    Some(job) => break job,
-                    None => match self.job_ready.wait(jobs) {
-                        Ok(woken) => jobs = woken,
-                        Err(_) => return,
-                    },
-                }
-            };
-            drop(jobs);
-            let stop = job.request.signal.clone();
-            let stopped = || stop.as_ref().is_some_and(AbortSignal::aborted);
-            let result = if stopped() { Err(String::from("stopped")) } else { self.resource(&job.request, &stopped) };
-            self.answer(job, result);
-        }
-    }
-
-    /// Hand `result` to the job's handler, then count it done and ring: a ring before the count
-    /// could find it running and leave the window waiting.
-    fn answer(&self, job: Job, result: Result<(String, Vec<u8>), String>) {
+    /// Hand `result` to the job's handler under the URL it asked, by which Blitz finds what waits
+    /// for it; then count it done and ring: a ring before the count could find it running and leave
+    /// the window waiting.
+    fn answer(&self, job: Job, result: Result<Vec<u8>, String>) {
         let url = job.request.url.to_string();
-        match result.and_then(|(at, bytes)| oversized(&bytes).map_or(Ok((at, bytes)), Err)) {
-            Ok((at, bytes)) => job.handler.bytes(at, Bytes::from(bytes)),
+        match result.and_then(|bytes| oversized(&bytes).map_or(Ok(bytes), Err)) {
+            Ok(bytes) => job.handler.bytes(url, Bytes::from(bytes)),
             Err(why) => job.handler.error(url, why),
         }
         job.running.fetch_sub(1, Ordering::AcqRel);
         self.ring.ring();
     }
 
-    /// A page's resource: read from a file, taken from the cache, or fetched.
-    fn resource(&self, request: &Request, stopped: &dyn Fn() -> bool) -> Result<(String, Vec<u8>), String> {
+    /// A page's resource: read from a file, taken from the cache while fresh, or fetched.
+    fn resource(&self, request: &Request, stopped: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
         if let Some(read) = local(&request.url) {
-            return read.map(|bytes| (request.url.to_string(), bytes));
+            return read;
         }
-        let mut headers: Vec<(String, String)> = request
+        let headers: Vec<(String, String)> = request
             .headers
             .iter()
             .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_string())))
             .collect();
-        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("accept")) {
-            headers.push((String::from("accept"), String::from("*/*")));
-        }
         let body = forms::encoded(&request.body, request.content_type.as_deref());
-        let (status, kept) =
-            self.fetch(Asked { method: request.method.clone(), url: request.url.to_string(), body }, headers, stopped)?;
+        let asked = Asked { method: request.method.clone(), url: request.url.to_string(), body };
+        let (status, kept) = self.fetch(asked, headers, stopped, false)?;
         if !(200..300).contains(&status) {
             return Err(format!("the server answered {status}"));
         }
-        Ok((kept.url, kept.body.to_vec()))
+        Ok(kept.body.to_vec())
     }
 
-    /// The navigation thread: each navigation asked, fetched, and left for the window.
-    fn navigate(&self) {
-        loop {
-            let Ok(mut slot) = self.navigation.lock() else { return };
-            let (generation, asked, stop) = loop {
-                match slot.take() {
-                    Some(job) => break job,
-                    None => match self.navigation_ready.wait(slot) {
-                        Ok(woken) => slot = woken,
-                        Err(_) => return,
-                    },
-                }
-            };
-            drop(slot);
-            let stopped = || stop.aborted();
-            let outcome = match Url::parse(&asked.url).ok().as_ref().and_then(local) {
-                Some(read) => read.map(|bytes| (0, Kept { url: asked.url.clone(), kind: None, body: Arc::new(bytes) })),
-                None => {
-                    let accept = (String::from("accept"), String::from("text/html,application/xhtml+xml,*/*;q=0.8"));
-                    self.fetch(asked.clone(), vec![accept], &stopped)
-                }
-            };
-            if let Ok(mut arrived) = self.arrived.lock() {
-                *arrived = Some(Arrived { generation, asked, outcome });
+    /// Navigation `generation`: `asked` fetched, and its answer left for the window.
+    fn navigate(&self, generation: u64, asked: Asked, stop: AbortSignal, any_age: bool) {
+        let stopped = || stop.aborted();
+        let url = Url::parse(&asked.url).ok();
+        let outcome = match url.as_ref().and_then(local) {
+            Some(read) => read.map(|bytes| {
+                let kind = url.as_ref().and_then(kind);
+                (200, Kept { url: asked.url.clone(), kind, body: Arc::new(bytes) })
+            }),
+            None => {
+                let accept = (String::from("accept"), String::from("text/html,application/xhtml+xml,*/*;q=0.8"));
+                self.fetch(asked.clone(), vec![accept], &stopped, any_age)
             }
-            self.ring.ring();
+        };
+        if let Ok(mut arrived) = self.arrived.lock() {
+            *arrived = Some(Arrived { generation, asked, outcome });
         }
+        self.ring.ring();
     }
 
-    /// `asked` over HTTP, its body whole; a `GET`'s answer taken from the cache, or kept in it.
+    /// `asked` over HTTP, its body whole; a `GET`'s answer taken from the cache while fresh, or
+    /// whatever its age with `any_age`, or kept in it.
     fn fetch(
         &self,
         asked: Asked,
         mut headers: Vec<(String, String)>,
         stopped: &dyn Fn() -> bool,
+        any_age: bool,
     ) -> Result<(u16, Kept), String> {
-        let key = Key::Get(asked.url.clone());
+        let key = Key::Get(asked.url.split_once('#').map_or(asked.url.as_str(), |(url, _)| url).to_string());
         if asked.method == Method::GET
-            && let Some(kept) = self.cache.lock().ok().and_then(|mut cache| cache.get(&key))
+            && let Some(kept) = self.cache.lock().ok().and_then(|mut cache| match any_age {
+                true => cache.get(&key),
+                false => cache.fresh(&key, Instant::now()),
+            })
         {
             return Ok((200, kept));
         }
@@ -289,15 +281,23 @@ impl Shared {
         let said = |failure: Failure| said::failure(&failure, &self.trust);
         let answer: Answer = self.client.send(request, Some(&self.jar), stopped).map_err(said)?;
         let header = |name: &str| answer.headers.get(name).and_then(|v| v.to_str().ok()).map(String::from);
-        let (status, url, kind, control) =
-            (answer.status, answer.url.clone(), header("content-type"), header("cache-control"));
+        let (status, url, kind) = (answer.status, answer.url.clone(), header("content-type"));
+        let (control, expires, date, age) = (header("cache-control"), header("expires"), header("date"), header("age"));
+        let came = (Instant::now(), SystemTime::now());
         let body = Arc::new(answer.read(BODY_LIMIT, stopped).map_err(said)?);
         let kept = Kept { url, kind, body };
         if asked.method == Method::GET
             && cache::keeps(status, control.as_deref())
             && let Ok(mut cache) = self.cache.lock()
         {
-            cache.put(key, kept.clone());
+            let said = Said {
+                control: control.as_deref(),
+                expires: expires.as_deref(),
+                date: date.as_deref(),
+                age: age.as_deref(),
+            };
+            let until = cache::freshness(said, came.1).and_then(|fresh| came.0.checked_add(fresh));
+            cache.put(key, kept.clone(), until);
         }
         Ok((status, kept))
     }

@@ -124,7 +124,7 @@ fn six_resources_at_once_and_a_navigation_beside_them() {
         (0..10).map(|i| fetch(&provider, &format!("http://127.0.0.1:{}/{i}", slow.port), None)).collect();
     until(|| slow.most.load(Ordering::SeqCst) == RESOURCE_THREADS);
     let asked = Instant::now();
-    net.go(1, Asked::get(&format!("http://127.0.0.1:{}/", fast.port)), AbortSignal::default());
+    net.go(1, Asked::get(&format!("http://127.0.0.1:{}/", fast.port)), AbortSignal::default(), false);
     until(|| net.shared.arrived.lock().unwrap().is_some());
     assert!(asked.elapsed() < Duration::from_millis(150), "the page waited on a resource: {:?}", asked.elapsed());
     assert!(provider.running() > 0, "the page came while its resources were still running");
@@ -134,12 +134,14 @@ fn six_resources_at_once_and_a_navigation_beside_them() {
     assert_eq!(slow.most.load(Ordering::SeqCst), RESOURCE_THREADS);
 }
 
-/// **A `GET` answered 200 is kept, unless `no-store`; a reload's forgetting fetches it again.**
+/// **A `GET` answered 200 is reused while fresh, unless `no-store`; one that names no freshness is
+/// fetched again; a reload's forgetting fetches it again.**
 #[test]
 fn a_get_is_kept_unless_no_store_and_forgotten_for_a_reload() {
     let site = servers::serving(|heard: &Heard| match heard.path.as_str() {
-        "/kept" => answered("200 OK", "", b"kept"),
-        "/not" => answered("200 OK", "Cache-Control: no-store\r\n", b"not"),
+        "/kept" => answered("200 OK", "Cache-Control: max-age=60\r\n", b"kept"),
+        "/not" => answered("200 OK", "Cache-Control: no-store, max-age=60\r\n", b"not"),
+        "/stale" => answered("200 OK", "", b"stale"),
         _ => answered("404 Not Found", "", b""),
     });
     let net = net(Arc::new(Counted::default()));
@@ -147,14 +149,16 @@ fn a_get_is_kept_unless_no_store_and_forgotten_for_a_reload() {
     let fetched = |path: &str| {
         let a = fetch(&provider, &format!("http://127.0.0.1:{}{path}", site.port), None);
         until(|| !a.lock().unwrap().is_empty());
+        a.lock().unwrap()[0].1.clone()
     };
     let asked = |path: &str| site.heard.lock().unwrap().iter().filter(|h| h.path == path).count();
-    for path in ["/kept", "/kept", "/not", "/not", "/gone", "/gone"] {
+    assert_eq!((fetched("/kept"), fetched("/kept")), (Ok(b"kept".to_vec()), Ok(b"kept".to_vec())), "from the cache");
+    for path in ["/not", "/not", "/stale", "/stale", "/gone", "/gone"] {
         fetched(path);
     }
-    assert_eq!((asked("/kept"), asked("/not"), asked("/gone")), (1, 2, 2));
+    assert_eq!((asked("/kept"), asked("/not"), asked("/stale"), asked("/gone")), (1, 2, 2, 2));
     net.forget_gets();
-    fetched("/kept");
+    let _ = fetched("/kept");
     assert_eq!(asked("/kept"), 2);
 }
 
@@ -184,4 +188,83 @@ fn crc32(bytes: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+/// The navigation `asked`, fetched on `net` and waited for.
+fn navigated(net: &Net, asked: Asked, stop: AbortSignal) -> Result<(u16, crate::cache::Kept), String> {
+    net.go(1, asked, stop, false);
+    let start = Instant::now();
+    loop {
+        if let Some(arrived) = net.arrived() {
+            return arrived.outcome;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "no answer in ten seconds");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// **The cache answers a `GET` alone**: a `POST` to a URL kept is sent.
+#[test]
+fn a_post_to_a_url_kept_is_sent() {
+    let site = servers::serving(|_: &Heard| answered("200 OK", "Cache-Control: max-age=60\r\n", b"kept"));
+    let net = net(Arc::new(Counted::default()));
+    let url = format!("http://127.0.0.1:{}/x", site.port);
+    navigated(&net, Asked::get(&url), AbortSignal::default()).unwrap();
+    let posted = Asked { method: Method::POST, url, body: Some((String::from("text/plain"), b"y".to_vec())) };
+    navigated(&net, posted, AbortSignal::default()).unwrap();
+    let methods: Vec<String> = site.heard.lock().unwrap().iter().map(|h| h.method.clone()).collect();
+    assert_eq!(methods, ["GET", "POST"]);
+}
+
+/// **What each request says it takes**: a navigation HTML first, a resource anything, both in
+/// English.
+#[test]
+fn a_navigation_and_a_resource_say_what_they_take() {
+    let site = servers::serving(|_: &Heard| answered("200 OK", "", b"x"));
+    let net = net(Arc::new(Counted::default()));
+    let base = format!("http://127.0.0.1:{}", site.port);
+    navigated(&net, Asked::get(&format!("{base}/page")), AbortSignal::default()).unwrap();
+    let provider = net.provider(true);
+    let answers = fetch(&provider, &format!("{base}/resource"), None);
+    until(|| !answers.lock().unwrap().is_empty());
+    let heard = site.heard.lock().unwrap();
+    let said = |at: usize, name: &str| heard[at].header(name).map(String::from);
+    assert_eq!(said(0, "accept").as_deref(), Some("text/html,application/xhtml+xml,*/*;q=0.8"));
+    assert_eq!(said(1, "accept").as_deref(), Some("*/*"));
+    assert_eq!((said(0, "accept-language"), said(1, "accept-language")), (Some("en".into()), Some("en".into())));
+}
+
+/// **With a CPU missing what TLS needs, HTTPS fails saying so**, and HTTP is fetched.
+#[test]
+fn https_fails_on_a_cpu_missing_what_tls_needs() {
+    let site = servers::serving(|_: &Heard| answered("200 OK", "", b"plain"));
+    let net = Net::start(libhttps::trust::read(Path::new("/nowhere")), vec!["AVX2"], Arc::new(Counted::default()));
+    let refused = navigated(&net, Asked::get("https://127.0.0.1:1/"), AbortSignal::default());
+    assert_eq!(refused.err().as_deref(), Some("this CPU lacks AVX2, which TLS here needs"));
+    let plain = navigated(&net, Asked::get(&format!("http://127.0.0.1:{}/", site.port)), AbortSignal::default());
+    assert_eq!(plain.map(|(_, kept)| kept.body.to_vec()), Ok(b"plain".to_vec()));
+}
+
+/// **A navigation stopped while its body comes ends at the next piece**, not with the body.
+#[test]
+fn a_navigation_stopped_mid_body_ends() {
+    let port = servers::plain(1, |mut stream, _| {
+        use std::io::Write;
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 400\r\n\r\n");
+        for _ in 0..400 {
+            if stream.write_all(b"x").is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    });
+    let net = net(Arc::new(Counted::default()));
+    let stop = AbortController::default();
+    net.go(1, Asked::get(&format!("http://127.0.0.1:{port}/")), stop.signal.clone(), false);
+    std::thread::sleep(Duration::from_millis(200));
+    let stopped = Instant::now();
+    stop.abort();
+    until(|| net.shared.arrived.lock().unwrap().is_some());
+    assert!(stopped.elapsed() < Duration::from_secs(2), "it ran on {:?}", stopped.elapsed());
+    assert!(net.arrived().unwrap().outcome.is_err());
 }

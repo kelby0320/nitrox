@@ -39,3 +39,14 @@ fn a_history_holds_its_count_the_oldest_leaving() {
     assert_eq!(shown(&history), Some(MAX_ENTRIES.to_string().as_str()));
     assert_eq!(history.back(), Some(MAX_ENTRIES - 2));
 }
+
+/// **An entry gone by the time its page is built moves nothing.**
+#[test]
+fn arriving_at_an_entry_gone_moves_nothing() {
+    let mut history = History::new();
+    for url in ["a", "b"] {
+        history.enter(entry(url));
+    }
+    history.arrive(5);
+    assert_eq!(shown(&history), Some("b"));
+}

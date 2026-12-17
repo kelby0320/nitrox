@@ -33,10 +33,10 @@ fn each_enctype_encodes_the_fields_as_the_standard_says() {
 /// **A multipart boundary is one no field holds**, and a name's quote and line ends are escaped.
 #[test]
 fn a_multipart_boundary_is_one_no_field_holds() {
-    let fields = form(&[("say\"\n", "--nxweb-boundary and nxweb-boundary-")]);
+    let fields = form(&[("say\"\r\n", "--nxweb-boundary and nxweb-boundary-")]);
     let (kind, body) = text(encoded(&fields, Some("multipart/form-data")));
     assert_eq!(kind, "multipart/form-data; boundary=nxweb-boundary--");
-    assert!(body.contains("name=\"say%22%0A\""), "{body}");
+    assert!(body.contains("name=\"say%22%0D%0A\""), "{body}");
 }
 
 /// **Bytes are sent as they are, and no body is none.**

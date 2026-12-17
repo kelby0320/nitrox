@@ -79,7 +79,7 @@ struct Pending {
 pub(crate) struct Shown {
     pub(crate) doc: HtmlDocument,
     provider: Arc<Provider>,
-    stop: Option<AbortController>,
+    stop: AbortController,
     pub(crate) url: String,
     started: Instant,
     settled: bool,
@@ -102,6 +102,7 @@ pub struct Browser {
     pub(crate) size: (u32, u32),
     pixels: Vec<u8>,
     clock: Instant,
+    drawn: Timestamp,
     report: bool,
     /// `--report`'s lines, for the window to print.
     pub said: Vec<String>,
@@ -139,6 +140,7 @@ impl Browser {
             size,
             pixels: Vec::new(),
             clock: Instant::now(),
+            drawn: Timestamp::from_duration(std::time::Duration::ZERO),
             report,
             said: Vec::new(),
         }
@@ -188,14 +190,22 @@ impl Browser {
         self.go_entry(entry, Kind::Reload);
     }
 
-    /// Stop the navigation under way and the page's own fetches.
+    /// Stop the navigation under way, the page shown left as it was; or, with none, the page's
+    /// fetches under way, though it may fetch what it asks for after.
     pub fn stop(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            pending.stop.abort();
+        if !self.cancel()
+            && let Some(shown) = &self.shown
+        {
+            shown.provider.stop();
         }
-        if let Some(stop) = self.shown.as_mut().and_then(|s| s.stop.take()) {
-            stop.abort();
-        }
+    }
+
+    /// Stop the navigation under way, if there is one.
+    fn cancel(&mut self) -> bool {
+        let Some(pending) = self.pending.take() else { return false };
+        pending.stop.abort();
+        self.net.stopped();
+        true
     }
 
     /// Whether a page is loading: a navigation under way, or the page shown not settled.
@@ -267,6 +277,17 @@ impl Browser {
         self.shell.redraw.swap(false, Ordering::AcqRel)
     }
 
+    /// Whether to draw a frame this turn, `changed` if something came.
+    pub fn needs_frame(&self, changed: bool) -> bool {
+        changed | self.wants_frame() || self.due()
+    }
+
+    /// Whether a frame is due though nothing came: the time [`wake_at`](Self::wake_at) named has
+    /// come.
+    pub fn due(&self) -> bool {
+        self.wake_at().is_some_and(|at| at <= self.now())
+    }
+
     /// A navigation a page asked for, by a link or a form.
     fn asked_by_page(&mut self, options: NavigationOptions) {
         let to_file = options.url.scheme() == "file";
@@ -294,7 +315,7 @@ impl Browser {
     /// Show `entry` again: a `POST`'s kept answer, or its request made again.
     fn go_entry(&mut self, entry: Entry, kind: Kind) {
         let Some(id) = entry.answer else { return self.go(entry.asked, kind) };
-        self.stop();
+        self.cancel();
         self.generation += 1;
         let stop = AbortController::default();
         self.pending = Some(Pending { generation: self.generation, kind, stop, started: Instant::now() });
@@ -305,9 +326,10 @@ impl Browser {
         self.arrive(Arrived { generation: self.generation, asked: entry.asked, outcome });
     }
 
-    /// Start `asked`, stopping whatever was under way.
+    /// Start `asked` in place of the navigation under way; the page shown loads on until the answer
+    /// replaces it.
     fn go(&mut self, asked: Asked, kind: Kind) {
-        self.stop();
+        self.cancel();
         if kind == Kind::New {
             self.leave();
         }
@@ -323,7 +345,7 @@ impl Browser {
             };
             return self.arrive(Arrived { generation: self.generation, asked, outcome: Ok((200, kept)) });
         }
-        self.net.go(self.generation, asked, signal);
+        self.net.go(self.generation, asked, signal, matches!(kind, Kind::Entry(_)));
     }
 
     /// Build the page a navigation's answer makes, and enter it in the history as it asked.
@@ -337,14 +359,16 @@ impl Browser {
         };
         let restore = match pending.kind {
             Kind::New => {
-                let answer = match &outcome {
-                    Ok((_, kept)) if asked.method == Method::POST => {
-                        self.posts += 1;
-                        self.net.keep(Key::Post(self.posts), kept.clone());
-                        Some(self.posts)
-                    }
-                    _ => None,
-                };
+                // A failed answer is kept too: its form may have been taken before the failure.
+                let answer = (asked.method == Method::POST).then(|| {
+                    self.posts += 1;
+                    let kept = match &outcome {
+                        Ok((_, kept)) => kept.clone(),
+                        Err(_) => Kept { url: url.clone(), kind: None, body: Arc::new(html.clone().into_bytes()) },
+                    };
+                    self.net.keep(Key::Post(self.posts), kept);
+                    self.posts
+                });
                 self.history.enter(Entry { asked, scroll: 0.0, answer });
                 0.0
             }
@@ -359,8 +383,9 @@ impl Browser {
 
     /// The document for `html` from `url`, shown in place of the page before.
     fn build(&mut self, html: &str, url: &str, restore: f64, started: Instant) {
-        if let Some(stop) = self.shown.take().and_then(|s| s.stop) {
-            stop.abort();
+        if let Some(old) = self.shown.take() {
+            old.stop.abort();
+            old.provider.stop();
         }
         let provider = self.net.provider(!url.starts_with("file:"));
         let stop = AbortController::default();
@@ -377,7 +402,6 @@ impl Browser {
         };
         let mut doc = HtmlDocument::from_html(html, config);
         doc.rebase_clock(self.now());
-        let stop = Some(stop);
         self.shown =
             Some(Shown { doc, provider, stop, url: url.to_string(), started, settled: false, restore, reported: None });
     }
@@ -387,6 +411,7 @@ impl Browser {
     /// scroll is put back; `--report` says so, and every picture after.
     pub fn frame(&mut self) -> Option<&[u8]> {
         let now = self.now();
+        self.drawn = now;
         let (width, height) = self.size;
         let shown = self.shown.as_mut()?;
         let quiet = shown.provider.running() == 0;
@@ -424,11 +449,11 @@ impl Browser {
         Some(&self.pixels)
     }
 
-    /// When the page next needs a frame though nothing comes: Blitz's next time, or the next frame
-    /// of an animation.
+    /// When the page next needs a frame though nothing comes: Blitz's next time, or an animation's
+    /// next frame, 16 ms after the last.
     pub fn wake_at(&self) -> Option<Timestamp> {
         let shown = self.shown.as_ref()?;
-        let next = shown.doc.is_animating().then(|| self.now() + std::time::Duration::from_millis(16));
+        let next = shown.doc.is_animating().then(|| self.drawn + std::time::Duration::from_millis(16));
         match (next, shown.doc.needs_wakeup_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),

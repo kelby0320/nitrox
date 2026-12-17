@@ -41143,3 +41143,9 @@ commits.
 - The live roots are 56 MiB (release) and 75 MiB (test), under 64 and 80. **`check-install`'s
   installer boot has 384 MiB** (the maintainer's call): the three images its entry loads before the
   kernel no longer fit the gates' 256. Its installed disk, and every other gate, keep 256.
+- **After review** (the maintainer's calls): a fetch stopped while it waits on a server that does
+  not answer cannot be woken, so its thread no longer counts and another is started in its place,
+  eighteen more at most for each pool; and the cache reuses an answer by RFC 9111, while fresh by
+  `max-age` or `Expires`, never under `no-cache`, back and forward taking one whatever its age, with
+  no conditional requests and no freshness guessed. Stop ends the navigation under way and leaves
+  the page shown loading; a failed `POST`'s page is kept for its entry, so nothing sends it again.

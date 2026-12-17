@@ -29,13 +29,15 @@ boxes scroll with the wheel before the page does.
 
 **Links, forms, back, forward and reload** work as in any browser. A form is sent as its `method`
 and `enctype` say. Going back or forward to a form's answer shows it again without sending the form
-again, and so does reloading it.
+again, and so does reloading it, even where the answer failed. A link to a `#name` in a page
+scrolls to it.
 
 ## Keys
 
 - **Alt+Left**, **Alt+Right**: back, forward.
 - **F5**, **Ctrl+R**: reload, fetching the page and what it names anew.
-- **Escape**: stop a page loading, or put the address back while it is being edited.
+- **Escape**: stop the page coming, leaving the one shown as it was; with none coming, stop what
+  the page shown is fetching. Or, while the address is being edited, put it back.
 - **Ctrl+L**: the keyboard to the address field. **Enter** there opens what was typed.
 - **Ctrl+W**: close the window.
 - **The arrows**, **Page Up**, **Page Down**, **Space**, **Shift+Space**, **Home**, **End**:
@@ -53,9 +55,13 @@ authority in `/system/tls` (`fetch(1)` says how), and giving up on a step that m
 - **keeps cookies while the window is open**, never on the disk. A cookie set for a domain is sent
   to the hosts under it; there is no list of public suffixes, so a site could set one for all of
   `co.uk`;
-- **keeps the pages and resources it fetched, 32 MiB at most**, for back, forward and the page's
-  own; a reload takes nothing from them;
-- **fetches six of a page's resources at once at most**, and a page beside them.
+- **keeps the pages and resources it fetched, 32 MiB at most**. Back and forward show what was
+  kept, however old. Anything else reuses an answer only while its `Cache-Control: max-age` or
+  `Expires` says it is fresh, never under `no-cache`; one that says neither is fetched again. A
+  reload takes nothing from them;
+- **fetches six of a page's resources at once at most**, and a page beside them. A fetch stopped
+  while it waits on a server that does not answer holds its thread until it gives up, so another
+  takes its place, up to eighteen more.
 
 What a fetch refuses, a name with no address, a certificate refused, a timeout, is said on a page of
 its own. A server's own page for a status of 400 or more is shown.

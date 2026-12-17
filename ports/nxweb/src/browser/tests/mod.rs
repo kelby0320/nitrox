@@ -20,8 +20,11 @@ impl Ring for Quiet {
 
 /// The site the tests browse, in `dir`: an index with a stylesheet, an image, a link that a redirect
 /// leads on, and a form below the fold.
+/// A band of many colours, as the host's render refuses a picture of fewer than 256.
+const INK: &str = "<div style='height:24px;background:conic-gradient(red,lime,blue,red)'></div>";
+
 fn site(dir: &Path) {
-    let ink = "<div style='height:24px;background:conic-gradient(red,lime,blue,red)'></div>";
+    let ink = INK;
     let index = format!(
         "<html><head><title>Index</title><link rel=stylesheet href=style.css></head><body>{ink}\
          <p>The gate's index.</p><img src=dot.png class=dot><a class=next href=next>Next page</a>\
@@ -54,6 +57,20 @@ fn serve(dir: PathBuf) -> servers::Serving {
         };
         match (heard.method.as_str(), heard.path.as_str()) {
             ("GET", "/next") => reply("302 Found", "Location: /second.html\r\nSet-Cookie: hop=1\r\n", b""),
+            ("GET", "/hop") => reply("302 Found", "Location: /dot.png\r\n", b""),
+            ("GET", "/tofrag") => reply("302 Found", "Location: /frag.html#deep\r\n", b""),
+            ("GET", "/hopfrag") => reply("302 Found", "Location: /frag.html\r\n", b""),
+            ("GET", "/slow.png") => {
+                std::thread::sleep(Duration::from_millis(600));
+                reply("200 OK", "", &fs::read(dir.join("dot.png")).unwrap_or_default())
+            }
+            ("GET", path) if path.starts_with("/wait") => {
+                std::thread::sleep(Duration::from_millis(path[5..].parse().unwrap_or(0)));
+                reply("200 OK", "Content-Type: text/html\r\n", format!("<title>{path}</title>").as_bytes())
+            }
+            ("POST", "/cut") => {
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100\r\n\r\nshort".to_vec()
+            }
             ("POST", "/posted") => {
                 reply("200 OK", "Content-Type: text/html\r\n", b"<title>Posted</title><p>Posted.</p>")
             }
@@ -84,6 +101,11 @@ fn browser(report: bool) -> Browser {
 
 /// Turn the browser's loop until the page shown has settled: its pixels.
 fn settled(browser: &mut Browser) -> Vec<u8> {
+    settled_within(browser, Duration::from_secs(20))
+}
+
+/// [`settled`], failing past `limit`.
+fn settled_within(browser: &mut Browser, limit: Duration) -> Vec<u8> {
     let start = Instant::now();
     loop {
         browser.take();
@@ -93,17 +115,40 @@ fn settled(browser: &mut Browser) -> Vec<u8> {
         {
             return pixels;
         }
-        assert!(start.elapsed() < Duration::from_secs(20), "not settled in twenty seconds");
+        assert!(start.elapsed() < limit, "not settled in {limit:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 /// The host's render of `file` in `dir`, at the size the browser draws, scrolled `scroll` down.
 fn rendered(dir: &Path, file: &str, scroll: f64) -> Vec<u8> {
+    rendered_at(dir, file, scroll, SIZE)
+}
+
+/// [`rendered`] at `size`.
+fn rendered_at(dir: &Path, file: &str, scroll: f64, size: (u32, u32)) -> Vec<u8> {
     let html = fs::read_to_string(dir.join(file)).unwrap();
     let url = format!("file://{}/{file}", dir.display());
-    let page = Page { html: &html, url: Some(&url), size: SIZE, scroll };
+    let page = Page { html: &html, url: Some(&url), size, scroll };
     render(&page, ASSETS, libpage::level(None).unwrap()).unwrap().pixels
+}
+
+/// The page `body` makes, written to `dir` as `name`.
+fn page(dir: &Path, name: &str, body: &str) {
+    fs::write(dir.join(name), format!("<html><body style='margin:0'>{INK}{body}</body></html>")).unwrap();
+}
+
+/// A server that holds each connection, answering nothing, for a minute.
+fn hung() -> servers::Serving {
+    servers::serving(|_: &Heard| {
+        std::thread::sleep(Duration::from_secs(60));
+        Vec::new()
+    })
+}
+
+/// How many requests for `path` the server heard whole.
+fn asked(served: &servers::Serving, path: &str) -> usize {
+    served.heard.lock().unwrap().iter().filter(|h| h.path == path).count()
 }
 
 fn click(browser: &mut Browser, x: i32, y: i32) {
@@ -236,3 +281,6 @@ fn end_and_home_scroll_the_page_to_its_ends() {
     browser.key(&key(102));
     assert_eq!(browser.scrolled().0, 0.0, "Home");
 }
+
+mod loads;
+mod pages;

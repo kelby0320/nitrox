@@ -13,6 +13,7 @@ mod input;
 mod keys;
 mod net;
 mod pages;
+mod pool;
 #[cfg(target_os = "nitrox")]
 mod window;
 
