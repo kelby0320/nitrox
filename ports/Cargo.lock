@@ -210,16 +210,7 @@ dependencies = [
 name = "blitz-render"
 version = "0.1.0"
 dependencies = [
- "anyrender",
- "anyrender_vello_cpu",
- "blitz-dom",
- "blitz-html",
- "blitz-paint",
- "blitz-traits",
- "fearless_simd",
- "parley",
- "peniko",
- "vello_cpu",
+ "libpage",
 ]
 
 [[package]]
@@ -1099,6 +1090,22 @@ name = "libos"
 version = "0.1.0"
 dependencies = [
  "libkern",
+]
+
+[[package]]
+name = "libpage"
+version = "0.1.0"
+dependencies = [
+ "anyrender",
+ "anyrender_vello_cpu",
+ "blitz-dom",
+ "blitz-html",
+ "blitz-paint",
+ "blitz-traits",
+ "fearless_simd",
+ "parley",
+ "peniko",
+ "vello_cpu",
 ]
 
 [[package]]
