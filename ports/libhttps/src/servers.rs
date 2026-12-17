@@ -102,26 +102,69 @@ pub fn hearing(
     let kept = heard.clone();
     let port = serve(connections, move |stream| {
         let mut reader = BufReader::new(stream);
-        let mut first = String::new();
-        let _ = reader.read_line(&mut first);
-        let mut words = first.split_whitespace();
-        let (method, path) = (words.next().unwrap_or("").to_string(), words.next().unwrap_or("/").to_string());
-        let mut request = Heard { method, path, ..Heard::default() };
-        let mut line = String::new();
-        while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-            if let Some((name, value)) = line.trim_end().split_once(':') {
-                request.headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
-            }
-            line.clear();
-        }
-        let length = request.header("content-length").and_then(|l| l.parse().ok()).unwrap_or(0);
-        request.body = vec![0; length];
-        let _ = reader.read_exact(&mut request.body);
+        let request = heard_whole(&mut reader);
         let said = answer(&request);
         kept.lock().unwrap().push(request);
         let _ = reader.into_inner().write_all(&said);
     });
     (port, heard)
+}
+
+/// A plain server for as many connections as come, each on a thread of its own, its request heard
+/// whole and answered with what `answer` makes of it, then closed: what it heard, and the most
+/// connections it held at once.
+pub struct Serving {
+    /// Its port on the loopback.
+    pub port: u16,
+    /// Every request heard, in the order each was heard whole.
+    pub heard: Arc<std::sync::Mutex<Vec<Heard>>>,
+    /// The most connections it held at once.
+    pub most: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Start a [`Serving`].
+pub fn serving(answer: impl Fn(&Heard) -> Vec<u8> + Send + Sync + 'static) -> Serving {
+    use std::sync::atomic::AtomicUsize;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (heard, most, open) =
+        (Arc::new(std::sync::Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (kept, peak, answer) = (heard.clone(), most.clone(), Arc::new(answer));
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (kept, peak, open, answer) = (kept.clone(), peak.clone(), open.clone(), answer.clone());
+            thread::spawn(move || {
+                peak.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                let mut reader = BufReader::new(stream);
+                let request = heard_whole(&mut reader);
+                let said = answer(&request);
+                kept.lock().unwrap().push(request);
+                let _ = reader.into_inner().write_all(&said);
+                open.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    });
+    Serving { port, heard, most }
+}
+
+/// The request `reader` reads whole: its line, its headers, and the body its length says.
+fn heard_whole(reader: &mut BufReader<TcpStream>) -> Heard {
+    let mut first = String::new();
+    let _ = reader.read_line(&mut first);
+    let mut words = first.split_whitespace();
+    let (method, path) = (words.next().unwrap_or("").to_string(), words.next().unwrap_or("/").to_string());
+    let mut request = Heard { method, path, ..Heard::default() };
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+        if let Some((name, value)) = line.trim_end().split_once(':') {
+            request.headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+        }
+        line.clear();
+    }
+    let length = request.header("content-length").and_then(|l| l.parse().ok()).unwrap_or(0);
+    request.body = vec![0; length];
+    let _ = reader.read_exact(&mut request.body);
+    request
 }
 
 /// A fresh directory for the test `name`, in this process's temporary space.

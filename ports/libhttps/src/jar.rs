@@ -56,14 +56,19 @@ impl Jar {
         let Some(cookie) = parse(uri, line, now) else { return };
         let Ok(mut cookies) = self.cookies.lock() else { return };
         let same = |c: &Cookie| c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
-        cookies.retain(|c| !same(c));
-        if cookie.expires.is_some_and(|at| at <= now) {
-            return;
+        let old = cookies.iter().position(same);
+        match (old, cookie.expires.is_some_and(|at| at <= now)) {
+            (Some(at), true) => drop(cookies.remove(at)),
+            (None, true) => {}
+            // In the old one's place: a cookie set again keeps when it was first set (§ 5.3).
+            (Some(at), false) => cookies[at] = cookie,
+            (None, false) => {
+                if cookies.len() == MAX_COOKIES {
+                    cookies.remove(0);
+                }
+                cookies.push(cookie);
+            }
         }
-        if cookies.len() == MAX_COOKIES {
-            cookies.remove(0);
-        }
-        cookies.push(cookie);
     }
 
     fn header_at(&self, uri: &Uri, now: SystemTime) -> Option<String> {

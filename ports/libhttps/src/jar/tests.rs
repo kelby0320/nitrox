@@ -85,8 +85,10 @@ fn a_cookie_ends_at_its_max_age_or_its_date_and_a_later_one_replaces_it() {
     assert_eq!(jar.header_at(&page, at(2_139_722_879)).as_deref(), Some("c=1"));
     assert_eq!(jar.header_at(&page, at(2_139_722_880)), None);
     jar.set(&page, "d=1", at(NOW));
+    jar.set(&page, "e=1", at(NOW));
     jar.set(&page, "d=2", at(NOW));
-    assert_eq!(sent(&jar, "https://x.test/").as_deref(), Some("d=2"));
+    assert_eq!(sent(&jar, "https://x.test/").as_deref(), Some("d=2; e=1"), "set again, in its first place");
+    jar.set(&page, "e=; Max-Age=0", at(NOW));
     jar.set(&page, "d=; Max-Age=0", at(NOW));
     assert_eq!(sent(&jar, "https://x.test/"), None);
 }
