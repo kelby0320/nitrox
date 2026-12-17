@@ -12,7 +12,7 @@ pub use blitz_html;
 pub use blitz_traits;
 pub use faces::{fonts, level};
 pub use fearless_simd::Level;
-pub use local::{Files, local};
+pub use local::{Files, kind, local};
 pub use paint::{Painter, extent};
 pub use render::{HEIGHT, Page, Picture, WIDTH, render};
 

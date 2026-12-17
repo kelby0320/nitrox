@@ -23,6 +23,28 @@ pub fn local(url: &Url) -> Option<Result<Vec<u8>, String>> {
     }
 }
 
+/// The type a `file:` or `data:` URL names, as an answer's `Content-Type` would: a `data:` URL's
+/// own, and a file's by its extension, text where none is known. `None` for any other scheme.
+pub fn kind(url: &Url) -> Option<String> {
+    match url.scheme() {
+        "data" => data_url::DataUrl::process(url.as_str()).ok().map(|data| data.mime_type().to_string()),
+        "file" => {
+            let extension = url.path().rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+            let kind = match extension.as_str() {
+                "html" | "htm" => "text/html",
+                "xhtml" => "application/xhtml+xml",
+                "png" | "gif" | "webp" | "bmp" => return Some(format!("image/{extension}")),
+                "jpg" | "jpeg" => "image/jpeg",
+                "svg" => "image/svg+xml",
+                "ico" => "image/x-icon",
+                _ => "text/plain",
+            };
+            Some(kind.to_string())
+        }
+        _ => None,
+    }
+}
+
 /// A provider of `file:` and `data:` alone, answering each request as it is made, as a page
 /// rendered from files needs; any other scheme is refused.
 #[derive(Default)]

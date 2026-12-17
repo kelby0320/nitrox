@@ -53,6 +53,19 @@ fn file_and_data_urls_are_read_and_others_left() {
     assert_eq!(local(&url("https://example.com/")), None);
 }
 
+/// **A local URL's type is a `data:` URL's own, or a file's by its extension**, text by default.
+#[test]
+fn a_local_urls_type_is_its_own_or_its_extensions() {
+    let kind = |s: &str| kind(&Url::parse(s).unwrap());
+    assert_eq!(kind("data:image/png;base64,AA==").as_deref(), Some("image/png"));
+    assert_eq!(kind("data:,x").as_deref(), Some("text/plain;charset=US-ASCII"));
+    assert_eq!(kind("file:///a/b.HTML").as_deref(), Some("text/html"));
+    assert_eq!(kind("file:///a/b.jpeg").as_deref(), Some("image/jpeg"));
+    assert_eq!(kind("file:///a/b.webp").as_deref(), Some("image/webp"));
+    assert_eq!(kind("file:///a/notes").as_deref(), Some("text/plain"));
+    assert_eq!(kind("https://example.com/a.png"), None);
+}
+
 /// **A page reads its stylesheet and its image from beside it**, each drawn where it says.
 #[test]
 fn a_page_reads_its_stylesheet_and_image_beside_it() {
