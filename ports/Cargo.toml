@@ -48,3 +48,5 @@ stylo = { path = "../third_party/stylo" }
 # A renderer made with `vello_cpu`'s settings, its SIMD level among them
 # (`third_party/anyrender_vello_cpu/PATCHES.md`).
 anyrender_vello_cpu = { path = "../third_party/anyrender_vello_cpu" }
+# A table's anonymous rows and cells, and its captions (`third_party/blitz-dom/PATCHES.md`).
+blitz-dom = { path = "../third_party/blitz-dom" }

@@ -41149,3 +41149,71 @@ commits.
   `max-age` or `Expires`, never under `no-cache`, back and forward taking one whatever its age, with
   no conditional requests and no freshness guessed. Stop ends the navigation under way and leaves
   the page shown loading; a failed `POST`'s page is kept for its entry, so nothing sends it again.
+
+## 2026-12-17 — Phase 9 Part F: on the laptop, and Blitz's tables patched
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part F*. The maintainer built the live stick
+after #517's merge and booted it on the laptop with a cable in. Everything on
+the list held: the network, Wikipedia's and Hacker News's pages over HTTPS, links, Back and
+Forward, reload, scrolling, Stop, typed addresses, the window resized, and the clipboard both ways.
+Two things on Wikipedia's *Operating system* did not show:
+- **The sidebar's diagram**, a PNG in an image map, in a `figure` MediaWiki styles `display: table`.
+  Blitz 0.3.0-beta.7 drops every child of a table that is not a row group, a row or a cell, text
+  and pictures among them, and every caption. The host's render of the article lost all eight
+  thumbnails with their captions too, as MediaWiki makes each thumbnail such a figure. Upstream's
+  issue 1430 is open, and its three pull requests, open since August, are not in beta.8, out the
+  same day.
+- **The *Appearance* menu**, which Wikipedia's scripts build: the page's HTML holds only its
+  heading, and its CSS hides it from a browser without scripts (`.client-nojs`). Nothing to fix
+  before Part G.
+
+**The maintainer's call: patch Blitz here**, over taking upstream's pull request 781 as it is (each
+block a cell of its own, so a caption beside its picture) or waiting:
+- **`blitz-dom` is vendored**, as crates.io published it, then one change (`third_party/blitz-dom/
+  PATCHES.md`). It is dropped when upstream lands the same.
+- **Anonymous rows and cells, CSS 2.1 § 17.2.1**: the walk of a table, a row group and a row wraps
+  each run of children that do not belong there, as real anonymous nodes styled by Stylo's
+  anonymous table pseudo-elements, so Blitz's own row and cell code, construction, paint and hit
+  testing take them as they are. Two user-agent rules give them their displays.
+- **Captions are laid out after the grid**, across the table, above or below the rows. A caption
+  in the grid would have widened its columns to its one-line width, every thumbnail with it. Where
+  this differs from CSS is written down: inside the table's border in the separated model, no
+  margins, and a long word does not widen the table.
+- **Held by seven host tests in `libpage`**, pictures of small pages and the hit on a thumbnail's
+  link; each of the change's 22 parts, reverted alone, fails one. The host's render of the article
+  draws its diagram and thumbnails, and `blitz-render`'s page keeps its hash.
+
+**The second stick: the pictures drew, and text ran under them** (the maintainer's photograph).
+Blitz caches the layout of a box beside a float under inputs that do not name the float, so when an
+image arrived after the page was laid out and its float grew, the text beside it kept its first
+lines. Wikipedia gives each picture its `width` and `height`, but its CSS sets `height: auto`, and
+Blitz did not use them before the picture came. A second change to `blitz-dom`:
+- **An image not yet loaded takes its `width` and `height` as its natural size**, both or neither:
+  HTML maps them to an `auto w / h` aspect ratio for this, so a page does not move when its images
+  come. The image's own size replaces them once decoded.
+- **An image arriving at another size, on a page with a float, drops every cached layout**, so the
+  next frame lays the page out whole. With the first part a Wikipedia picture arrives at the size
+  it was laid out at, and costs nothing.
+- **Held by three host tests**, two of them in `nxweb` with the picture served late; each of the
+  change's four parts, reverted alone, fails one. The live article browsed by `nxweb` on the host,
+  its pictures over the network, wraps its text around every float.
+
+**A third stick**, built from this branch: the maintainer found the article's pictures and the text
+around them right on the laptop.
+
+**After review** (#518's: no finding blocking, eight worth fixing, three optional):
+- **Width and height attributes are read by HTML's rules for dimension values**, once, for layout
+  and for the arrival check: `inf` had made an infinite image and drawn the page blank.
+- **A table's anonymous rows and cells keep their own pseudo-elements when restyled**, styled from
+  the box each was made in. Restyled as plain anonymous blocks, they had rebuilt the page at every
+  restyle that built no box.
+- **An anonymous cell's parent is the table**, whose layout children list it, so a selection that
+  starts in it reads and outlives a rebuild.
+- **A table's, a row group's and a row's `::before` and `::after` are wrapped** with their loose
+  children; Blitz had never drawn them.
+- **A table's own `height` stays its rows'**, the captions added, as CSS 2.1 § 17.4 has it: the
+  review took the 120 pixels a 100 pixel table and its 20 pixel caption make in a block for the
+  fault, and the 100 they make as a flex or grid item, where Taffy takes the height for the whole,
+  for the rule. That one is written down and deferred.
+- **Tests for what the review found unheld**: captions on both sides, a caption's border, padding,
+  overflow and baseline, each branch of the walk, and the attributes' ratio.

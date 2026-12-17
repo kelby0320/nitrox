@@ -64,6 +64,10 @@ fn serve(dir: PathBuf) -> servers::Serving {
                 std::thread::sleep(Duration::from_millis(600));
                 reply("200 OK", "", &fs::read(dir.join("dot.png")).unwrap_or_default())
             }
+            ("GET", path) if path.starts_with("/slow/") => {
+                std::thread::sleep(Duration::from_millis(600));
+                reply("200 OK", "", &fs::read(dir.join(&path[1..])).unwrap_or_default())
+            }
             ("GET", path) if path.starts_with("/wait") => {
                 std::thread::sleep(Duration::from_millis(path[5..].parse().unwrap_or(0)));
                 reply("200 OK", "Content-Type: text/html\r\n", format!("<title>{path}</title>").as_bytes())
