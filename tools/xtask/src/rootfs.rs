@@ -100,25 +100,11 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     }
 
     // `/system/fonts`: **here and not in the initramfs**, as nothing that draws text runs before
-    // the root is mounted. **Which files come from the theme**, so "the guest reads the font the
-    // host rendered with" is a property of the build. One DejaVu notice covers all three faces and
-    // must travel with them.
+    // the root is mounted.
     {
         let fonts = staging.join("system").join("fonts");
         fs::create_dir_all(&fonts)?;
-        let theme = libdraw::theme::Theme::light();
-        // **Distinct paths, however the theme names them** (`dedup` only removes adjacent equals).
-        let mut faces: Vec<PathBuf> = Vec::with_capacity(4);
-        for face in [
-            font_asset(theme.font_ui.as_str())?,
-            font_asset(libdraw::text::UI_BOLD_FONT_PATH)?,
-            font_asset(theme.font_mono.as_str())?,
-        ] {
-            if !faces.contains(&face) {
-                faces.push(face);
-            }
-        }
-        faces.push(repo_root().join("assets/fonts").join("LICENSE-DejaVu.txt"));
+        let faces = staged_faces()?;
         let mut total = 0u64;
         for from in &faces {
             let name = from.file_name().ok_or("a font asset with no file name")?;
@@ -132,6 +118,10 @@ pub(crate) fn stage_rootfs(staging: &Path, mode: BuildMode) -> R<()> {
     {
         let licenses = staging.join("system").join("licenses");
         let crates = dependency_licences(&shipped_crates()?, &repo_root().join("assets").join("licenses"))?;
+        let unnamed = crate::licences::mpl_unnamed(&repo_root().join("assets/licenses"), &crate::ports::CRATES)?;
+        if !unnamed.is_empty() {
+            return Err(format!("the MPL-2.0 crates' licences: {unnamed:?}").into());
+        }
         let mut copies = vec![(repo_root().join("LICENSE"), licenses.join("nitrox"))];
         for (name, texts) in &crates {
             copies.extend(texts.iter().map(|t| (t.clone(), licenses.join(name))));
@@ -272,6 +262,37 @@ pub(crate) fn splice_into(dst: &Path, offset: u64, src: &Path) -> R<()> {
     Ok(())
 }
 
+/// **What `/system/fonts` holds: every face in `assets/fonts`**, in name order, and the one DejaVu
+/// notice that covers them. A page's faces are then the host's by construction, as is the theme's,
+/// which must be among them.
+pub(crate) fn staged_faces() -> R<Vec<PathBuf>> {
+    let theme = libdraw::theme::Theme::light();
+    faces_in(
+        &repo_root().join("assets/fonts"),
+        &[theme.font_ui.as_str(), libdraw::text::UI_BOLD_FONT_PATH, theme.font_mono.as_str()],
+    )
+}
+
+/// [`staged_faces`] from `assets`, whose `.ttf`s must include each of `theme`'s, by guest path.
+fn faces_in(assets: &Path, theme: &[&str]) -> R<Vec<PathBuf>> {
+    let mut faces = Vec::new();
+    for entry in fs::read_dir(assets)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "ttf") {
+            faces.push(path);
+        }
+    }
+    faces.sort();
+    for face in theme {
+        let name = font_asset(face)?.file_name().map(|n| assets.join(n));
+        if !name.is_some_and(|n| faces.contains(&n)) {
+            return Err(format!("the theme's face {face} is not a .ttf in {}", assets.display()).into());
+        }
+    }
+    faces.push(assets.join("LICENSE-DejaVu.txt"));
+    Ok(faces)
+}
+
 /// A store package a build defines.
 pub(crate) struct Package {
     pub(crate) name: &'static str,
@@ -340,6 +361,34 @@ fn stage_entries(dir: &Path, store: &str, programs: &[&str]) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A theme face missing from the fonts fails the build**, and one there passes.
+    #[test]
+    fn a_theme_face_missing_from_the_fonts_is_refused() {
+        let dir = std::env::temp_dir().join(format!("xtask-faces-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("A.ttf"), b"a").unwrap();
+        assert_eq!(faces_in(&dir, &["/system/fonts/A.ttf"]).unwrap().len(), 2, "A and the notice");
+        let why = faces_in(&dir, &["/system/fonts/A.ttf", "/system/fonts/B.ttf"]).unwrap_err().to_string();
+        assert!(why.contains("/system/fonts/B.ttf"), "{why}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// **`/system/fonts` holds every face in `assets/fonts`, the theme's among them**, and its notice:
+    /// not the theme's faces alone, so a page's faces on the guest are the host's.
+    #[test]
+    fn every_face_in_the_assets_is_staged() {
+        let faces = staged_faces().unwrap();
+        let names: Vec<String> = faces.iter().filter_map(|f| f.file_name()?.to_str().map(String::from)).collect();
+        for entry in fs::read_dir(repo_root().join("assets/fonts")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert_eq!(names.contains(&name), name.ends_with(".ttf") || name == "LICENSE-DejaVu.txt", "{name}");
+        }
+        for face in ["DejaVuSans.ttf", "DejaVuSansMono.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSansMono-BoldOblique.ttf"] {
+            assert!(names.iter().any(|n| n == face), "{face} staged");
+        }
+    }
 
     const LOCK: &str = "[[package]]\nname = \"libdraw\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"libm\"\nversion = \"0.2.16\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
 

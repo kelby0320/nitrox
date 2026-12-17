@@ -41065,3 +41065,30 @@ The spike also ran on the guest. One PR, three sub-parts:
   - `/system/fonts` stages every face, and a port registers them in name order.
 - **D.3**: `blitz-render`, a test port, renders its page in `test-qemu` at AVX2, and xtask compares
   its hash with the host's render from the same source.
+
+## 2026-12-16 — Phase 9 Part D built: Blitz on Nitrox
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part D*, on `phase-9/d-blitz`, in five
+commits: Stylo 0.25.0 and `anyrender_vello_cpu` 0.20.0 as crates.io published them, each one's
+change, and the part.
+- **The spike on beta.7 first**: its page renders on the guest as on the host. From beta.6, only the
+  gradients' band moved, alike on both sides.
+- **D.1, the crates**:
+  - Blitz 0.3.0-beta.7, pinned with `=`, and 233 crates for the ports.
+  - Stylo's thread-handle arm, and a `with_settings` renderer whose painters take `vello_cpu`'s
+    SIMD level.
+  - 14 MPL-2.0 crates by name, each with a `SOURCE` note the image build holds to its version.
+  - `cargo xtask licences`, which wrote 161 crates' texts and left the 72 already there unchanged.
+- **D.2, the fonts**: seven DejaVu faces join, every bold a page asks for a face of its own, and
+  `/system/fonts` stages every face in `assets/fonts`.
+- **D.3, the gate**:
+  - `blitz-render` paints its page in `test-qemu` at AVX2: 10 ms of paint and a 24.3 MB peak on the
+    guest. xtask holds its hash to the host's render of the same program, naming the bands that
+    differ.
+  - The levels draw four pixels apart there, so the pin carries weight.
+  - Controls, three boots: a face left out of `/system/fonts`, one guest pixel changed, and
+    `blitz-render` exiting with 1. A fourth boot, the guest at SSE4.2, is a measurement. Eight more
+    controls need no boot.
+- **The test live image's ceiling of 80 MiB** sits beside the release's 64 MiB, its reason the
+  gates' memory. A live image now sizes its roots by whole 4 KiB blocks, which 185 more licence
+  directories of small files outgrew by bytes. The roots are 46 MiB and 65 MiB.

@@ -43,11 +43,15 @@ Every dependency must clear all of:
   not by reading the crate's `no_std` badge. The first two candidates both needed a
   non-obvious feature flag to work (`ab_glyph` wants `libm`; `fontdue` wants `hashbrown`) and
   both failed with misleading errors without it.
-- **Permissive licence** — MIT, Apache-2.0, BSD, Zlib or similar. **Its text ships with the
-  distribution**: copy the crate's `LICENSE*` files, and any `NOTICE`, into
-  `assets/licenses/<crate>/`, which the image stages at `/system/licenses`; `cargo xtask test`
-  fails while `Cargo.lock` names a crate with none there. Apache-2.0 §4(d) adds a `NOTICE` to
-  that, and §4(b) bites only if we vendor and patch.
+- **Permissive licence** — MIT, Apache-2.0, BSD, Zlib, Unicode-3.0 or similar. **Its text ships
+  with the distribution**: `cargo xtask licences` copies the crate's `LICENSE*`, `COPYING*` and
+  `NOTICE*` files into `assets/licenses/<crate>/`, which the image stages at `/system/licenses`;
+  `cargo xtask test` fails while `Cargo.lock` names a crate with none there. Apache-2.0 §4(d) adds
+  a `NOTICE` to that, and §4(b) bites only if we vendor and patch.
+- **MPL-2.0 for Blitz's engine alone, by name**: Stylo's crates, `cssparser`, `selectors` and
+  their kin, `licences::MPL_CRATES` in xtask (decision log, 2026-12-16). Copyleft file by file, so
+  each one's directory holds a `SOURCE` note naming its version and where its source is, and the
+  image build fails an MPL text in any other crate's. Another MPL crate is a new decision.
 - **Pinned, not floating**, for the same reason the toolchain is: an unpinned version makes
   every build a fresh roll of the dice.
 - **A crate we must patch is vendored**, in `third_party/<crate>/`, exactly as crates.io published

@@ -30,58 +30,24 @@ const MAX_LOAD_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 16_777_216;
 const MAX_LOADS: u64 = 64;
 
-/// **The crates the ports link from outside their workspace**, for our target, as `cargo tree -e
-/// normal` must say: each has its licences in `assets/licenses`. Our own from `userspace/` are not
-/// among them, as they carry none.
-pub(crate) const CRATES: [(&str, &str); 30] = [
-    ("ab_glyph", "0.2.32"),
-    ("ab_glyph_rasterizer", "0.1.10"),
-    ("adler2", "2.0.1"),
-    ("base64", "0.23.1"),
-    ("bytes", "1.12.2"),
-    ("cfg-if", "1.0.5"),
-    ("core_maths", "0.1.1"),
-    ("getrandom", "0.4.4"),
-    ("graviola", "0.4.6"),
-    ("http", "1.6.0"),
-    ("httparse", "1.10.1"),
-    ("itoa", "1.0.19"),
-    ("libm", "0.2.16"),
-    ("log", "0.4.35"),
-    ("miniz_oxide", "0.9.1"),
-    ("once_cell", "1.21.4"),
-    ("owned_ttf_parser", "0.25.1"),
-    ("percent-encoding", "2.3.2"),
-    ("rustls", "0.23.49"),
-    ("rustls-graviola", "0.4.6"),
-    ("rustls-pki-types", "1.16.0"),
-    ("rustls-webpki", "0.103.17"),
-    ("subtle", "2.6.1"),
-    ("ttf-parser", "0.25.1"),
-    ("untrusted", "0.9.0"),
-    ("ureq", "3.6.0"),
-    ("ureq-proto", "0.7.2"),
-    ("utf8-zero", "0.8.1"),
-    ("webpki-root-certs", "1.0.12"),
-    ("zeroize", "1.9.2"),
-];
-
 /// Build every port and ripgrep, then check each one's link.
 pub(crate) fn cmd_ports() -> R<()> {
     crate::toolchain::cmd_toolchain()?;
     let ports = repo_root().join("ports");
     let mut cargo = port_cargo("build");
     cargo.args(["--release", "--workspace"]);
-    for small in SMALL {
+    for small in SMALL.iter().chain(&SMALL_TEST) {
         cargo.args(["--exclude", small]);
     }
     run(cargo.current_dir(&ports))?;
     let members = ports_in(&ports)?;
-    for name in members.iter().filter(|name| !SMALL.contains(&name.as_str())) {
+    let small = |name: &str| SMALL.contains(&name) || SMALL_TEST.contains(&name);
+    for name in members.iter().filter(|name| !small(name)) {
         let elf = read_program(&release_dir(), name)?;
         said_linked(&format!("ports/{name}"), &elf)?;
     }
-    build_small()?;
+    build_small(&SMALL)?;
+    build_small(&SMALL_TEST)?;
     let linked = linked_by_ports(&ports, &members)?;
     if let Some(why) = differs("the ports link", "ports::CRATES", &linked, &CRATES) {
         return Err(why.into());
@@ -94,27 +60,31 @@ pub(crate) fn cmd_ports() -> R<()> {
 /// ports needs.
 pub(crate) fn cmd_shipped() -> R<()> {
     crate::toolchain::cmd_toolchain()?;
-    build_small()?;
+    build_small(&SMALL)?;
     build_ripgrep()
 }
 
 /// **The ports built at `release-small`**, the workspace's profile for a program that must shrink:
-/// `fetch`, a TLS client, is 3.9 MB at `release`, of the 4 MiB a spawn takes.
+/// `fetch`, a TLS client, is 3.9 MB at `release` and 2.2 MB there.
 pub(crate) const SMALL: [&str; 1] = ["fetch"];
+
+/// **The test ports built at `release-small`**, by `cargo xtask ports` alone, as no release image
+/// ships them: `blitz-render`, Blitz, is 10 MB there, of the 16 MiB a spawn takes.
+pub(crate) const SMALL_TEST: [&str; 1] = ["blitz-render"];
 
 /// Where [`SMALL`]'s programs are built.
 pub(crate) fn small_dir() -> PathBuf {
     repo_root().join("ports/target/x86_64-unknown-nitrox/release-small")
 }
 
-fn build_small() -> R<()> {
+fn build_small(ports: &[&str]) -> R<()> {
     let mut cargo = port_cargo("build");
     cargo.args(["--profile", "release-small"]);
-    for small in SMALL {
+    for small in ports {
         cargo.args(["-p", small]);
     }
     run(cargo.current_dir(repo_root().join("ports")))?;
-    for name in SMALL {
+    for name in ports {
         let elf = read_program(&small_dir(), name)?;
         said_linked(&format!("ports/{name} at release-small ({} bytes)", elf.len()), &elf)?;
     }
@@ -385,7 +355,10 @@ fn carries_stdio_note(elf: &[u8], segments: &[Segment]) -> bool {
     })
 }
 
+mod crates;
 pub(crate) mod ripgrep;
+
+pub(crate) use crates::CRATES;
 
 #[cfg(test)]
 mod tests;

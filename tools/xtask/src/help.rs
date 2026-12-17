@@ -72,6 +72,8 @@ pub(crate) fn print_help() {
            ports         build ports/, the `std` programs, and ripgrep from crates.io, with that\n  \
            \x20             toolchain by its path, and check each links static, its headers and\n  \
            \x20             TLS template loaded\n  \
+           licences      copy each shipped crate's licence files into assets/licenses, and list\n  \
+           \x20             the crates that publish none\n  \
            clean         remove build outputs and caches\n  \
            help          show this message\n\
          \n\

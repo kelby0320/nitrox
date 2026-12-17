@@ -10,6 +10,7 @@ mod live;
 mod login;
 mod logout;
 mod media;
+mod page;
 mod recovery;
 mod report;
 mod resolutions;

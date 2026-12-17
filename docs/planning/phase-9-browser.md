@@ -7,7 +7,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
 parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14; Part B detailed
 2026-12-15, built 2026-12-15; Part C detailed 2026-12-15, built 2026-12-15; Part D detailed
-2026-12-16.**
+2026-12-16, built 2026-12-16.**
 
 ---
 
@@ -1005,6 +1005,39 @@ boot-probe step kept in the scratchpad, not the repository:
   gains the page, rendered and compared.
 - `userspace/CLAUDE.md`: the licence line.
 - `third_party/stylo/PATCHES.md` and `third_party/anyrender_vello_cpu/PATCHES.md`.
+
+**Built 2026-12-16**, in five commits: Stylo and `anyrender_vello_cpu` as crates.io published
+them, each one's change, and the part itself. Its host tests and the gate are each held by a
+control that fails them. Where it departs:
+- **The spike ran on beta.7 first**, as planned. Its page renders on the guest as on the host,
+  `402cfbb9af0b32f9`, in 9 ms of paint and a 21.9 MB peak. From beta.6, only the gradients' band
+  moved, alike on both sides. Its 44 new crates, 13.7 MB, were fetched with the maintainer's leave.
+- **`blitz-render` is 8.5 MB**, as it reads its faces rather than compiling them in. It is in a
+  list of its own, `ports::SMALL_TEST`.
+- **The levels draw four pixels of its page apart**, each one step in one channel, in its text. The
+  guest at SSE4.2 renders `724aac85ff68da50`, the host's own SSE4.2 picture, against AVX2's
+  `eeb139d78056c240`, so the pin carries weight.
+- **The pattern painter's settings change nothing on any page tried**: pattern tiles of rotated,
+  translucent gradients drew alike at both levels. That part of the patch is held by reading.
+- **On the guest** it parses in 62 to 73 ms, most of it reading 4.7 MB of faces through the
+  filesystem server, styles and lays out in 2 ms, paints in 10, and peaks at 24.3 MB.
+- **The licences**: `cargo xtask licences` wrote 161 crates' texts, and left the 72 already there
+  unchanged, which is its first check. The 24 that publish none took theirs by hand:
+  - Blitz's checkout for its eleven, `anyrender`'s three and `image_filters_types` among them, whose
+    files GitHub's hashes show are the same;
+  - `cssparser`'s MPL text for the ten MPL crates that ship none;
+  - three downloaded with the maintainer's leave: `taffy`'s, `wuff`'s and `void`'s.
+
+  `/system/licenses` holds 256 crates' texts, in every image.
+- **`LICENSE-DejaVu.txt` is unchanged**: the three DejaVu packages ship the same copyright file,
+  byte for byte, so it covers the new faces as it is.
+- **The Stylo patch is safe on firmer ground than the detail said.** `PlatformThreadHandle` is only
+  what `get_thread_handles` reports of the pool's threads, which nothing calls. The pool joins its
+  threads through `std`'s handles, so styling in parallel would be safe too.
+- **A live image sizes its roots by blocks, not bytes**: each file rounded up to whole 4 KiB
+  blocks, and a block for each directory. The test live image's `install-root.img`, sized by bytes
+  and 4 MiB more, ran out of blocks under 185 more licence directories of small files. The release
+  live root is 46 MiB and the test live root 65 MiB, as predicted.
 
 ---
 

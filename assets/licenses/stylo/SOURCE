@@ -1,0 +1,4 @@
+stylo 0.25.0 is MPL-2.0.
+Its source is the crate crates.io publishes, with one change of Nitrox's to
+global_style_data.rs: third_party/stylo in Nitrox's repository,
+https://github.com/kelby0320/nitrox, which lists the change in its PATCHES.md.
