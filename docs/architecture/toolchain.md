@@ -326,7 +326,13 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
 **Blitz is the engine `nxweb` draws pages with**: DioxusLabs' HTML and CSS engine, at
 0.3.0-beta.7, its crates from crates.io pinned with `=`. It parses with `html5ever`, styles with
 Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, through `anyrender`.
-`blitz-render`, a test port, paints a page with it to a picture, with no window and no network.
+`blitz-render`, a test port, paints a page with it to a picture, with no window and no network;
+`nxweb`, the browser, shows pages with it in a window ([`browser.md`](browser.md)).
+- **`libpage` holds Blitz as the ports configure it**, below both: the faces, the SIMD level, one
+  `Painter`, a page rendered whole from files, and `file:` and `data:`. So a page `nxweb` shows and
+  `blitz-render`'s render of it are painted by the same code. **`libhttps` holds `fetch`'s client**,
+  below `fetch` and `nxweb`: `ureq` on rustls and graviola, the trust, the words for a failure,
+  redirects followed there, a body to a limit, and a cookie jar.
 - **Its features**: `blitz-dom` without its defaults, with `svg`, `woff` and `floats`; `blitz-paint`
   with `svg`. System fonts, accessibility and ICU's case mapping are off.
 - **Two crates are vendored, each with one change** (`third_party/<crate>/PATCHES.md`):
@@ -347,8 +353,10 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
   `serif` is DejaVu Serif, `monospace` DejaVu Sans Mono, the rest DejaVu Sans. **Every bold a page
   asks for is a face of its own**, as Blitz never draws a synthesised bold, only a skew: Sans has
   its bold, oblique and bold oblique, Sans Mono the same, and Serif its bold.
-- **It is built at `release-small`**, 8.5 MB, in `ports::SMALL_TEST`: by `cargo xtask ports` alone,
-  never by a release build.
+- **`blitz-render` is built at `release-small`**, 8.5 MB, in `ports::SMALL_TEST`: by `cargo xtask
+  ports` alone, never by a release build. `nxweb`, 10.8 MB, is in `ports::SMALL` beside `fetch`, so in
+  every image. `blitz-render --size WxH --scroll Y` renders a page file at a size and scroll, its
+  resources read beside it, as `check-web` asks of the host.
 - **What it links is in `ports::CRATES`**, 233 crates with the other ports'. 14 are MPL-2.0,
   accepted by name (`licences::MPL_CRATES`), each with a `SOURCE` note beside its licence;
   `cargo xtask licences` copies the others' texts from Cargo's registry.

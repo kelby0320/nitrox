@@ -4,8 +4,9 @@
 substrate, boot to userspace, the service ecosystem, **a usable windowed desktop**, bare metal,
 USB, Rust's `std` and networking are all built and running. A release image boots to a graphical
 greeter, under QEMU and on the target laptop from its own disk; a login starts a session with a
-compositor, a shared toolkit, and three applications (`nxterm`, `nxfiles`, `nxedit`). The typed
-shell is built through Milestone 5 and the display arm through Milestone 15.
+compositor, a shared toolkit, and four applications (`nxterm`, `nxfiles`, `nxedit`, and since Phase 9
+Part E the browser, `nxweb`, a port: [`browser.md`](browser.md)). The typed shell is built through
+Milestone 5 and the display arm through Milestone 15.
 
 The sections below describing the display server, compositor and windowing **are no longer
 forward-looking** — an earlier version of this line said they were, and it stayed that way for
