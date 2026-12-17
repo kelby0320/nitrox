@@ -1,0 +1,19 @@
+[package]
+name = "libhttps"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "tls12"] }
+rustls-graviola = "=0.4.6"
+rustls-pki-types = { version = "=1.16.0", features = ["std"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider"] }
+webpki-root-certs = "=1.0.12"
+
+[features]
+# The servers the tests fetch from, for a port that takes this crate to test against them.
+test-servers = []
+
+[dev-dependencies]
+libhttps = { path = ".", features = ["test-servers"] }

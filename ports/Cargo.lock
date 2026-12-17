@@ -586,11 +586,8 @@ dependencies = [
 name = "fetch"
 version = "0.1.0"
 dependencies = [
+ "libhttps",
  "rustls",
- "rustls-graviola",
- "rustls-pki-types",
- "ureq",
- "webpki-root-certs",
 ]
 
 [[package]]
@@ -1065,6 +1062,18 @@ dependencies = [
  "libm",
  "libos",
  "miniz_oxide 0.9.1",
+]
+
+[[package]]
+name = "libhttps"
+version = "0.1.0"
+dependencies = [
+ "libhttps",
+ "rustls",
+ "rustls-graviola",
+ "rustls-pki-types",
+ "ureq",
+ "webpki-root-certs",
 ]
 
 [[package]]

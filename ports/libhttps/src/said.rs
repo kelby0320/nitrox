@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 
-use crate::get::Failure;
+use crate::Failure;
 use crate::trust::Trust;
 
 /// `failure` as a person reads it; a certificate refused for its issuer says what was trusted.

@@ -1,6 +1,8 @@
 //! The file a URL names, for `-O`: the last part of the URL asked for, not of one a redirect
 //! leads to, so the server cannot choose it.
 
+use libhttps::ureq;
+
 /// The name `url`'s path ends in, its `%XX` escapes decoded; `index.html` for one ending in `/`.
 /// A name that would leave the working directory, or holds a control character, is refused.
 pub fn named(url: &str) -> Result<String, String> {

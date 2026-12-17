@@ -42,7 +42,7 @@ pub(crate) fn cmd_ports() -> R<()> {
     run(cargo.current_dir(&ports))?;
     let members = ports_in(&ports)?;
     let small = |name: &str| SMALL.contains(&name) || SMALL_TEST.contains(&name);
-    for name in members.iter().filter(|name| !small(name)) {
+    for name in members.iter().filter(|name| !small(name) && is_program(&ports.join(name))) {
         let elf = read_program(&release_dir(), name)?;
         said_linked(&format!("ports/{name}"), &elf)?;
     }
@@ -181,6 +181,12 @@ pub(crate) fn release_dir() -> PathBuf {
 /// whatever else lies there.
 fn ports_in(dir: &Path) -> R<Vec<String>> {
     members(&fs::read_to_string(dir.join("Cargo.toml"))?)
+}
+
+/// Whether the member at `dir` is a program: one with no `src/main.rs` is a library the programs
+/// take, and builds none.
+fn is_program(dir: &Path) -> bool {
+    dir.join("src/main.rs").is_file()
 }
 
 /// The program `name` built in `release`.

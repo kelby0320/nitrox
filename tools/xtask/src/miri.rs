@@ -66,6 +66,7 @@ const LEFT_OUT: &[(Target, &str)] = &[
     (("netstack", None), "it has no `unsafe`, and smoltcp, vendored, denies its own"),
     (("libnet", None), "it has no `unsafe`"),
     (("fetch", None), "a port with no `unsafe`, whose TLS runs graviola's assembly, which Miri cannot"),
+    (("libhttps", None), "as `fetch`, whose client it is"),
     (("blitz-render", None), "a port with no `unsafe`, whose tests run Blitz, Stylo and vello whole for a page"),
     (("nxinstall", None), "its library has no `unsafe`, and its tests take fourteen minutes"),
     (("libui", SOFT), "its `unsafe` is a scrub, which `desktop-session-mgr` reaches, for half an hour"),

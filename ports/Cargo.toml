@@ -7,6 +7,7 @@ resolver = "3"
 members = [
     "blitz-render",
     "fetch",
+    "libhttps",
     "std-big",
     "std-child",
     "std-clock",

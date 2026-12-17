@@ -191,6 +191,8 @@ fn the_ports_are_the_workspaces_members_alone() {
     assert_eq!(members("members = [\n  \"a\",\n  \"b\",\n]\n").unwrap(), ["a", "b"], "over lines");
     assert!(members("[workspace]\n").is_err());
     assert!(ports_in(&repo_root().join("ports")).unwrap().contains(&"std-hello".to_string()));
+    let ports = repo_root().join("ports");
+    assert!(is_program(&ports.join("fetch")) && !is_program(&ports.join("libhttps")), "a library builds no program");
 }
 
 #[test]

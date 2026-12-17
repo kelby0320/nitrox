@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -51,8 +52,8 @@ pub fn resetting_then(said: &'static [u8], then: &'static [u8]) -> u16 {
 /// A TLS server, the fixtures' leaf for `127.0.0.1`, for one connection: it answers `said` and
 /// closes, with `close_notify` if `notify`.
 pub fn tls(said: &'static [u8], notify: bool) -> u16 {
-    let chain = vec![CertificateDer::from_pem_slice(include_bytes!("data/leaf.pem")).unwrap()];
-    let key = PrivateKeyDer::from_pem_slice(include_bytes!("data/leaf.key")).unwrap();
+    let chain = vec![CertificateDer::from_pem_slice(include_bytes!("tests/data/leaf.pem")).unwrap()];
+    let key = PrivateKeyDer::from_pem_slice(include_bytes!("tests/data/leaf.key")).unwrap();
     let provider = Arc::new(rustls_graviola::default_provider());
     let config = ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap();
     let config = Arc::new(config.with_no_client_auth().with_single_cert(chain, key).unwrap());
@@ -69,6 +70,14 @@ pub fn tls(said: &'static [u8], notify: bool) -> u16 {
         }
         let _ = tls.flush();
     })
+}
+
+/// A fresh directory for the test `name`, in this process's temporary space.
+pub fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("libhttps-tests-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 fn serve(connections: usize, each: impl Fn(TcpStream) + Send + 'static) -> u16 {

@@ -5,8 +5,8 @@ use std::io;
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 
-use super::scratch;
 use crate::authority;
+use crate::servers::scratch;
 use crate::trust::{self, Added};
 
 const AUTHORITY: &str = include_str!("data/authority.pem");
