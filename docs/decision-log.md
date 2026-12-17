@@ -41121,3 +41121,31 @@ packages, and `test-qemu`'s host peers; `openssl s_server -HTTP` was tried here.
   cookies read on the host, a `Secure` one withheld over HTTP.
 - **`libhttps` follows redirects itself**, dropping a redirect's body unread, so `ureq`'s second
   change, which only its own following reached, is reverted.
+
+## 2026-12-16 — Phase 9 Part E built: the browser
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part E*, on `phase-9/e-browser`, in eleven
+commits.
+- **The libraries**: `fetch`'s client moved into `libhttps`, which now follows redirects itself,
+  reads a body to a limit with an abort between pieces, takes each program's choices, and holds a
+  cookie jar; `ureq`'s second change, which only its own following reached, is reverted.
+  `blitz-render`'s engine setup moved into `libpage`, which gains one `Painter` for both programs,
+  a page rendered at a size and scroll from files, and `file:` and `data:`.
+- **`nxweb`**, 10,784,232 bytes, in every image with a launcher entry, *Web Browser*, and a page in
+  the manual. Its host tests hold a page served to be `libpage`'s render of the same files, pixel for
+  pixel. E added no crate: the ports link 233, as before.
+- **`check-web`**, in CI's `harness` group: boot-probe runs `nxweb` alone on the machine whose NIC
+  has the gate's MAC, and each page it shows is the host's render, by hash and on the screen. It
+  waits for the test image's own windows, as `check-terminal` does: `input-testclient`'s unseen
+  window took the wheel once.
+- **Found on the way**: Blitz leaves positioned content out of how far a page scrolls, deferred; a
+  cookie set again lost its place, fixed in the jar.
+- The live roots are 56 MiB (release) and 75 MiB (test), under 64 and 80. **`check-install`'s
+  installer boot has 384 MiB** (the maintainer's call): the three images its entry loads before the
+  kernel no longer fit the gates' 256. Its installed disk, and every other gate, keep 256.
+- **After review** (the maintainer's calls): a fetch stopped while it waits on a server that does
+  not answer cannot be woken, so its thread no longer counts and another is started in its place,
+  eighteen more at most for each pool; and the cache reuses an answer by RFC 9111, while fresh by
+  `max-age` or `Expires`, never under `no-cache`, back and forward taking one whatever its age, with
+  no conditional requests and no freshness guessed. Stop ends the navigation under way and leaves
+  the page shown loading; a failed `POST`'s page is kept for its entry, so nothing sends it again.

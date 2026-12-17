@@ -3,7 +3,7 @@
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use crate::get::Failure;
+use crate::Failure;
 use crate::{said, trust};
 
 #[test]

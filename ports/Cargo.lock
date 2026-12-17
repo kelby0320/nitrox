@@ -210,16 +210,7 @@ dependencies = [
 name = "blitz-render"
 version = "0.1.0"
 dependencies = [
- "anyrender",
- "anyrender_vello_cpu",
- "blitz-dom",
- "blitz-html",
- "blitz-paint",
- "blitz-traits",
- "fearless_simd",
- "parley",
- "peniko",
- "vello_cpu",
+ "libpage",
 ]
 
 [[package]]
@@ -586,11 +577,8 @@ dependencies = [
 name = "fetch"
 version = "0.1.0"
 dependencies = [
+ "libhttps",
  "rustls",
- "rustls-graviola",
- "rustls-pki-types",
- "ureq",
- "webpki-root-certs",
 ]
 
 [[package]]
@@ -1068,6 +1056,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "libhttps"
+version = "0.1.0"
+dependencies = [
+ "libhttps",
+ "rustls",
+ "rustls-graviola",
+ "rustls-pki-types",
+ "ureq",
+ "webpki-root-certs",
+]
+
+[[package]]
 name = "libinput"
 version = "0.1.0"
 dependencies = [
@@ -1093,8 +1093,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpage"
+version = "0.1.0"
+dependencies = [
+ "anyrender",
+ "anyrender_vello_cpu",
+ "blitz-dom",
+ "blitz-html",
+ "blitz-paint",
+ "blitz-traits",
+ "data-url",
+ "fearless_simd",
+ "parley",
+ "peniko",
+ "percent-encoding",
+ "png",
+ "vello_cpu",
+]
+
+[[package]]
 name = "librsproto"
 version = "0.1.0"
+dependencies = [
+ "libkern",
+ "libos",
+]
 
 [[package]]
 name = "libsurface"
@@ -1267,6 +1290,25 @@ checksum = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
 dependencies = [
  "hermit-abi",
  "libc",
+]
+
+[[package]]
+name = "nxweb"
+version = "0.1.0"
+dependencies = [
+ "form_urlencoded",
+ "image",
+ "keyboard-types",
+ "libdraw",
+ "libhttps",
+ "libinput",
+ "libkern",
+ "libos",
+ "libpage",
+ "librsproto",
+ "libsurface",
+ "libui",
+ "png",
 ]
 
 [[package]]
@@ -2407,6 +2449,7 @@ name = "ureq"
 version = "3.6.0"
 dependencies = [
  "base64",
+ "flate2",
  "log",
  "percent-encoding",
  "rustls",

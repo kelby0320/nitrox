@@ -7,13 +7,15 @@ child — and gave `text_area` a scrollbar, a wheel and pointer events of its ow
 catalogue below carry both. M14 Part D added `click.rs` — a pure run counter that answers "how many clicks is this", given a
 position and a time, so a double click needs no clock inside a module that may not have one.
 `window::Child` hosts **top-level** windows as of M14 Part B, which is what lets one process own
-several — all three applications do. M14 Part C added `chooser.rs` — a file chooser as a widget over a
+several — `nxterm`, `nxfiles` and `nxedit` do. M14 Part C added `chooser.rs` — a file chooser as a
+widget over a
 listing the application supplies, one tree for both Open and Save As; see §8.3.
 `Router` captures the widget that *carries the handler* rather than the deepest one
 under the cursor (2026-09-04) — see §8.2, which is the one place a reader will look after losing
 a click. M14 Part A added `menu.rs` — the *whole* of a drop-down menu as a value: a table of
 items with accelerators, separators and per-item availability, the open/anchor/cursor state, the
-keyboard, and the two builders that turn them into a bar and a popup. All three applications had
+keyboard, and the two builders that turn them into a bar and a popup. `nxterm`, `nxfiles` and
+`nxedit` had
 been carrying their own copy of the second half. M12 Part A added `window::Child` — the toolkit's first module that is not a function of
 values, and the one that closes §11's multi-window deferral for the windows an application opens
 beside its main one. M7 Part A added `text_field` and `list_view` to the set — see §8, which records why
@@ -550,8 +552,8 @@ is:
 
 | Widget | Why it exists |
 |---|---|
-| `window_frame` | A window's own edge: a one-pixel border, rounded along the compositor's curve and drawn last as a `Node::Outline`, with the content flush against it (`WINDOW_FRAME` is 0 since the desktop refresh's Part B, which took away a three-pixel margin the design does not have) and the title bar at the top. **Publishes what it costs** — `WINDOW_FRAME_W`, `WINDOW_FRAME_H`, `WINDOW_CONTENT_X`, `WINDOW_CONTENT_Y` — because all three windowed applications subtract it from their own content size, and a widget built for one height and laid out at another is the bug `list_view` above already warns about |
-| `window_frame_with_grip` | `window_frame` with a resize grip in its bottom-right corner, **inside the border and under it**: the grip is a layer before the border, so the border's curve is drawn over it. All three applications used to stack the grip over the finished frame, which covered that corner's border |
+| `window_frame` | A window's own edge: a one-pixel border, rounded along the compositor's curve and drawn last as a `Node::Outline`, with the content flush against it (`WINDOW_FRAME` is 0 since the desktop refresh's Part B, which took away a three-pixel margin the design does not have) and the title bar at the top. **Publishes what it costs** — `WINDOW_FRAME_W`, `WINDOW_FRAME_H`, `WINDOW_CONTENT_X`, `WINDOW_CONTENT_Y` — because all four windowed applications (`nxterm`, `nxfiles`, `nxedit` and `nxweb`) subtract it from their own content size, and a widget built for one height and laid out at another is the bug `list_view` above already warns about |
+| `window_frame_with_grip` | `window_frame` with a resize grip in its bottom-right corner, **inside the border and under it**: the grip is a layer before the border, so the border's curve is drawn over it. `nxterm`, `nxfiles` and `nxedit` used to stack the grip over the finished frame, which covered that corner's border |
 | `popup_frame` | A menu or modal's edge, rounded like a window's. A popup is the one surface with nothing behind it to define one, and on a light theme its face and the window under it run together |
 | `menu_item` | A dropdown row that highlights under the pointer, the way a selected list row does — they are the same thing seen twice |
 | `ListState::drag_to` | Converts a pointer's y on a scrollbar into an offset. On the state rather than in each caller, so a list's thumb and `nxterm`'s grid answer the same question the same way |
@@ -590,7 +592,8 @@ toggled it open again: a boot showed it every time, the release 20 or 100 ms aft
 - **A bar menu reached by Left or Right gives way to a press outside**, as one shown by a click
   does. A dismissal naming the menu it switched from, read after the switch, closes it too.
 
-**The three applications' menu windows are one `Host`** (F.3). Each carried 80 to 125 lines that
+**The menu windows of `nxterm`, `nxfiles` and `nxedit` are one `Host`** (F.3). Each carried 80 to
+125 lines that
 opened, switched, closed and routed its drop-down's popup in its main loop. The shell's
 `BarMenus` keeps its own: it keys a filter field, resizes as you type, makes its windows sticky
 and logs as the manager.
@@ -627,7 +630,8 @@ supposed to have: separators, unavailable rows, and arrow keys.
 
 **One statement of a chord.** A menu that *says* `Ctrl+C` and a key handler that separately
 *implements* it are two statements of one fact, and the pair drifts silently — the menu keeps
-advertising a chord the handler stopped honouring, and nothing fails. All three applications now
+advertising a chord the handler stopped honouring, and nothing fails. `nxterm`, `nxfiles` and
+`nxedit` now
 route `Ctrl`-chords through `accel_match` against the table the popup draws, so there is one.
 Disabled items do not match, for the reason arrowing skips them: an item that would do nothing
 if clicked should do nothing if typed.

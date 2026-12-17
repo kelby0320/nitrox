@@ -6,8 +6,8 @@ const COPY_LABEL: &str = "nxcopy";
 const BIG: &str = "big";
 const BIG_COPY: &str = "big-copy";
 
-/// The source: twice the 256 MiB the gates give a machine.
-const BIG_MIB: u64 = 512;
+/// The source: twice the memory the gates give a machine.
+const BIG_MIB: u64 = 2 * MACHINE_MIB;
 
 /// The stick: room for the source and its copy, and the filesystem's own tables.
 const STICK_MIB: u64 = 1280;
@@ -63,7 +63,7 @@ pub(crate) fn cmd_check_copy(accel: Accel) -> R<()> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    println!("xtask: copy gate — a {BIG_MIB} MiB file copied on a stick, in a machine of 256 MiB…\n");
+    println!("xtask: copy gate — a {BIG_MIB} MiB file copied on a stick, in a machine of {MACHINE_MIB} MiB…\n");
     let mut session = Session::spawn(cmd, "check-copy")?;
     let result = run_copy_steps(&mut session);
     let transcript = session.finish();

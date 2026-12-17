@@ -416,15 +416,21 @@ pub(crate) fn cmd_test() -> R<()> {
         .arg("--locked")
         .arg("--lib")
         .current_dir(repo_root().join("third_party").join("smoltcp")))?;
-    // `fetch`, a port, against servers of its own, and `blitz-render`'s refusals and page: built for
-    // the host, with the ports' lock.
+    // `fetch`, `libhttps` and `nxweb`, against servers of their own, and the refusals and page of
+    // `blitz-render` and `libpage`: built for the host, with the ports' lock.
     run(Command::new("cargo")
         .arg("test")
         .arg("--locked")
         .arg("-p")
         .arg("fetch")
         .arg("-p")
+        .arg("libhttps")
+        .arg("-p")
         .arg("blitz-render")
+        .arg("-p")
+        .arg("libpage")
+        .arg("-p")
+        .arg("nxweb")
         .arg("--target")
         .arg(&host)
         .current_dir(repo_root().join("ports")))?;

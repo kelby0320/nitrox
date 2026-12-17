@@ -7,6 +7,9 @@ resolver = "3"
 members = [
     "blitz-render",
     "fetch",
+    "libhttps",
+    "libpage",
+    "nxweb",
     "std-big",
     "std-child",
     "std-clock",

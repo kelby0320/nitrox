@@ -27,6 +27,11 @@ pub(super) struct Handed {
 }
 
 impl Handed {
+    /// The profile server's endpoint, to bind `/system/tls` from.
+    pub(super) fn profile(&self) -> Option<&Endpoint> {
+        self.profile.as_ref()
+    }
+
     pub(super) fn receive(control: Option<&Endpoint>) -> Handed {
         let next = || control.and_then(receive);
         let _log = next();

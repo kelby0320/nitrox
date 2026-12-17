@@ -15,4 +15,9 @@ its own. Phase 8 Part E.2 of Nitrox's plan says why it is vendored, and the deci
 | Change | The test |
 |---|---|
 | **A body the connection's close ends is not ended by a reset, an abort, or a TLS close with no `close_notify`**, in `src/run.rs`: rustls reads the last as `UnexpectedEof`, and ureq took each for the body's end, so a page cut short read as whole. Now each is the body's error; only a clean close ends it. A body with a length or chunks was already refused short, and is unchanged | `fetch`'s host tests (`ports/fetch/src/tests/mod.rs`): `a_body_the_close_ends_is_whole_only_at_a_clean_close`, `over_tls_a_close_with_no_close_notify_cuts_the_body` and `a_failed_fetch_leaves_its_file_and_a_whole_one_replaces_it`, each failing with the change reverted |
-| **A redirect's body, read only to be thrown away, ends at any close**, in `src/run.rs`: the change above refused it cut by a reset, so a redirect a reset ended failed the fetch it would have led on. A flag `consume_redirect_body` sets keeps such a close the body's end there, as it was before | `fetch`'s host test `a_redirect_whose_body_a_reset_cuts_is_followed`, failing with the flag never set |
+
+**A second change was reverted** (Phase 9 Part E). It let a redirect's body, read only to be
+thrown away, end at a reset in `ureq`'s own following of redirects. `libhttps` follows them itself
+since, dropping a redirect's body unread, so nothing reaches that code. The host test that held it,
+`a_redirect_whose_body_a_reset_cuts_is_followed`, now holds `libhttps`'s drop
+(`ports/libhttps/src/tests/client.rs`).

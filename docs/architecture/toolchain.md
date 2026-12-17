@@ -297,9 +297,10 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   stripped, 2.2 MB. At `release` it was 3.9 MB of the 4 MiB a spawn then took; graviola's work is in
   its assembly, which the level does not touch. `cargo xtask ports` builds the other members at
   `release` and it here (`ports::SMALL`).
-- **It asks for graviola's CPU features first**, AES, PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2, and
-  names those missing, rather than meet graviola's panic or an invalid opcode: graviola asserts six,
-  and its P-256 code runs BMI2's `mulx` without asking.
+- **It asks for graviola's CPU features first** (`libhttps::cpu`, which `nxweb` asks too), AES,
+  PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2, and names those missing, rather than meet graviola's
+  panic or an invalid opcode: graviola asserts six, and its P-256 code runs BMI2's `mulx` without
+  asking.
 - **What it links is in `ports::CRATES`**, 22 crates with `getrandom`'s `cfg-if`, held by `cargo tree`.
 - **Its command line is a table**, `args::FLAGS`, that parses it and prints `--help`, which fetch(1)
   is held to name: `-o FILE`, `-O`, `-q`, `--timeout SECONDS`, `--help` and `--version`, as every
@@ -307,9 +308,11 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   for the timeout, ureq's `timeout_per_read`, `_per_write`, `_connect` and `_resolve`; nothing
   limits the whole fetch.
 - **Host-tested**, `cargo test -p fetch` in `cargo xtask test`, against servers of its own, plain and
-  TLS: every framing of a body cut short, redirects, a refusal's status, a stall and a slow body,
-  the trust list's refusals, the CPU check and `-o`; and the binary itself (`tests/command_line.rs`):
-  `--help` and its exits, `-O`, and what it says.
+  TLS: every framing of a body cut short, the redirect limit, a refusal's status, an unknown
+  issuer, a stall and a slow body and `-o`; and the binary itself (`tests/command_line.rs`):
+  `--help` and its exits, `-O`, and what it says. The client's own tests are `libhttps`'s
+  (`cargo test -p libhttps`): redirects by status, the trust list's refusals, the CPU check, the
+  words for a failure and the cookie jar.
 - **The image stages it as the store package `fetch-0.1.0`**, beside `ripgrep`, so `/bin/fetch` is
   in every session.
 - **`test-qemu` fetches with it** from three `openssl s_server`s on the host, xtask's
@@ -326,7 +329,13 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
 **Blitz is the engine `nxweb` draws pages with**: DioxusLabs' HTML and CSS engine, at
 0.3.0-beta.7, its crates from crates.io pinned with `=`. It parses with `html5ever`, styles with
 Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, through `anyrender`.
-`blitz-render`, a test port, paints a page with it to a picture, with no window and no network.
+`blitz-render`, a test port, paints a page with it to a picture, with no window and no network;
+`nxweb`, the browser, shows pages with it in a window ([`browser.md`](browser.md)).
+- **`libpage` holds Blitz as the ports configure it**, below both: the faces, the SIMD level, one
+  `Painter`, a page rendered whole from files, and `file:` and `data:`. So a page `nxweb` shows and
+  `blitz-render`'s render of it are painted by the same code. **`libhttps` holds `fetch`'s client**,
+  below `fetch` and `nxweb`: `ureq` on rustls and graviola, the trust, the words for a failure,
+  redirects followed there, a body to a limit, and a cookie jar.
 - **Its features**: `blitz-dom` without its defaults, with `svg`, `woff` and `floats`; `blitz-paint`
   with `svg`. System fonts, accessibility and ICU's case mapping are off.
 - **Two crates are vendored, each with one change** (`third_party/<crate>/PATCHES.md`):
@@ -347,8 +356,10 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
   `serif` is DejaVu Serif, `monospace` DejaVu Sans Mono, the rest DejaVu Sans. **Every bold a page
   asks for is a face of its own**, as Blitz never draws a synthesised bold, only a skew: Sans has
   its bold, oblique and bold oblique, Sans Mono the same, and Serif its bold.
-- **It is built at `release-small`**, 8.5 MB, in `ports::SMALL_TEST`: by `cargo xtask ports` alone,
-  never by a release build.
+- **`blitz-render` is built at `release-small`**, 8.5 MB, in `ports::SMALL_TEST`: by `cargo xtask
+  ports` alone, never by a release build. `nxweb`, 10.8 MB, is in `ports::SMALL` beside `fetch`, so in
+  every image. `blitz-render --size WxH --scroll Y` renders a page file at a size and scroll, its
+  resources read beside it, as `check-web` asks of the host.
 - **What it links is in `ports::CRATES`**, 233 crates with the other ports'. 14 are MPL-2.0,
   accepted by name (`licences::MPL_CRATES`), each with a `SOURCE` note beside its licence;
   `cargo xtask licences` copies the others' texts from Cargo's registry.

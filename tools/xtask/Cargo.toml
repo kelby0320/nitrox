@@ -47,3 +47,6 @@ fs-server-ext4 = { path = "../../userspace/fs-server-ext4" }
 # which is the whole of Part A, and a hand-rolled encoder would be a hundred lines of checksum
 # arithmetic standing between a judgement about how something looks and seeing it.
 png = "0.18.1"
+# gzip, for `check-web`'s stylesheet, which `nxweb` must undo: `png` already brings it, so nothing new
+# is fetched.
+flate2 = "1.1.10"

@@ -22,6 +22,12 @@ const INSTALL_PASSWORD: &str = "a quiet morning by the lake";
 /// root.
 const TARGET_MIB: u64 = 512;
 
+/// **The installer's machine**: the firmware loads the live root, the ESP to install and the
+/// pristine root into memory before the kernel runs, and those three did not fit in
+/// [`MACHINE_MIB`] once the browser was in both roots: the kernel never started. The installed disk
+/// boots in [`MACHINE_MIB`], as every other gate's machine does.
+const INSTALLER_MIB: u64 = 384;
+
 /// `cargo xtask check-install` — reinstall onto a disk holding an install, from an ordinary
 /// session, then boot that disk on its own.
 ///
@@ -53,7 +59,7 @@ pub(crate) fn cmd_check_install(accel: Accel, size: DisplaySize) -> R<()> {
     let dump = work.join("install.ppm");
 
     let mut cmd = Command::new("qemu-system-x86_64");
-    qemu_base_args(&mut cmd, &ovmf, accel, Some(size))?;
+    qemu_machine_args(&mut cmd, &ovmf, accel, Some(size), INSTALLER_MIB)?;
     qmp_args(&mut cmd, &qmp_sock);
     cmd.arg("-device")
         .arg(XHCI_DEVICE)

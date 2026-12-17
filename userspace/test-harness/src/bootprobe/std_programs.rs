@@ -65,6 +65,10 @@ pub(super) struct Given<'a> {
     pub(super) interrupt_at: &'a [&'a [u8]],
     /// How busy the machine is while the screen holds the one and not the other.
     pub(super) sampled: Option<&'a Sampled<'a>>,
+    /// Each whole line of its stdout is printed as it comes, for a gate that answers it.
+    pub(super) relay: bool,
+    /// How long it may run, in milliseconds, past the ten seconds a stage is given.
+    pub(super) within_ms: Option<u64>,
 }
 
 /// How often another CPU than the sampler's was busy, of how many looks, between two screens.
@@ -146,7 +150,8 @@ pub(super) fn run_given(
         interrupted: 0,
     };
     let (mut written, mut open, mut asked) = ([Vec::new(), Vec::new()], [true, true], stop_after.is_none());
-    let (deadline, mut msg) = (clock_ns() + 10_000 * MS, Msg::new());
+    let (deadline, mut msg) = (clock_ns() + given.within_ms.unwrap_or(10_000) * MS, Msg::new());
+    let mut relayed = 0;
     while open.iter().any(|&o| o) && clock_ns() < deadline {
         let held = given.hold.is_some_and(|h| !written[0].windows(h.len()).any(|w| w == h));
         if let (Some(tty), false) = (&tty, held) {
@@ -155,7 +160,15 @@ pub(super) fn run_given(
         for (i, ch) in [&out, &err].into_iter().enumerate() {
             while open[i] {
                 match ch.recv(&mut msg) {
-                    Ok(_) => written[i].extend_from_slice(msg.payload()),
+                    Ok(_) => {
+                        written[i].extend_from_slice(msg.payload());
+                        while let Some(end) =
+                            written[0][relayed..].iter().position(|b| *b == b'\n').filter(|_| given.relay && i == 0)
+                        {
+                            Line::new().s(b"boot-probe: ").s(&written[0][relayed..relayed + end]).end();
+                            relayed += end + 1;
+                        }
+                    }
                     Err(e) => {
                         open[i] = e.code() != KError::PeerClosed;
                         break;

@@ -1,29 +1,20 @@
-mod authorities;
-mod servers;
-mod wording;
-
 use std::io::ErrorKind::{AlreadyExists, NotFound};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::args::{self, Asked, Run, To};
-use crate::get::{self, Failure};
-use crate::{cpu, said, trust};
+use crate::get;
+use libhttps::Failure;
+use libhttps::servers::{self, scratch};
+use libhttps::{said, trust};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("fetch-tests-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Mozilla's roots, and the fixtures' authority from a directory of its own.
 fn trusting_the_fixtures() -> trust::Trust {
     let dir = scratch("trusted");
-    std::fs::write(dir.join("fixtures.pem"), include_bytes!("data/authority.pem")).unwrap();
+    std::fs::write(dir.join("fixtures.pem"), include_bytes!("../../../libhttps/src/tests/data/authority.pem")).unwrap();
     trust::read(&dir)
 }
 
@@ -88,17 +79,6 @@ fn the_arguments_are_flags_and_one_url() {
 /// Each step a fetch takes is held to the timeout, and nothing holds the whole: a host cannot be
 /// made to drop a connection's first packet or leave a name unanswered at will.
 #[test]
-fn every_step_of_a_fetch_is_held_to_its_timeout_and_the_whole_to_none() {
-    let none = trust::read(Path::new("/nowhere"));
-    let timeout = Duration::from_secs(7);
-    let agent = get::agent(&none, timeout);
-    let (config, every) = (agent.config(), Some(timeout));
-    let timeouts = config.timeouts();
-    assert_eq!((timeouts.resolve, timeouts.connect, timeouts.global, timeouts.per_call), (every, every, None, None));
-    assert_eq!((config.timeout_per_read(), config.timeout_per_write()), (every, every));
-}
-
-#[test]
 fn help_names_every_flag_and_so_does_the_manual() {
     let (help, manual) = (args::help(), include_str!("../../../../docs/manual/1/fetch.md"));
     assert!(help.starts_with("usage: fetch [-o FILE | -O] [-q] [--timeout SECONDS] URL\n"), "{help}");
@@ -127,26 +107,6 @@ fn the_file_a_url_names_is_its_last_part_decoded() {
 /// Each name in `NEEDED` is detected as the host's kernel says it has the feature: a name mapped
 /// to another feature's test, or to none, is caught where the host's answer differs.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-#[test]
-fn each_feature_graviola_needs_is_detected_as_the_host_says() {
-    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap();
-    let flags = cpuinfo.lines().find_map(|line| line.strip_prefix("flags")).unwrap();
-    let flags: Vec<_> = flags.trim_start_matches([' ', '\t', ':']).split_whitespace().collect();
-    for feature in cpu::NEEDED {
-        assert_eq!(cpu::detected(feature), flags.contains(&feature), "{feature}");
-    }
-    assert!(!cpu::detected("a feature no CPU has"));
-}
-
-#[test]
-fn each_feature_graviola_needs_is_named_when_missing() {
-    assert!(cpu::missing(|_| true).is_empty());
-    for feature in cpu::NEEDED {
-        assert_eq!(cpu::missing(|f| f != feature), [feature]);
-    }
-    assert!(cpu::NEEDED.contains(&"bmi2"), "graviola's P-256 code runs mulx without asking");
-}
-
 #[test]
 fn a_body_the_close_ends_is_whole_only_at_a_clean_close() {
     let none = trust::read(Path::new("/nowhere"));
@@ -217,6 +177,18 @@ fn ten_redirects_are_followed_and_an_eleventh_refused() {
     assert_eq!(fetched(&format!("http://127.0.0.1:{port}/r/10"), &none), Ok(b"end".to_vec()));
     let port = redirecting(12);
     assert_eq!(fetched(&format!("http://127.0.0.1:{port}/r/11"), &none), Err(String::from("more than ten redirects")));
+}
+
+/// **No compression is asked for, and `fetch` is named as `ureq` names it**, as its manual says,
+/// though gzip is built for `nxweb`.
+#[test]
+fn no_compression_is_asked_for_and_ureq_names_the_request() {
+    let none = trust::read(Path::new("/nowhere"));
+    let (port, heard) = servers::hearing(1, |_| b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
+    assert_eq!(fetched(&format!("http://127.0.0.1:{port}/"), &none), Ok(b"ok".to_vec()));
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard[0].header("accept-encoding"), None);
+    assert!(heard[0].header("user-agent").is_some_and(|name| name.starts_with("ureq/")), "{heard:?}");
 }
 
 #[test]
@@ -362,16 +334,6 @@ fn a_write_or_a_flush_refused_is_said_with_where_it_went() {
         let said = failed.map_err(|f| said::failure(&f, &none));
         assert_eq!(said, Err(String::from("could not write the sink: no room")), "writes {writes}");
     }
-}
-
-#[test]
-fn a_redirect_whose_body_a_reset_cuts_is_followed() {
-    let none = trust::read(Path::new("/nowhere"));
-    let port = servers::resetting_then(
-        b"HTTP/1.0 302 Found\r\nLocation: /end\r\n\r\nmoved, and cut",
-        b"HTTP/1.0 200 OK\r\n\r\nend",
-    );
-    assert_eq!(fetched(&format!("http://127.0.0.1:{port}/"), &none), Ok(b"end".to_vec()));
 }
 
 /// Run again as a child of this test binary, with every variable ureq reads a proxy from naming a

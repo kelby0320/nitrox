@@ -2,12 +2,8 @@
 //! stdout or to a file.
 
 mod args;
-mod authority;
-mod cpu;
 mod get;
 mod named;
-mod said;
-mod trust;
 
 #[cfg(test)]
 mod tests;
@@ -15,9 +11,7 @@ mod tests;
 use std::process::ExitCode;
 
 use args::{Run, To};
-
-/// Where a machine's added authorities are, projected from its packages.
-const AUTHORITIES: &str = "/system/tls";
+use libhttps::{AUTHORITIES, cpu, said, trust};
 
 /// A command line `fetch` cannot read, as every program here ends one.
 const EXIT_USAGE: u8 = 2;

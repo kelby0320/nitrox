@@ -2,21 +2,10 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::sync::Arc;
 use std::time::Duration;
 
-use crate::trust::Trust;
-
-/// Why a fetch failed: before its body, while its body was read, or while it was written.
-#[derive(Debug)]
-pub enum Failure {
-    /// Before the body: no connection, a certificate refused, a status of 400 or more.
-    Asked(ureq::Error),
-    /// While the body was read: cut short, or out of time.
-    Body(io::Error),
-    /// While it was written to the place named.
-    Written(String, io::Error),
-}
+use libhttps::trust::Trust;
+use libhttps::{Choices, Client, Failure, Request};
 
 /// Fetch `url` into `file`, or to stdout, giving up after `timeout` with no progress; the bytes
 /// written.
@@ -50,8 +39,8 @@ fn fetch_to_file(url: &str, trust: &Trust, timeout: Duration, file: &str) -> Res
 
 /// Fetch `url` into `out`, which errors name `to`; the bytes written.
 pub fn fetch_into(url: &str, trust: &Trust, timeout: Duration, out: &mut dyn Write, to: &str) -> Result<u64, Failure> {
-    let mut response = agent(trust, timeout).get(url).call().map_err(Failure::Asked)?;
-    let mut body = response.body_mut().as_reader();
+    let mut answer = client(trust, timeout).send(Request::get(url), None, &|| false)?;
+    let mut body = answer.reader();
     let mut buf = vec![0u8; 64 * 1024];
     let mut written = 0;
     loop {
@@ -64,16 +53,8 @@ pub fn fetch_into(url: &str, trust: &Trust, timeout: Duration, out: &mut dyn Wri
     }
 }
 
-/// An agent that gives up on any step making no progress for `timeout`: a name, a connection, a
-/// read or a write. No limit holds the whole fetch, which a large body on a slow link outlasts.
-pub(crate) fn agent(trust: &Trust, timeout: Duration) -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls_graviola::default_provider()))
-        .root_certs(ureq::tls::RootCerts::new_with_certs(&trust.certificates))
-        .build();
-    // ureq's default takes a proxy from the environment.
-    let config = ureq::Agent::config_builder().tls_config(tls).proxy(None);
-    let stall = Some(timeout);
-    config.timeout_resolve(stall).timeout_connect(stall).timeout_per_read(stall).timeout_per_write(stall).build().into()
+/// `fetch`'s client: ten redirects, a status of 400 or more a failure, no compression asked for, and
+/// `ureq`'s own name, as its manual says.
+pub fn client(trust: &Trust, timeout: Duration) -> Client {
+    Client::new(trust, Choices { timeout, redirects: 10, statuses_fail: true, gzip: false, user_agent: None })
 }

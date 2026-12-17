@@ -1,0 +1,30 @@
+[package]
+name = "nxweb"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Blitz through `libpage`, HTTPS through `libhttps`, and our window crates beside `std`. Every port
+# that reaches `libkern` names `beside-std`, which leaves out the `mem*` that `std`'s own copy
+# provides (`docs/architecture/toolchain.md`). Each crate here is one the ports already link.
+[dependencies]
+form_urlencoded = "=1.2.3"
+image = { version = "=0.25.10", default-features = false }
+keyboard-types = "=0.8.3"
+libdraw = { path = "../../userspace/libdraw", features = ["io"] }
+libhttps = { path = "../libhttps", features = ["gzip"] }
+libinput = { path = "../../userspace/libinput" }
+libkern = { path = "../../userspace/libkern", features = ["beside-std"] }
+libos = { path = "../../userspace/libos" }
+libpage = { path = "../libpage" }
+librsproto = { path = "../../userspace/librsproto", features = ["io"] }
+libsurface = { path = "../../userspace/libsurface" }
+libui = { path = "../../userspace/libui" }
+
+# The window is Nitrox's alone, `cfg(target_os = "nitrox")`, which the host's check does not know.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("nitrox"))'] }
+
+[dev-dependencies]
+libhttps = { path = "../libhttps", features = ["gzip", "test-servers"] }
+png = "=0.18.1"
