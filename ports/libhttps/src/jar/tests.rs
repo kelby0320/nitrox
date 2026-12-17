@@ -1,0 +1,124 @@
+use super::*;
+
+const NOW: u64 = 1_800_000_000;
+
+fn uri(s: &str) -> Uri {
+    s.parse().unwrap()
+}
+
+fn at(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs)
+}
+
+fn sent(jar: &Jar, url: &str) -> Option<String> {
+    jar.header_at(&uri(url), at(NOW))
+}
+
+#[test]
+fn a_cookie_goes_back_to_its_host_alone_unless_it_names_a_parent() {
+    let jar = Jar::new();
+    let page = uri("https://www.example.com/a/b");
+    jar.set(&page, "host=1", at(NOW));
+    jar.set(&page, "wide=2; Domain=.Example.com; Path=/", at(NOW));
+    assert_eq!(sent(&jar, "https://www.example.com/a/c").as_deref(), Some("host=1; wide=2"), "longer path first");
+    assert_eq!(sent(&jar, "https://img.example.com/").as_deref(), Some("wide=2"));
+    assert_eq!(sent(&jar, "https://example.com/").as_deref(), Some("wide=2"));
+    assert_eq!(sent(&jar, "https://notexample.com/"), None);
+    assert_eq!(sent(&jar, "https://example.org/"), None);
+}
+
+#[test]
+fn a_domain_of_one_label_another_sites_or_a_part_of_an_address_is_refused() {
+    let jar = Jar::new();
+    for (url, line) in [
+        ("https://a.example.com/", "x=1; Domain=com"),
+        ("https://https.nitrox.test/", "x=1; Domain=test"),
+        ("https://a.example.com/", "x=1; Domain=example.org"),
+        ("https://a.example.com/", "x=1; Domain=b.a.example.com"),
+        ("http://10.0.2.2/", "x=1; Domain=0.2.2"),
+        ("http://10.0.2.2/", "x=1; Domain=2.2"),
+    ] {
+        jar.set(&uri(url), line, at(NOW));
+        assert!(jar.cookies.lock().unwrap().is_empty(), "{line} from {url}");
+    }
+    jar.set(&uri("http://10.0.2.2/"), "ip=1; Domain=10.0.2.2", at(NOW));
+    jar.set(&uri("https://https.nitrox.test/"), "site=1; Domain=nitrox.test", at(NOW));
+    assert_eq!(sent(&jar, "http://10.0.2.2/").as_deref(), Some("ip=1"));
+    assert_eq!(sent(&jar, "http://110.0.2.2/"), None, "an address's cookie is its alone");
+    assert_eq!(sent(&jar, "https://other.nitrox.test/").as_deref(), Some("site=1"));
+}
+
+#[test]
+fn a_path_holds_a_cookie_to_the_requests_under_it() {
+    let jar = Jar::new();
+    jar.set(&uri("https://x.test/docs/page"), "d=1", at(NOW));
+    jar.set(&uri("https://x.test/"), "p=1; Path=/docs/", at(NOW));
+    assert_eq!(sent(&jar, "https://x.test/docs").as_deref(), Some("d=1"));
+    assert_eq!(sent(&jar, "https://x.test/docs/a").as_deref(), Some("p=1; d=1"));
+    assert_eq!(sent(&jar, "https://x.test/docsx"), None);
+    assert_eq!(sent(&jar, "https://x.test/"), None);
+    let jar = Jar::new();
+    jar.set(&uri("https://x.test/a/b"), "q=1; Path=relative", at(NOW));
+    assert_eq!(sent(&jar, "https://x.test/a/c").as_deref(), Some("q=1"), "a path not absolute is the default");
+    assert_eq!(sent(&jar, "https://x.test/"), None);
+}
+
+#[test]
+fn a_secure_cookie_is_set_and_sent_over_https_alone() {
+    let jar = Jar::new();
+    jar.set(&uri("https://x.test/"), "held=1; Secure", at(NOW));
+    jar.set(&uri("http://x.test/"), "plain=1; Secure", at(NOW));
+    jar.set(&uri("https://x.test/"), "open=1", at(NOW));
+    assert_eq!(sent(&jar, "http://x.test/").as_deref(), Some("open=1"));
+    assert_eq!(sent(&jar, "https://x.test/").as_deref(), Some("held=1; open=1"));
+}
+
+#[test]
+fn a_cookie_ends_at_its_max_age_or_its_date_and_a_later_one_replaces_it() {
+    let (jar, page) = (Jar::new(), uri("https://x.test/"));
+    jar.set(&page, "a=1; Max-Age=60; Expires=Wed, 21 Oct 2015 07:28:00 GMT", at(NOW));
+    assert_eq!(jar.header_at(&page, at(NOW + 59)).as_deref(), Some("a=1"), "Max-Age before Expires");
+    assert_eq!(jar.header_at(&page, at(NOW + 60)), None);
+    jar.set(&page, "b=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT", at(NOW));
+    assert!(jar.cookies.lock().unwrap().is_empty(), "set already expired");
+    jar.set(&page, "c=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT", at(NOW));
+    assert_eq!(jar.header_at(&page, at(2_139_722_879)).as_deref(), Some("c=1"));
+    assert_eq!(jar.header_at(&page, at(2_139_722_880)), None);
+    jar.set(&page, "d=1", at(NOW));
+    jar.set(&page, "d=2", at(NOW));
+    assert_eq!(sent(&jar, "https://x.test/").as_deref(), Some("d=2"));
+    jar.set(&page, "d=; Max-Age=0", at(NOW));
+    assert_eq!(sent(&jar, "https://x.test/"), None);
+}
+
+#[test]
+fn a_cookies_date_is_read_in_each_of_its_forms() {
+    let when = Some(at(1_445_412_480));
+    assert_eq!(date("Wed, 21 Oct 2015 07:28:00 GMT"), when);
+    assert_eq!(date("Wednesday, 21-Oct-15 07:28:00 GMT"), when);
+    assert_eq!(date("Wed Oct 21 07:28:00 2015"), when);
+    assert_eq!(date("Fri, 31 Dec 99 23:59:59 GMT"), Some(at(946_684_799)));
+    for wrong in ["21 Oct 2015", "Wed, 32 Oct 2015 07:28:00 GMT", "Wed, 21 Foo 2015 07:28:00", "07:28:60 21 Oct 2015"] {
+        assert_eq!(date(wrong), None, "{wrong}");
+    }
+}
+
+#[test]
+fn a_jar_holds_its_count_at_most_the_oldest_leaving() {
+    let (jar, page) = (Jar::new(), uri("https://x.test/"));
+    for i in 0..=MAX_COOKIES {
+        jar.set(&page, &format!("c{i}=1"), at(NOW));
+    }
+    let cookies = jar.cookies.lock().unwrap();
+    assert_eq!(cookies.len(), MAX_COOKIES);
+    assert_eq!(cookies[0].name, "c1");
+}
+
+#[test]
+fn a_line_with_no_name_or_too_long_sets_nothing() {
+    let (jar, page) = (Jar::new(), uri("https://x.test/"));
+    for line in ["novalue", "=1", &format!("big={}", "v".repeat(MAX_PAIR))] {
+        jar.set(&page, line, at(NOW));
+    }
+    assert!(jar.cookies.lock().unwrap().is_empty());
+}

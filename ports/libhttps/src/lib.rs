@@ -3,9 +3,10 @@
 //! `nxweb` take it.
 
 mod address;
-mod agent;
 pub mod authority;
+mod client;
 pub mod cpu;
+pub mod jar;
 pub mod said;
 #[cfg(feature = "test-servers")]
 pub mod servers;
@@ -15,7 +16,7 @@ pub mod trust;
 mod tests;
 
 pub use address::with_scheme;
-pub use agent::{Failure, agent};
+pub use client::{Answer, Choices, Client, Failure, Request, join};
 pub use ureq;
 
 /// Where a machine's added authorities are, projected from its packages.

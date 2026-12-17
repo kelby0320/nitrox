@@ -8,5 +8,5 @@ publish = false
 libhttps = { path = "../libhttps" }
 
 [dev-dependencies]
-libhttps = { path = "../libhttps", features = ["test-servers"] }
+libhttps = { path = "../libhttps", features = ["gzip", "test-servers"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "tls12"] }

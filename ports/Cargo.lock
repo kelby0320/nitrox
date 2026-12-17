@@ -2423,6 +2423,7 @@ name = "ureq"
 version = "3.6.0"
 dependencies = [
  "base64",
+ "flate2",
  "log",
  "percent-encoding",
  "rustls",

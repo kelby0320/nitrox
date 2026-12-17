@@ -1,0 +1,160 @@
+//! The client: its redirects, the caller's choices, and a body read to a limit or stopped.
+
+use std::cell::Cell;
+use std::io::Write;
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+use ureq::http::{Method, Uri};
+
+use crate::jar::Jar;
+use crate::servers::{self, Heard};
+use crate::{Choices, Client, Failure, Request, join, said, trust};
+
+/// `undone by ureq`, as gzip compresses it.
+const GZIPPED: [u8; 34] = [
+    0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x2b, 0xcd, 0x4b, 0xc9, 0xcf, 0x4b, 0x55, 0x48, 0xaa,
+    0x54, 0x28, 0x2d, 0x4a, 0x2d, 0x04, 0x00, 0xef, 0xc9, 0x6f, 0x46, 0x0e, 0x00, 0x00, 0x00,
+];
+
+fn choices() -> Choices {
+    Choices { timeout: Duration::from_secs(10), redirects: 20, statuses_fail: false, gzip: true, user_agent: None }
+}
+
+fn client(choices: Choices) -> Client {
+    Client::new(&trust::read(Path::new("/nowhere")), choices)
+}
+
+fn answered(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+    let head = format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    [head.as_bytes(), body].concat()
+}
+
+fn post(url: &str, body: &str) -> Request {
+    Request {
+        method: Method::POST,
+        url: url.to_string(),
+        headers: Vec::new(),
+        body: Some((String::from("application/x-www-form-urlencoded"), body.as_bytes().to_vec())),
+    }
+}
+
+/// **A 302 or 303 turns a `POST` into a `GET`, a 307 keeps it; each hop's cookie goes on.**
+#[test]
+fn a_redirect_turns_or_keeps_a_post_by_its_status_and_carries_its_cookie() {
+    let (port, heard) = servers::hearing(4, |asked: &Heard| match asked.path.as_str() {
+        "/form" => answered("302 Found", "Location: /landed\r\nSet-Cookie: hop=1\r\n", b""),
+        "/keep" => answered("307 Temporary Redirect", "Location: kept\r\n", b""),
+        _ => answered("200 OK", "", b"ok"),
+    });
+    let (client, jar) = (client(choices()), Jar::new());
+    let landed = client.send(post(&format!("http://127.0.0.1:{port}/form"), "a=1"), Some(&jar), &|| false);
+    assert_eq!(landed.unwrap().url, format!("http://127.0.0.1:{port}/landed"));
+    let kept = client.send(post(&format!("http://127.0.0.1:{port}/keep"), "b=2"), Some(&jar), &|| false).unwrap();
+    assert_eq!((kept.status, kept.read(100, &|| false).unwrap()), (200, b"ok".to_vec()));
+    let heard = heard.lock().unwrap();
+    let seen: Vec<(&str, &str, &[u8], Option<&str>)> =
+        heard.iter().map(|h| (h.method.as_str(), h.path.as_str(), h.body.as_slice(), h.header("cookie"))).collect();
+    assert_eq!(
+        seen,
+        [
+            ("POST", "/form", &b"a=1"[..], None),
+            ("GET", "/landed", &b""[..], Some("hop=1")),
+            ("POST", "/keep", &b"b=2"[..], Some("hop=1")),
+            ("POST", "/kept", &b"b=2"[..], Some("hop=1")),
+        ]
+    );
+    assert_eq!(heard[3].header("content-type"), Some("application/x-www-form-urlencoded"));
+}
+
+/// **A redirect's body is dropped unread**, so a reset that cuts it cannot fail the hop.
+#[test]
+fn a_redirect_whose_body_a_reset_cuts_is_followed() {
+    let port = servers::resetting_then(
+        b"HTTP/1.0 302 Found\r\nLocation: /end\r\n\r\nmoved, and cut",
+        b"HTTP/1.0 200 OK\r\n\r\nend",
+    );
+    let answer = client(choices()).send(Request::get(&format!("http://127.0.0.1:{port}/")), None, &|| false);
+    assert_eq!(answer.unwrap().read(100, &|| false).unwrap(), b"end");
+}
+
+/// **A redirect with no `Location`, or more of them than chosen, fails, said so.**
+#[test]
+fn a_redirect_nowhere_or_one_too_many_fails() {
+    let none = trust::read(Path::new("/nowhere"));
+    let port = servers::plain(1, |mut s, _| {
+        let _ = s.write_all(&answered("302 Found", "", b""));
+    });
+    let nowhere = client(choices()).send(Request::get(&format!("http://127.0.0.1:{port}/")), None, &|| false);
+    assert_eq!(said::failure(&nowhere.err().unwrap(), &none), "a redirect named nowhere to go");
+    let port = servers::plain(3, |mut s, _| {
+        let _ = s.write_all(&answered("301 Moved Permanently", "Location: /again\r\n", b""));
+    });
+    let twice = Choices { redirects: 2, ..choices() };
+    let looping = client(twice).send(Request::get(&format!("http://127.0.0.1:{port}/")), None, &|| false);
+    assert_eq!(said::failure(&looping.err().unwrap(), &none), "more than 2 redirects");
+}
+
+/// **A `Location` is read against the URL it answered**, as RFC 3986 reads a reference.
+#[test]
+fn a_location_is_read_against_the_url_it_answered() {
+    let base: Uri = "http://x/a/b?q=1".parse().unwrap();
+    let joined = |location: &str| join(&base, location).map(|u| u.to_string());
+    assert_eq!(joined("c").as_deref(), Some("http://x/a/c"));
+    assert_eq!(joined("./c?y=2").as_deref(), Some("http://x/a/c?y=2"));
+    assert_eq!(joined("../c").as_deref(), Some("http://x/c"));
+    assert_eq!(joined("/d").as_deref(), Some("http://x/d"));
+    assert_eq!(joined("//y/e").as_deref(), Some("http://y/e"));
+    assert_eq!(joined("https://z/f").as_deref(), Some("https://z/f"));
+    assert_eq!(joined("../../c"), None, "above the root");
+}
+
+/// **A status of 400 or more is an answer, or a failure, as the caller chose.**
+#[test]
+fn a_status_is_an_answer_or_a_failure_as_chosen() {
+    let missing = || servers::plain(1, |mut s, _| drop(s.write_all(&answered("404 Not Found", "", b"missing"))));
+    let url = |port: u16| format!("http://127.0.0.1:{port}/");
+    let answer = client(choices()).send(Request::get(&url(missing())), None, &|| false).unwrap();
+    assert_eq!((answer.status, answer.read(100, &|| false).unwrap()), (404, b"missing".to_vec()));
+    let failing = Choices { statuses_fail: true, ..choices() };
+    let failed = client(failing).send(Request::get(&url(missing())), None, &|| false);
+    assert!(matches!(failed, Err(Failure::Asked(ureq::Error::StatusCode(404)))));
+}
+
+/// **gzip is offered as chosen, and undone when it comes.**
+#[test]
+fn gzip_is_offered_as_chosen_and_undone() {
+    let (port, heard) = servers::hearing(2, |_| answered("200 OK", "Content-Encoding: gzip\r\n", &GZIPPED));
+    let url = format!("http://127.0.0.1:{port}/");
+    let offered = client(choices()).send(Request::get(&url), None, &|| false).unwrap();
+    assert_eq!(offered.read(100, &|| false).unwrap(), b"undone by ureq");
+    let plain = Choices { gzip: false, user_agent: Some(String::from("named/1")), ..choices() };
+    client(plain).send(Request::get(&url), None, &|| false).unwrap();
+    let heard = heard.lock().unwrap();
+    assert_eq!((heard[0].header("accept-encoding"), heard[1].header("accept-encoding")), (Some("gzip"), None));
+    assert_eq!(heard[1].header("user-agent"), Some("named/1"));
+}
+
+/// **A body past its limit is refused, and one stopped is ended between its pieces.**
+#[test]
+fn a_body_past_its_limit_is_refused_and_one_stopped_ends_between_pieces() {
+    let hundred = || servers::plain(1, |mut s, _| drop(s.write_all(&answered("200 OK", "", &[b'x'; 100]))));
+    let get = |port: u16| client(choices()).send(Request::get(&format!("http://127.0.0.1:{port}/")), None, &|| false);
+    assert_eq!(get(hundred()).unwrap().read(100, &|| false).map(|b| b.len()).ok(), Some(100));
+    assert!(matches!(get(hundred()).unwrap().read(99, &|| false), Err(Failure::TooLarge(99))));
+    let dripping = servers::plain(1, |mut s, _| {
+        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n");
+        for _ in 0..20 {
+            let _ = s.write_all(b"d").and_then(|()| s.flush());
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let asked = Cell::new(0);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert!(matches!(get(dripping).unwrap().read(100, &stop), Err(Failure::Stopped)));
+    assert_eq!(asked.get(), 4, "stopped at the fourth piece, not at the body's end");
+}

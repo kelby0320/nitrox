@@ -1,20 +1,23 @@
 mod authorities;
+mod client;
 mod wording;
 
 use std::path::Path;
 use std::time::Duration;
 
-use crate::{agent, cpu, trust};
+use crate::{Choices, Client, cpu, trust};
 
 #[test]
 fn every_step_of_a_fetch_is_held_to_its_timeout_and_the_whole_to_none() {
     let none = trust::read(Path::new("/nowhere"));
     let timeout = Duration::from_secs(7);
-    let agent = agent(&none, timeout);
-    let (config, every) = (agent.config(), Some(timeout));
+    let choices = Choices { timeout, redirects: 10, statuses_fail: true, gzip: false, user_agent: None };
+    let client = Client::new(&none, choices);
+    let (config, every) = (client.config(), Some(timeout));
     let timeouts = config.timeouts();
     assert_eq!((timeouts.resolve, timeouts.connect, timeouts.global, timeouts.per_call), (every, every, None, None));
     assert_eq!((config.timeout_per_read(), config.timeout_per_write()), (every, every));
+    assert_eq!((config.max_redirects(), config.http_status_as_error()), (0, false), "the client's, not ureq's");
 }
 
 #[test]

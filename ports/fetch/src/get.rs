@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::time::Duration;
 
 use libhttps::trust::Trust;
-use libhttps::{Failure, agent};
+use libhttps::{Choices, Client, Failure, Request};
 
 /// Fetch `url` into `file`, or to stdout, giving up after `timeout` with no progress; the bytes
 /// written.
@@ -39,8 +39,8 @@ fn fetch_to_file(url: &str, trust: &Trust, timeout: Duration, file: &str) -> Res
 
 /// Fetch `url` into `out`, which errors name `to`; the bytes written.
 pub fn fetch_into(url: &str, trust: &Trust, timeout: Duration, out: &mut dyn Write, to: &str) -> Result<u64, Failure> {
-    let mut response = agent(trust, timeout).get(url).call().map_err(Failure::Asked)?;
-    let mut body = response.body_mut().as_reader();
+    let mut answer = client(trust, timeout).send(Request::get(url), None, &|| false)?;
+    let mut body = answer.reader();
     let mut buf = vec![0u8; 64 * 1024];
     let mut written = 0;
     loop {
@@ -51,4 +51,10 @@ pub fn fetch_into(url: &str, trust: &Trust, timeout: Duration, out: &mut dyn Wri
         out.write_all(&buf[..n]).map_err(|e| Failure::Written(to.to_string(), e))?;
         written += n as u64;
     }
+}
+
+/// `fetch`'s client: ten redirects, a status of 400 or more a failure, no compression asked for, and
+/// `ureq`'s own name, as its manual says.
+pub fn client(trust: &Trust, timeout: Duration) -> Client {
+    Client::new(trust, Choices { timeout, redirects: 10, statuses_fail: true, gzip: false, user_agent: None })
 }

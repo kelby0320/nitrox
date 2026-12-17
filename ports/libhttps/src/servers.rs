@@ -72,6 +72,58 @@ pub fn tls(said: &'static [u8], notify: bool) -> u16 {
     })
 }
 
+/// A request as a server heard it: its method, path, headers and body.
+#[derive(Clone, Debug, Default)]
+pub struct Heard {
+    /// `GET`, `POST` and the rest.
+    pub method: String,
+    /// The path asked for, with its query.
+    pub path: String,
+    /// Each header, its name lowercased.
+    pub headers: Vec<(String, String)>,
+    /// The body its `Content-Length` gave.
+    pub body: Vec<u8>,
+}
+
+impl Heard {
+    /// The value of the header `name`, lowercase, if it came.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// A plain server for `connections` connections, each request heard whole and answered with what
+/// `answer` makes of it, then the connection closed; every request heard is kept in the list.
+pub fn hearing(
+    connections: usize,
+    answer: impl Fn(&Heard) -> Vec<u8> + Send + 'static,
+) -> (u16, Arc<std::sync::Mutex<Vec<Heard>>>) {
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = heard.clone();
+    let port = serve(connections, move |stream| {
+        let mut reader = BufReader::new(stream);
+        let mut first = String::new();
+        let _ = reader.read_line(&mut first);
+        let mut words = first.split_whitespace();
+        let (method, path) = (words.next().unwrap_or("").to_string(), words.next().unwrap_or("/").to_string());
+        let mut request = Heard { method, path, ..Heard::default() };
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+            if let Some((name, value)) = line.trim_end().split_once(':') {
+                request.headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+            }
+            line.clear();
+        }
+        let length = request.header("content-length").and_then(|l| l.parse().ok()).unwrap_or(0);
+        request.body = vec![0; length];
+        let _ = reader.read_exact(&mut request.body);
+        let said = answer(&request);
+        kept.lock().unwrap().push(request);
+        let _ = reader.into_inner().write_all(&said);
+    });
+    (port, heard)
+}
+
 /// A fresh directory for the test `name`, in this process's temporary space.
 pub fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("libhttps-tests-{name}-{}", std::process::id()));

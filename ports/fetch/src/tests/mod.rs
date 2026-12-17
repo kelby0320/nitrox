@@ -179,6 +179,18 @@ fn ten_redirects_are_followed_and_an_eleventh_refused() {
     assert_eq!(fetched(&format!("http://127.0.0.1:{port}/r/11"), &none), Err(String::from("more than ten redirects")));
 }
 
+/// **No compression is asked for, and `fetch` is named as `ureq` names it**, as its manual says,
+/// though gzip is built for `nxweb`.
+#[test]
+fn no_compression_is_asked_for_and_ureq_names_the_request() {
+    let none = trust::read(Path::new("/nowhere"));
+    let (port, heard) = servers::hearing(1, |_| b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
+    assert_eq!(fetched(&format!("http://127.0.0.1:{port}/"), &none), Ok(b"ok".to_vec()));
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard[0].header("accept-encoding"), None);
+    assert!(heard[0].header("user-agent").is_some_and(|name| name.starts_with("ureq/")), "{heard:?}");
+}
+
 #[test]
 fn a_status_of_400_or_more_is_said_with_its_code() {
     let none = trust::read(Path::new("/nowhere"));
@@ -322,16 +334,6 @@ fn a_write_or_a_flush_refused_is_said_with_where_it_went() {
         let said = failed.map_err(|f| said::failure(&f, &none));
         assert_eq!(said, Err(String::from("could not write the sink: no room")), "writes {writes}");
     }
-}
-
-#[test]
-fn a_redirect_whose_body_a_reset_cuts_is_followed() {
-    let none = trust::read(Path::new("/nowhere"));
-    let port = servers::resetting_then(
-        b"HTTP/1.0 302 Found\r\nLocation: /end\r\n\r\nmoved, and cut",
-        b"HTTP/1.0 200 OK\r\n\r\nend",
-    );
-    assert_eq!(fetched(&format!("http://127.0.0.1:{port}/"), &none), Ok(b"end".to_vec()));
 }
 
 /// Run again as a child of this test binary, with every variable ureq reads a proxy from naming a

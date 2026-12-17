@@ -12,8 +12,10 @@ ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-pr
 webpki-root-certs = "=1.0.12"
 
 [features]
+# gzip undone where it comes, and offered where a program's choices ask.
+gzip = ["ureq/gzip"]
 # The servers the tests fetch from, for a port that takes this crate to test against them.
 test-servers = []
 
 [dev-dependencies]
-libhttps = { path = ".", features = ["test-servers"] }
+libhttps = { path = ".", features = ["gzip", "test-servers"] }
