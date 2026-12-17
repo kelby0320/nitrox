@@ -1393,6 +1393,10 @@ fifteen boots of `check-web`. Where it departs:
   the host's render by hash and on the screen.
 - **The live roots** are 56 MiB for the release and 75 MiB for the test image, under their 64 and
   80, against an estimate of 57 and 76.
+- **`check-install`'s installer boot has 384 MiB.** Its menu entry has the firmware load the live
+  root, the ESP to install and the pristine root before the kernel runs, 133 MiB, and with `nxweb`
+  in both roots they no longer fit the gates' 256: the kernel never started. It passed at 288, 320
+  and 512; 384 leaves room for Part G. The installed disk, and every other gate, boot in 256.
 
 ---
 

@@ -41140,4 +41140,6 @@ commits.
   window took the wheel once.
 - **Found on the way**: Blitz leaves positioned content out of how far a page scrolls, deferred; a
   cookie set again lost its place, fixed in the jar.
-- The live roots are 56 MiB (release) and 75 MiB (test), under 64 and 80.
+- The live roots are 56 MiB (release) and 75 MiB (test), under 64 and 80. **`check-install`'s
+  installer boot has 384 MiB** (the maintainer's call): the three images its entry loads before the
+  kernel no longer fit the gates' 256. Its installed disk, and every other gate, keep 256.
