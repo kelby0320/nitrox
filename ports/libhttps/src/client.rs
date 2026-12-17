@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ureq::config::AutoHeaderValue;
-use ureq::http::uri::{Parts, PathAndQuery};
 use ureq::http::{self, HeaderMap, Method, StatusCode, Uri};
 
 use crate::jar::Jar;
@@ -69,7 +68,8 @@ impl Request {
 /// An answer that is not a redirect: where it came from at last, its status and headers, and its
 /// body, unread.
 pub struct Answer {
-    /// The URL the last redirect led to, or the one asked.
+    /// The URL the last redirect led to, or the one asked, with the fragment the last that named one
+    /// gave (RFC 9110 § 10.2.2).
     pub url: String,
     /// Its status.
     pub status: u16,
@@ -149,7 +149,8 @@ impl Client {
     /// the hop it leads on.
     pub fn send(&self, request: Request, jar: Option<&Jar>, stop: &dyn Fn() -> bool) -> Result<Answer, Failure> {
         let Request { mut method, url, headers, mut body } = request;
-        let mut uri: Uri = url.parse().map_err(|_| Failure::Asked(ureq::Error::BadUri(url.clone())))?;
+        let (target, mut fragment) = without_fragment(&url);
+        let mut uri: Uri = target.parse().map_err(|_| Failure::Asked(ureq::Error::BadUri(url.clone())))?;
         for hop in 0..=self.choices.redirects {
             if stop() {
                 return Err(Failure::Stopped);
@@ -178,14 +179,18 @@ impl Client {
                     return Err(Failure::Asked(ureq::Error::StatusCode(status.as_u16())));
                 }
                 let (parts, body) = answer.into_parts();
-                return Ok(Answer { url: uri.to_string(), status: status.as_u16(), headers: parts.headers, body });
+                let url = fragment.map_or_else(|| uri.to_string(), |f| format!("{uri}#{f}"));
+                return Ok(Answer { url, status: status.as_u16(), headers: parts.headers, body });
             }
             if hop == self.choices.redirects {
                 break;
             }
             let location = answer.headers().get(http::header::LOCATION).map(|l| String::from_utf8_lossy(l.as_bytes()));
             let location = location.ok_or_else(|| Failure::Location(String::new()))?;
-            uri = join(&uri, &location).ok_or_else(|| Failure::Location(location.to_string()))?;
+            let joined = join(&uri.to_string(), &location);
+            let (target, named) = without_fragment(&joined);
+            fragment = named.or(fragment);
+            uri = target.parse().map_err(|_| Failure::Location(location.to_string()))?;
             if status == StatusCode::SEE_OTHER || (status.as_u16() < 303 && method == Method::POST) {
                 (method, body) = (Method::GET, None);
             }
@@ -199,38 +204,89 @@ fn followed(status: StatusCode) -> bool {
     matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
 
-/// `location` read against `base`, as RFC 3986 § 5.2 reads a reference: a URL whole, a network
-/// path taking the base's scheme, an absolute path its authority, and a relative path its
-/// directory, with `.` and `..` resolved. `None` for one that leaves the root or is no URL.
-pub fn join(base: &Uri, location: &str) -> Option<Uri> {
-    if let Ok(whole) = location.parse::<Uri>()
-        && whole.scheme().is_some()
-    {
-        return Some(whole);
+/// `url` without its fragment, and the fragment.
+fn without_fragment(url: &str) -> (&str, Option<String>) {
+    url.split_once('#').map_or((url, None), |(url, fragment)| (url, Some(fragment.to_string())))
+}
+
+/// A URI reference's parts, as RFC 3986 Appendix B splits one.
+struct Parts<'a> {
+    scheme: Option<&'a str>,
+    authority: Option<&'a str>,
+    path: &'a str,
+    query: Option<&'a str>,
+    fragment: Option<&'a str>,
+}
+
+impl Parts<'_> {
+    fn of(reference: &str) -> Parts<'_> {
+        let (rest, fragment) = reference.split_once('#').map_or((reference, None), |(r, f)| (r, Some(f)));
+        let (rest, query) = rest.split_once('?').map_or((rest, None), |(r, q)| (r, Some(q)));
+        let (scheme, rest) = match rest.find(':') {
+            Some(at) if at > 0 && !rest[..at].contains('/') => (Some(&rest[..at]), &rest[at + 1..]),
+            _ => (None, rest),
+        };
+        let (authority, path) = match rest.strip_prefix("//") {
+            Some(rest) => rest.find('/').map_or((Some(rest), ""), |at| (Some(&rest[..at]), &rest[at..])),
+            None => (None, rest),
+        };
+        Parts { scheme, authority, path, query, fragment }
     }
-    if let Some(rest) = location.strip_prefix("//") {
-        return format!("{}://{rest}", base.scheme_str()?).parse().ok();
-    }
-    let mut parts = Parts::from(base.clone());
-    let path = if location.starts_with('/') {
-        location.to_string()
+}
+
+/// `reference` read against the absolute URL `base`, as RFC 3986 § 5.2 reads a reference: a URL
+/// whole, a network path taking the base's scheme, an absolute path its authority, a relative path
+/// its directory, and a query or fragment alone the base's path; `.` and `..` resolved, never
+/// above the root.
+pub fn join(base: &str, reference: &str) -> String {
+    let (base, r) = (Parts::of(base), Parts::of(reference));
+    let (authority, path, query) = if r.scheme.is_some() || r.authority.is_some() {
+        (r.authority, without_dots(r.path), r.query)
+    } else if r.path.is_empty() {
+        (base.authority, base.path.to_string(), r.query.or(base.query))
+    } else if r.path.starts_with('/') {
+        (base.authority, without_dots(r.path), r.query)
     } else {
-        let (relative, query) = location.split_once('?').map_or((location, None), |(p, q)| (p, Some(q)));
-        let mut segments: Vec<&str> = base.path().split('/').collect();
-        segments.pop();
-        for segment in relative.split('/') {
-            match segment {
-                "." => {}
-                ".." if segments.len() > 1 => {
-                    segments.pop();
-                }
-                ".." => return None,
-                segment => segments.push(segment),
-            }
-        }
-        let joined = segments.join("/");
-        query.map_or(joined.clone(), |q| format!("{joined}?{q}"))
+        let merged = match base.path.rfind('/') {
+            _ if base.authority.is_some() && base.path.is_empty() => format!("/{}", r.path),
+            Some(at) => format!("{}{}", &base.path[..=at], r.path),
+            None => r.path.to_string(),
+        };
+        (base.authority, without_dots(&merged), r.query)
     };
-    parts.path_and_query = Some(path.parse::<PathAndQuery>().ok()?);
-    Uri::from_parts(parts).ok()
+    let mut joined = r.scheme.or(base.scheme).map(|s| format!("{s}:")).unwrap_or_default();
+    if let Some(authority) = authority {
+        joined += &format!("//{authority}");
+    }
+    joined += &path;
+    for (mark, part) in [('?', query), ('#', r.fragment)] {
+        if let Some(part) = part {
+            joined.push(mark);
+            joined += part;
+        }
+    }
+    joined
+}
+
+/// `path` with its `.` and `..` segments resolved: RFC 3986 § 5.2.4.
+fn without_dots(path: &str) -> String {
+    let (mut input, mut output) = (path, String::new());
+    let up = |output: &mut String| output.truncate(output.rfind('/').unwrap_or(0));
+    while !input.is_empty() {
+        if let Some(rest) = input.strip_prefix("../").or_else(|| input.strip_prefix("./")) {
+            input = rest;
+        } else if input.starts_with("/./") || input == "/." {
+            input = if input == "/." { "/" } else { &input[2..] };
+        } else if input.starts_with("/../") || input == "/.." {
+            input = if input == "/.." { "/" } else { &input[3..] };
+            up(&mut output);
+        } else if input == "." || input == ".." {
+            input = "";
+        } else {
+            let end = input[1..].find('/').map_or(input.len(), |at| at + 1);
+            output += &input[..end];
+            input = &input[end..];
+        }
+    }
+    output
 }

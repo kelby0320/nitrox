@@ -114,7 +114,9 @@ fn parse(uri: &Uri, line: &str, now: SystemTime) -> Option<Cookie> {
     if secure && !https {
         return None;
     }
-    let host_only = domain.as_ref().is_none_or(|d| *d == host);
+    // A `Domain` naming the host reaches its subdomains (§ 5.3 step 6), but a host of one label is
+    // taken for a public suffix, and an address has no subdomains: either keeps it to the host.
+    let host_only = domain.as_ref().is_none_or(|d| *d == host && (!d.contains('.') || host.parse::<IpAddr>().is_ok()));
     if let Some(d) = &domain
         && !host_only
         && (host.parse::<IpAddr>().is_ok() || !d.contains('.') || !domain_matches(&host, d))
@@ -158,8 +160,8 @@ fn default_path(path: &str) -> String {
 }
 
 /// The time `text` names, read as RFC 6265 § 5.1.1 reads a cookie's date: its tokens a time, a day,
-/// a month and a year, in any order.
-fn date(text: &str) -> Option<SystemTime> {
+/// a month and a year, in any order. Each of HTTP's three date forms reads so too.
+pub fn date(text: &str) -> Option<SystemTime> {
     const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let delimiter = |c: char| !(c.is_ascii_alphanumeric() || c == ':');
     let (mut time, mut day, mut month, mut year): (Option<(u64, u64, u64)>, Option<u64>, Option<u64>, Option<u64>) =

@@ -17,6 +17,7 @@ mod tests;
 
 pub use address::with_scheme;
 pub use client::{Answer, Choices, Client, Failure, Request, join};
+pub use jar::date;
 pub use ureq;
 
 /// Where a machine's added authorities are, projected from its packages.

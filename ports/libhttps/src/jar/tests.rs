@@ -124,3 +124,30 @@ fn a_line_with_no_name_or_too_long_sets_nothing() {
     }
     assert!(jar.cookies.lock().unwrap().is_empty());
 }
+
+/// **A `Domain` naming the host itself reaches its subdomains** (§ 5.3 step 6), but a one-label
+/// host's own name keeps the cookie to that host.
+#[test]
+fn a_domain_naming_the_host_reaches_its_subdomains() {
+    let jar = Jar::new();
+    jar.set(&uri("https://example.com/"), "plain=1; Domain=example.com; Path=/", at(NOW));
+    jar.set(&uri("https://example.com/"), "dotted=2; Domain=.example.com; Path=/", at(NOW));
+    assert_eq!(sent(&jar, "https://www.example.com/").as_deref(), Some("plain=1; dotted=2"));
+    jar.set(&uri("http://localhost/"), "local=3; Domain=localhost; Path=/", at(NOW));
+    assert_eq!(sent(&jar, "http://localhost/").as_deref(), Some("local=3"));
+    assert_eq!(sent(&jar, "http://a.localhost/"), None);
+}
+
+/// **A date before 1601 is no date**, so its cookie lasts the session; a date before 1970 has
+/// passed, so it removes one.
+#[test]
+fn a_date_before_1601_is_none_and_one_before_1970_has_passed() {
+    assert_eq!(date("Mon, 01 Jan 1600 00:00:00 GMT"), None);
+    assert_eq!(date("Wed, 31 Dec 1969 23:59:59 GMT"), Some(UNIX_EPOCH));
+    let jar = Jar::new();
+    let page = uri("https://example.com/");
+    jar.set(&page, "old=1; Expires=Mon, 01 Jan 1600 00:00:00 GMT", at(NOW));
+    jar.set(&page, "gone=1", at(NOW));
+    jar.set(&page, "gone=2; Expires=Wed, 31 Dec 1969 23:59:59 GMT", at(NOW));
+    assert_eq!(sent(&jar, "https://example.com/").as_deref(), Some("old=1"));
+}

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use ureq::http::{Method, Uri};
+use ureq::http::Method;
 
 use crate::jar::Jar;
 use crate::servers::{self, Heard};
@@ -96,18 +96,66 @@ fn a_redirect_nowhere_or_one_too_many_fails() {
     assert_eq!(said::failure(&looping.err().unwrap(), &none), "more than 2 redirects");
 }
 
-/// **A `Location` is read against the URL it answered**, as RFC 3986 reads a reference.
+/// **A `Location` is read against the URL it answered** as RFC 3986 § 5.2 reads a reference: every
+/// example of § 5.4, normal and abnormal.
 #[test]
 fn a_location_is_read_against_the_url_it_answered() {
-    let base: Uri = "http://x/a/b?q=1".parse().unwrap();
-    let joined = |location: &str| join(&base, location).map(|u| u.to_string());
-    assert_eq!(joined("c").as_deref(), Some("http://x/a/c"));
-    assert_eq!(joined("./c?y=2").as_deref(), Some("http://x/a/c?y=2"));
-    assert_eq!(joined("../c").as_deref(), Some("http://x/c"));
-    assert_eq!(joined("/d").as_deref(), Some("http://x/d"));
-    assert_eq!(joined("//y/e").as_deref(), Some("http://y/e"));
-    assert_eq!(joined("https://z/f").as_deref(), Some("https://z/f"));
-    assert_eq!(joined("../../c"), None, "above the root");
+    let examples = [
+        ("g:h", "g:h"),
+        ("g", "http://a/b/c/g"),
+        ("./g", "http://a/b/c/g"),
+        ("g/", "http://a/b/c/g/"),
+        ("/g", "http://a/g"),
+        ("//g", "http://g"),
+        ("?y", "http://a/b/c/d;p?y"),
+        ("g?y", "http://a/b/c/g?y"),
+        ("#s", "http://a/b/c/d;p?q#s"),
+        ("g#s", "http://a/b/c/g#s"),
+        ("g?y#s", "http://a/b/c/g?y#s"),
+        (";x", "http://a/b/c/;x"),
+        ("g;x", "http://a/b/c/g;x"),
+        ("g;x?y#s", "http://a/b/c/g;x?y#s"),
+        ("", "http://a/b/c/d;p?q"),
+        (".", "http://a/b/c/"),
+        ("./", "http://a/b/c/"),
+        ("..", "http://a/b/"),
+        ("../", "http://a/b/"),
+        ("../g", "http://a/b/g"),
+        ("../..", "http://a/"),
+        ("../../", "http://a/"),
+        ("../../g", "http://a/g"),
+        ("../../../g", "http://a/g"),
+        ("../../../../g", "http://a/g"),
+        ("/./g", "http://a/g"),
+        ("/../g", "http://a/g"),
+        ("g.", "http://a/b/c/g."),
+        (".g", "http://a/b/c/.g"),
+        ("g..", "http://a/b/c/g.."),
+        ("..g", "http://a/b/c/..g"),
+        ("./../g", "http://a/b/g"),
+        ("./g/.", "http://a/b/c/g/"),
+        ("g/./h", "http://a/b/c/g/h"),
+        ("g/../h", "http://a/b/c/h"),
+        ("g;x=1/./y", "http://a/b/c/g;x=1/y"),
+        ("g;x=1/../y", "http://a/b/c/y"),
+        ("g?y/./x", "http://a/b/c/g?y/./x"),
+        ("g?y/../x", "http://a/b/c/g?y/../x"),
+        ("g#s/./x", "http://a/b/c/g#s/./x"),
+        ("g#s/../x", "http://a/b/c/g#s/../x"),
+        ("http:g", "http:g"),
+    ];
+    let wrong: Vec<String> = examples
+        .iter()
+        .filter_map(|&(reference, expected)| {
+            let joined = joined("http://a/b/c/d;p?q", reference);
+            (joined.as_deref() != Some(expected)).then(|| format!("{reference:?} gave {joined:?}, not {expected:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn joined(base: &str, reference: &str) -> Option<String> {
+    Some(join(base, reference))
 }
 
 /// **A status of 400 or more is an answer, or a failure, as the caller chose.**
@@ -157,4 +205,21 @@ fn a_body_past_its_limit_is_refused_and_one_stopped_ends_between_pieces() {
     };
     assert!(matches!(get(dripping).unwrap().read(100, &stop), Err(Failure::Stopped)));
     assert_eq!(asked.get(), 4, "stopped at the fourth piece, not at the body's end");
+}
+
+/// **An answer's URL keeps the fragment asked for**, or the one a redirect names in its place.
+#[test]
+fn an_answers_url_keeps_its_fragment_through_redirects() {
+    let site = servers::serving(|heard: &Heard| match heard.path.as_str() {
+        "/hop" => answered("302 Found", "Location: /end\r\n", b""),
+        "/named" => answered("302 Found", "Location: /end#named\r\n", b""),
+        _ => answered("200 OK", "", b"end"),
+    });
+    let base = format!("http://127.0.0.1:{}", site.port);
+    let url =
+        |asked: &str| client(choices()).send(Request::get(&format!("{base}{asked}")), None, &|| false).unwrap().url;
+    assert_eq!(url("/end#here"), format!("{base}/end#here"));
+    assert_eq!(url("/hop#kept"), format!("{base}/end#kept"));
+    assert_eq!(url("/named#old"), format!("{base}/end#named"));
+    assert_eq!(url("/hop"), format!("{base}/end"));
 }
