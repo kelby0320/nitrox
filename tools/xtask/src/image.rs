@@ -258,10 +258,16 @@ pub(crate) fn system_profile(mode: BuildMode) -> R<String> {
          [[package]]\n\
          name = \"fetch\"\n\
          version = \"0.1.0\"\n\
+         path = \"{}\"\n\
+         \n\
+         [[package]]\n\
+         name = \"nxweb\"\n\
+         version = \"0.1.0\"\n\
          path = \"{}\"\n",
         crate::ports::ripgrep::VERSION,
         ripgrep_store()?,
         fetch_store()?,
+        nxweb_store()?,
     );
     if mode.stages_test_data() {
         // Past a page, with the test package after it: a server reading the manifest's first page
@@ -499,6 +505,11 @@ pub(crate) fn fetch_store() -> R<String> {
     store_path_for_all(&["fetch"], "fetch", "0.1.0")
 }
 
+/// The store path of `nxweb`'s package, which holds `nxweb` and its launcher entry.
+pub(crate) fn nxweb_store() -> R<String> {
+    store_path_for_all(&["nxweb"], "nxweb", "0.1.0")
+}
+
 /// The store path of `ripgrep`'s package, which holds `rg` alone.
 pub(crate) fn ripgrep_store() -> R<String> {
     store_path_for_all(&["rg"], "ripgrep", crate::ports::ripgrep::VERSION)
@@ -563,8 +574,13 @@ pub(crate) fn profile_programs() -> Vec<&'static str> {
 /// from one entry, staged in the package that ships its program (`stage_package`). **Every `exec`
 /// must be a program some package ships** (`unshipped_entry`): an entry naming one no package has
 /// builds clean, lists in the menu, and opens no window.
-pub(crate) const GRAPHICAL_APPLICATIONS: [(&str, &str); 4] =
-    [("nxterm", "Terminal"), ("nxfiles", "Files"), ("nxedit", "Text Editor"), ("std-window", "Port Window")];
+pub(crate) const GRAPHICAL_APPLICATIONS: [(&str, &str); 5] = [
+    ("nxterm", "Terminal"),
+    ("nxfiles", "Files"),
+    ("nxedit", "Text Editor"),
+    ("nxweb", "Web Browser"),
+    ("std-window", "Port Window"),
+];
 
 /// Pack the initramfs CPIO `newc` archive at `out`: the config manifests and the `init` ELF.
 pub(crate) fn build_initramfs(out: &Path, mode: BuildMode) -> R<()> {

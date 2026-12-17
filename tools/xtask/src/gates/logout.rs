@@ -5,7 +5,7 @@ use crate::*;
 /// How many desktop entries the image stages, which `check-login` asserts the shell read: a
 /// literal, as deriving it from `GRAPHICAL_APPLICATIONS` would agree with the build by
 /// construction.
-pub(crate) const STAGED_APPLICATIONS: usize = 3;
+pub(crate) const STAGED_APPLICATIONS: usize = 4;
 
 /// `cargo xtask check-logout` — ending a session from the desktop, in CI's QEMU job.
 ///

@@ -310,6 +310,7 @@ pub(crate) fn defined_packages() -> Vec<Package> {
         package("system", "0.1.0", SYSTEM_SERVICES.to_vec(), false),
         package("ripgrep", crate::ports::ripgrep::VERSION, vec!["rg"], false),
         package("fetch", "0.1.0", vec!["fetch"], false),
+        package("nxweb", "0.1.0", vec!["nxweb"], false),
         package("test", "0.1.0", crate::build::test_package(), true),
     ]
 }
