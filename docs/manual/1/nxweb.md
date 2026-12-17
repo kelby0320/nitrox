@@ -68,7 +68,9 @@ its own. A server's own page for a status of 400 or more is shown.
 
 ## Here, for now
 
-- **No scripts**: a page is shown as its HTML and CSS make it.
+- **No scripts**: a page is shown as its HTML and CSS make it. What a page's scripts build is
+  missing, and a page that hides it from browsers without scripts hides it here too: Wikipedia's
+  *Appearance* menu is one.
 - **Pages in UTF-8**: a page in another character set is read as UTF-8.
 - **No downloads**: an answer that is not a page, text or an image is said so on a page.
 - **A body larger than 16 MiB**, and an image of more than 16 million pixels, are refused.

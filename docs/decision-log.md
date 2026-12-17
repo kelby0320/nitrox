@@ -41149,3 +41149,36 @@ commits.
   `max-age` or `Expires`, never under `no-cache`, back and forward taking one whatever its age, with
   no conditional requests and no freshness guessed. Stop ends the navigation under way and leaves
   the page shown loading; a failed `POST`'s page is kept for its entry, so nothing sends it again.
+
+## 2026-12-17 — Phase 9 Part F: on the laptop, and Blitz's tables patched
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part F*. The maintainer built the live stick
+after #517's merge and booted it on the laptop with a cable in. Everything on
+the list held: the network, Wikipedia's and Hacker News's pages over HTTPS, links, Back and
+Forward, reload, scrolling, Stop, typed addresses, the window resized, and the clipboard both ways.
+Two things on Wikipedia's *Operating system* did not show:
+- **The sidebar's diagram**, a PNG in an image map, in a `figure` MediaWiki styles `display: table`.
+  Blitz 0.3.0-beta.7 drops every child of a table that is not a row group, a row or a cell, text
+  and pictures among them, and every caption. The host's render of the article lost all eight
+  thumbnails with their captions too, as MediaWiki makes each thumbnail such a figure. Upstream's
+  issue 1430 is open, and its three pull requests, open since August, are not in beta.8, out the
+  same day.
+- **The *Appearance* menu**, which Wikipedia's scripts build: the page's HTML holds only its
+  heading, and its CSS hides it from a browser without scripts (`.client-nojs`). Nothing to fix
+  before Part G.
+
+**The maintainer's call: patch Blitz here**, over taking upstream's pull request 781 as it is (each
+block a cell of its own, so a caption beside its picture) or waiting:
+- **`blitz-dom` is vendored**, as crates.io published it, then one change (`third_party/blitz-dom/
+  PATCHES.md`). It is dropped when upstream lands the same.
+- **Anonymous rows and cells, CSS 2.1 § 17.2.1**: the walk of a table, a row group and a row wraps
+  each run of children that do not belong there, as real anonymous nodes styled by Stylo's
+  anonymous table pseudo-elements, so Blitz's own row and cell code, construction, paint and hit
+  testing take them as they are. Two user-agent rules give them their displays.
+- **Captions are laid out after the grid**, across the table, above or below the rows. A caption
+  in the grid would have widened its columns to its one-line width, every thumbnail with it. Where
+  this differs from CSS is written down: inside the table's border in the separated model, no
+  margins, and a long word does not widen the table.
+- **Held by seven host tests in `libpage`**, pictures of small pages and the hit on a thumbnail's
+  link; each of the change's 22 parts, reverted alone, fails one. The host's render of the article
+  draws its diagram and thumbnails, and `blitz-render`'s page keeps its hash.

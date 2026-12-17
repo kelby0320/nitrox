@@ -1406,6 +1406,24 @@ The maintainer boots the live stick with a cable in, and `nxweb` opens a real pa
 follows a link and goes back: Wikipedia's and Hacker News's, which need no scripts. What it does
 not render is written down for later.
 
+**Done 2026-12-17.** Everything on the list held: the network, both sites over HTTPS, links, Back
+and Forward, reload, scrolling, Stop, typed addresses, the window resized, and the clipboard both
+ways. Two things on Wikipedia's *Operating system* did not show:
+- **The sidebar's diagram.** It is a PNG in an image map, in a `figure` MediaWiki styles
+  `display: table`, and Blitz 0.3.0-beta.7 drops what a table holds that is not a row group, a row
+  or a cell, and every caption. The host's render of the article had lost its eight thumbnails and
+  their captions too. **Patched here, the maintainer's call**: `blitz-dom` is vendored with a
+  change that wraps such children in the anonymous rows and cells CSS 2.1 § 17.2.1 generates, and
+  lays captions out above or below the rows (`third_party/blitz-dom/PATCHES.md`). Upstream's issue
+  1430 is the same gap, open with three pull requests; the change goes when one lands.
+- **The *Appearance* menu**, which Wikipedia's scripts build and its CSS hides from a browser
+  without them: Part G's, if anything's.
+
+Built in four commits: `blitz-dom` as published, the ports taking it, the change with seven host
+tests in `libpage`, and the docs. Each of the change's 22 parts, reverted alone, fails a test.
+`blitz-render`'s page keeps its hash, `eeb139d78056c240`, as its tables have rows and cells;
+`test-qemu` and `check-web` pass under KVM, and `nxweb` is 10,800,616 bytes.
+
 ---
 
 ## Part G — JavaScript (stretch)
@@ -1475,6 +1493,9 @@ on the laptop is a thing somebody wants to do twice.
 - **Zoom, and file fields in a form**: a person asking, or a form a person needs.
 - **Positioned content in how far a page scrolls**, which Blitz leaves out: a real page that places
   what it shows that way, met on the laptop.
+- **A table's captions as CSS places them**, outside the table's box in the separated borders model,
+  with their margins, and the table as wide as a caption's longest word: a page whose caption reads
+  wrong for it.
 - **`Desktop::Open` for URLs**, so the shell opens a link in the browser: a second program that
   shows one.
 - **The other servers onto readiness**: each one's own trigger in `TODO(server-fanout)`.
