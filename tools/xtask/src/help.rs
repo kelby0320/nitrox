@@ -15,6 +15,7 @@ pub(crate) fn print_help() {
            test-qemu     boot a headless self-test image; pass/fail via isa-debug-exit\n  \
            test-interactive  boot the release image and drive a real login + shell\n  \
            check-terminal    click into nxterm, type, and check the shell's answer renders\n  \
+           check-web         browse a site the host serves in nxweb; each page the host's render\n  \
            check-login       type a wrong then a right password at the graphical greeter\n  \
            check-logout      log out from the power menu: an editor's question, Cancel, the greeter\n  \
            check-fbcon       boot with no serial port; read the boot and a panic off the screen\n  \

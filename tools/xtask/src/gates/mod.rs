@@ -18,6 +18,7 @@ mod shutdown;
 mod storage;
 mod terminal;
 mod test_qemu;
+mod web;
 
 pub(crate) use copy::*;
 pub(crate) use display::*;
@@ -36,3 +37,4 @@ pub(crate) use shutdown::*;
 pub(crate) use storage::*;
 pub(crate) use terminal::*;
 pub(crate) use test_qemu::*;
+pub(crate) use web::*;

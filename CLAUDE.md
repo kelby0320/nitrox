@@ -45,6 +45,7 @@ cargo xtask tune           # …and the compositing preview: shadows and the ove
 cargo xtask shot           # boot the release image and photograph the whole desktop
 cargo xtask check-display  # boot + screendump; compare the screen to a libdraw render
 cargo xtask check-terminal # click into nxterm, type, and check the shell's answer renders
+cargo xtask check-web      # nxweb browses a site the host serves; each page the host's render
 cargo xtask check-input    # inject a key + a click over QMP; check they reach a window
 cargo xtask check-input --usb # …on a machine with no i8042: a USB keyboard and mouse only
 cargo xtask check-images   # test vs release initramfs and root: differ only on a short allow-list

@@ -25,12 +25,12 @@ fn site(dir: &Path) {
     let index = format!(
         "<html><head><title>Index</title><link rel=stylesheet href=style.css></head><body>{ink}\
          <p>The gate's index.</p><img src=dot.png class=dot><a class=next href=next>Next page</a>\
-         <form method=post action=posted><input name=word class=word></form></body></html>"
+         <div class=top></div><form method=post action=posted><input name=word class=word></form></body></html>"
     );
     fs::write(dir.join("index.html"), index).unwrap();
     let css = "body { margin: 0; background: rgb(240, 236, 220) } .dot { position: absolute; left: 300px; top: 80px }\
                .next { position: absolute; left: 20px; top: 120px; font-size: 20px }\
-               .word { position: absolute; left: 20px; top: 900px; width: 200px; height: 24px }";
+               .top { height: 880px } form { margin: 0 } .word { display: block; margin: 0 0 0 20px; width: 200px; height: 24px }";
     fs::write(dir.join("style.css"), css).unwrap();
     let second = format!(
         "<html><head><title>Second</title></head><body>{ink}<p>The second page.</p>\
@@ -153,9 +153,11 @@ fn a_form_is_posted_once_with_its_cookies_and_its_answer_kept() {
     settled(&mut browser);
     browser.back();
     settled(&mut browser);
-    browser.scroll_to(800.0);
-    let scroll = browser.scrolled().0;
-    click(&mut browser, 60, 900 - scroll as i32 + 10);
+    click(&mut browser, 500, 300);
+    browser.key(&KeyEvent { window: 1, keycode: 107, pressed: KEY_DOWN, modifiers: 0, locks: 0 });
+    let (scroll, page, document) = browser.scrolled();
+    assert!(scroll > 0.0 && scroll == document - page, "End took the page to its end: {:?}", browser.scrolled());
+    click(&mut browser, 60, (document - scroll) as i32 - 12);
     for keycode in [17, 18, 19, 28] {
         browser.key(&KeyEvent { window: 1, keycode, pressed: KEY_DOWN, modifiers: 0, locks: 0 });
         browser.frame();
@@ -195,4 +197,42 @@ fn a_reload_fetches_again_and_stop_before_an_answer_changes_nothing() {
     browser.stop();
     settled(&mut browser);
     assert_eq!((browser.url(), browser.can_go()), (index.as_str(), (false, false)));
+}
+
+/// **The wheel over a page scrolls it three lines a detent**, as Blitz counts a line 20 pixels.
+#[test]
+fn the_wheel_over_a_page_scrolls_it() {
+    let dir = scratch("wheel");
+    site(&dir);
+    let served = serve(dir.clone());
+    let mut browser = browser(false);
+    browser.open(&format!("http://127.0.0.1:{}/second.html", served.port));
+    settled(&mut browser);
+    let at = PointerEvent { kind: POINTER_MOTION, x: 300, y: 200, ..Default::default() };
+    browser.pointer(&at, (0, 0));
+    browser.frame();
+    for _ in 0..3 {
+        browser.pointer(&PointerEvent { kind: librsproto::surface::POINTER_WHEEL, wheel: 1, ..at }, (0, 0));
+        browser.frame();
+    }
+    assert_eq!(browser.scrolled().0, 180.0);
+}
+
+/// **End and Home scroll the page to its ends**, and the arrows by a line.
+#[test]
+fn end_and_home_scroll_the_page_to_its_ends() {
+    let dir = scratch("keys");
+    site(&dir);
+    let served = serve(dir.clone());
+    let mut browser = browser(false);
+    browser.open(&format!("http://127.0.0.1:{}/second.html", served.port));
+    settled(&mut browser);
+    let key = |keycode| KeyEvent { window: 1, keycode, pressed: KEY_DOWN, modifiers: 0, locks: 0 };
+    let (_, page, document) = browser.scrolled();
+    browser.key(&key(107));
+    assert_eq!(browser.scrolled().0, document - page, "End");
+    browser.key(&key(103));
+    assert_eq!(browser.scrolled().0, document - page - 40.0, "Up");
+    browser.key(&key(102));
+    assert_eq!(browser.scrolled().0, 0.0, "Home");
 }

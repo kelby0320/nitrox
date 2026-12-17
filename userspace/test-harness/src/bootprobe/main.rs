@@ -66,6 +66,7 @@ mod tls;
 mod tty;
 mod views;
 mod watches;
+mod web;
 mod words;
 
 use accounts::*;
@@ -133,6 +134,13 @@ pub extern "C" fn _start(notif: u64, root_ns: u64, control: u64, arg0: u64) -> !
         exit(1);
     };
     let root = root.as_ref();
+    // `check-web`'s machine runs the browser alone: the rest is `test-qemu`'s, and would cost the
+    // gate minutes before the window it drives.
+    if net::on_the_web_gate(root) {
+        let ok = net::web_gate(root, notify.as_ref(), &handed);
+        verdict(ok);
+        exit(if ok { 0 } else { 1 });
+    }
     // `&` and not `&&`: every check runs and reports, so one failure does not hide the
     // rest — a boot that fails three of these should say three, not one.
     let ok = sched_gate(root)

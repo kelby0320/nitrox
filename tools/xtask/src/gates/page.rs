@@ -13,42 +13,61 @@ pub(crate) struct Rendered {
 
 const BAND_ROWS: usize = 64;
 
-/// Build `blitz-render` for the host at the guest's profile, with our toolchain, and render its page
-/// at AVX2 from the faces the image stages. A host without AVX2 fails here, saying so.
-pub(crate) fn host_render() -> R<Rendered> {
+/// Build `blitz-render` for the host at the guest's profile, with our toolchain: its path.
+pub(crate) fn host_blitz_render() -> R<PathBuf> {
     let ports = repo_root().join("ports");
     let mut cargo = userspace_cargo();
     cargo.arg(format!("+{}", build_cache().join("toolchain").display()));
     run(cargo.args(["build", "--locked", "-p", "blitz-render", "--profile", "release-small"]).current_dir(&ports))?;
-    let out = Command::new(ports.join("target/release-small/blitz-render"))
+    Ok(ports.join("target/release-small/blitz-render"))
+}
+
+/// Render its page on the host at AVX2 from the faces the image stages. A host without AVX2 fails
+/// here, saying so.
+pub(crate) fn host_render() -> R<Rendered> {
+    let rendered = render(&host_blitz_render()?, &[], "-".as_ref(), "-".as_ref())?;
+    println!("xtask: the host renders blitz-render's page as {}", rendered.pixels);
+    Ok(rendered)
+}
+
+/// `blitz-render` at `program` run at AVX2 with `flags`, from the image's faces, on `page`, its picture
+/// written to `out`: what it drew. `-` is its own page, and no picture.
+pub(crate) fn render(program: &Path, flags: &[String], page: &std::ffi::OsStr, out: &std::ffi::OsStr) -> R<Rendered> {
+    let out = Command::new(program)
         .args(["--simd", "avx2"])
+        .args(flags)
         .arg(repo_root().join("assets/fonts"))
-        .args(["-", "-"])
+        .args([page, out])
         .output()
         .map_err(|e| format!("run the host's blitz-render: {e}"))?;
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     if !out.status.success() {
         return Err(format!("the host's blitz-render failed ({}): {}", out.status, stderr.trim()).into());
     }
-    let rendered = parse(&stdout).ok_or_else(|| format!("the host's blitz-render printed no picture: {stdout}"))?;
-    println!("xtask: the host renders blitz-render's page as {}", rendered.pixels);
-    Ok(rendered)
+    parse(&stdout, "blitz-render").ok_or_else(|| format!("the host's blitz-render printed no picture: {stdout}").into())
 }
 
-/// The picture `text` says a `blitz-render` run drew, its lines wherever they sit in a longer one.
-pub(crate) fn parse(text: &str) -> Option<Rendered> {
+/// The picture `text` says a `prefix` run drew, its lines wherever they sit in a longer one.
+pub(crate) fn parse(text: &str, prefix: &str) -> Option<Rendered> {
     let after = |key: &str| text.lines().find_map(|l| l.split_once(key).map(|(_, rest)| rest.trim().to_string()));
-    let pixels = after("blitz-render: pixels ")?.split(';').next()?.trim().to_string();
-    let bands = after("blitz-render: bands ")?.split_whitespace().map(String::from).collect();
+    let pixels = after(&format!("{prefix}: pixels "))?.split(';').next()?.trim().to_string();
+    let bands = after(&format!("{prefix}: bands "))?.split_whitespace().map(String::from).collect();
     Some(Rendered { pixels, bands })
 }
 
 /// Hold the guest's picture, in `transcript`, to `host`'s; a mismatch names the rows that differ.
 pub(crate) fn check(transcript: &[u8], host: &Rendered) -> R<()> {
     let text = String::from_utf8_lossy(transcript);
-    let guest = parse(&text).ok_or("no `blitz-render: pixels` line from the guest: the page did not render")?;
-    if &guest == host {
-        println!("xtask: the guest rendered blitz-render's page as the host does, {} ✓", host.pixels);
+    let guest =
+        parse(&text, "blitz-render").ok_or("no `blitz-render: pixels` line from the guest: the page did not render")?;
+    held(&guest, host, "blitz-render's page")?;
+    println!("xtask: the guest rendered blitz-render's page as the host does, {} ✓", host.pixels);
+    Ok(())
+}
+
+/// `guest`'s picture held to `host`'s: a mismatch names the rows that differ.
+pub(crate) fn held(guest: &Rendered, host: &Rendered, what: &str) -> R<()> {
+    if guest == host {
         return Ok(());
     }
     let differ: Vec<String> = (0..host.bands.len().max(guest.bands.len()))
@@ -56,7 +75,7 @@ pub(crate) fn check(transcript: &[u8], host: &Rendered) -> R<()> {
         .map(|i| format!("rows {}..{}", i * BAND_ROWS, (i + 1) * BAND_ROWS))
         .collect();
     Err(format!(
-        "the guest's page is not the host's: pixels {} against {}, differing in {differ:?}",
+        "the guest's {what} is not the host's: pixels {} against {}, differing in {differ:?}",
         guest.pixels, host.pixels
     )
     .into())
@@ -71,7 +90,7 @@ mod tests {
     /// **The guest's lines, inside boot-probe's, are held to the host's**, a difference by its band.
     #[test]
     fn the_guests_page_is_held_to_the_hosts_by_band() {
-        let host = parse(HOST).unwrap();
+        let host = parse(HOST, "blitz-render").unwrap();
         assert_eq!(host.bands, ["aaaa", "bbbb", "cccc"]);
         let guest =
             "boot-probe: blitz-render: pixels 00ff; 3616 colours\nboot-probe: blitz-render: bands aaaa bbbb cccc\n";

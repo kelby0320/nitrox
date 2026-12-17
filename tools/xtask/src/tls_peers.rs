@@ -211,7 +211,7 @@ fn silent() -> R<(Arc<AtomicBool>, std::thread::JoinHandle<()>)> {
 }
 
 /// Whether `server` takes a connection on `port` within 5 s, and is still running.
-fn answers(port: u16, server: &mut Child) -> bool {
+pub(crate) fn answers(port: u16, server: &mut Child) -> bool {
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
         if !matches!(server.try_wait(), Ok(None)) {

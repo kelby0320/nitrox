@@ -455,6 +455,7 @@ each time.
 | `check-shutdown` | `images` | 76 | `with power shutdown`'s sequence, the root left clean on the host, and the clock set and kept across a reboot. |
 | `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI; two NICs, an e1000e over MSI and an e1000 over INTx, each answered by QEMU's network through its interrupt, and its link taken down and brought back over QMP; `fetch` over HTTPS from three `openssl s_server`s on the host (ports 47443 to 47445), TLS 1.3 and 1.2, refused by name and by issuer, from a session's namespace too, the page's hash held to the served file's; its `--help`, `-o` with its length said, `-qO` with no scheme, and `--timeout` against a fourth port that never answers (47446) and an address no host holds; a page Blitz paints, its pixels the host's render of it. Each port must be free on the host. |
 | `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — a script asking and displaying in the window, its first error and its stage's sibling there, `OSC 7` back to `nxterm`, the PS/2 locks and lights read from QEMU's trace, and a port's window run from the shell. |
+| `check-web` | `harness` | — | A port's browser on the desktop: a site over HTTPS with the test authority, a gzipped stylesheet, a PNG and a JPEG decoded, a redirect, cookies, the wheel and End scrolling, a form posted once, back and forward, each page the host's render on the screen. Ports 47447 and 47448 must be free. |
 | `check-fbcon` | `harness` | 35 | A machine with no serial port: the boot and a panic read off the screen with the kernel's own glyphs. |
 | `test-interactive` | `release` | 120 / 32 | The release image's serial login and shell, its 72 steps through the real `login()` and `tty` layer, a Ctrl-C at `nitrox login:` among them. |
 | `check-login` | `release` | 61 | The graphical greeter on PS/2, then the desktop driven step by step: menus, windows, the overview, Files, the editor, the clipboard, dialogs, and Files' and the editor's context menus. |
@@ -584,6 +585,28 @@ after a click on the button, blue after `k`, blue where a drag of its title bar 
 of the three once the close button has ended it and the shell prompts again. A screendump from
 before the launch must show none of the three there, so a sample at the wrong place cannot pass,
 and the window unmoved shows no blue where the drag ends.
+
+`cargo xtask check-web` is the **browser's gate** (Phase 9 Part E): `nxweb` browses a site the host
+serves, and each page it shows is the host's render of the same files. It boots the test image at
+the gates' 1360×768 with one NIC, an e1000e whose MAC, `52:54:00:4e:58:03`, boot-probe knows the
+machine by: there, boot-probe leases the NIC and runs `nxweb --simd avx2 --report` alone, in a copy
+of the root with `/system/tls` bound as a session binds it, and relays its lines to the serial line
+as they come; the rest of boot-probe is `test-qemu`'s.
+- **The host serves**, from `tools/build-cache/web/`: the site over HTTPS by `openssl s_server -HTTP`
+  on port 47447, with the test authority's leaf for `https.nitrox.test`, each file a whole response,
+  headers xtask's (an index with a gzipped stylesheet, a PNG, a JPEG, a link and a form; a 302 that
+  sets a cookie; a second page taller than the window); the form's `POST` over plain HTTP to a
+  server of xtask's on 47448, which `s_server` cannot take; and the gate's DNS server. The JPEG is
+  `tools/xtask/src/gates/web/photo.jpg`, made once, as xtask encodes none.
+- **Each comparison is twice**: `nxweb`'s hash and bands for the page, held to `blitz-render`'s on the
+  host at the size and scroll `nxweb` reports, from `assets/fonts`; and the page's rectangle in a
+  screendump, the pointer moved off it first, held to the host's picture pixel for pixel.
+- **In order**: the index; the link through the redirect to the second page; three detents of the
+  wheel over it (180 pixels); Back to the index; a click on it, End, and a click on the form's field
+  where its fixed place less the reported scroll puts it, a word typed and Enter. The form's server
+  must have heard one `POST` of the word, URL-encoded, with `gate` and `hop` and not `Secure`
+  `held`; Back and Forward show the answer again and post nothing; Ctrl+W ends `nxweb` with 0, and
+  boot-probe's verdict passes.
 
 `cargo xtask check-login` is the **graphical login gate**, on the release image as
 `test-interactive` and `check-logout` are. It drives the greeter with the PS/2 injection

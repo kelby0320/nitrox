@@ -359,6 +359,13 @@ jobs:
         if: matrix.group == 'harness'
         run: cargo xtask check-terminal --kvm
 
+      # The **browser**: `nxweb` browses a site this runner serves, over HTTPS with the test
+      # authority, and each page it shows is the host's render of the same files, by hash and on
+      # the screen. Here beside `test-qemu`, whose host build of `blitz-render` it renders with.
+      - name: cargo xtask check-web --kvm
+        if: matrix.group == 'harness'
+        run: cargo xtask check-web --kvm
+
       # The **graphical login**, and the only gate that boots a release image with a window
       # in it. `test-interactive` covers the serial column's login on the same image;
       # everything else display-side boots `--selftest`, where the greeter is bottom-most and

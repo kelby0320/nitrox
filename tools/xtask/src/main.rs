@@ -491,6 +491,7 @@ fn main() -> ExitCode {
         }
         Some("check-display") => cmd_check_display(accel, gate_size),
         Some("check-terminal") => cmd_check_terminal(accel, gate_size),
+        Some("check-web") => cmd_check_web(accel),
         Some("check-login") => cmd_check_login(accel, usb, gate_size),
         Some("check-logout") => cmd_check_logout(accel, gate_size),
         Some("check-fbcon") => cmd_check_fbcon(accel, gate_size),

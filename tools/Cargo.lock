@@ -305,6 +305,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "fs-server-ext4",
  "libcrypto",
  "libdraw",

@@ -15,6 +15,8 @@ use libstream::wire::{Table, Value};
 /// The addresses `test-qemu` gives its NICs: their leases are checked, as that gate's network is
 /// the only one known to answer. Every other NIC, a gate's default, is queried only.
 const GATE_MACS: [[u8; 6]; 2] = [[0x52, 0x54, 0, 0x4e, 0x58, 1], [0x52, 0x54, 0, 0x4e, 0x58, 2]];
+/// The address `check-web` gives its NIC: leased, and the browser run against the site it serves.
+const WEB_MAC: [u8; 6] = [0x52, 0x54, 0, 0x4e, 0x58, 3];
 /// What QEMU's user network leases each.
 const LEASED: &str = "10.0.2.15/24";
 const ROUTER: &str = "10.0.2.2";
@@ -89,6 +91,32 @@ pub(super) fn net_test(root: Root<'_>, notify: Option<&Handle<Notify, Only>>, ha
     ok & super::sockets::sockets_test(root)
         & super::std_io::std_net_test(root, notify)
         & super::https::https_test(root, notify, handed)
+}
+
+/// Whether this is `check-web`'s machine: a NIC of [`WEB_MAC`].
+pub(super) fn on_the_web_gate(root: Root<'_>) -> bool {
+    let web = hex_mac(&WEB_MAC);
+    registry_records(root).is_some_and(|all| {
+        all.iter().filter(|r| r.kind() == libkern::device::DeviceKind::Network && !r.is_departed()).any(|r| {
+            let path = alloc::format!("/dev/registry/{}", r.id);
+            lookup::<Resource, ReadWrite, _>(root, &path, Rights::READ | Rights::WRITE)
+                .ok()
+                .and_then(|node| state(&node))
+                .is_some_and(|mac| hex_mac(&mac) == web)
+        })
+    })
+}
+
+/// **`check-web`'s machine alone**: its NIC leased, then the browser run against the site the gate
+/// serves (`web.rs`).
+pub(super) fn web_gate(root: Root<'_>, notify: Option<&Handle<Notify, Only>>, handed: &super::https::Handed) -> bool {
+    let mac = hex_mac(&WEB_MAC);
+    if until(root, &mac, LEASE_MS, Interface::leased).is_none() {
+        Line::new().s(b"boot-probe: net: ").s(mac.as_bytes()).s(b": not leased FAIL").end();
+        return false;
+    }
+    Line::new().s(b"boot-probe: net: ").s(mac.as_bytes()).s(b" is leased ok").end();
+    super::web::web_test(root, notify, handed)
 }
 
 /// An interface's row in `/svc/net/interfaces.tsm`.
