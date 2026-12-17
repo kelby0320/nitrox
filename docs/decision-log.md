@@ -41200,3 +41200,20 @@ Blitz did not use them before the picture came. A second change to `blitz-dom`:
 
 **A third stick**, built from this branch: the maintainer found the article's pictures and the text
 around them right on the laptop.
+
+**After review** (#518's: no finding blocking, eight worth fixing, three optional):
+- **Width and height attributes are read by HTML's rules for dimension values**, once, for layout
+  and for the arrival check: `inf` had made an infinite image and drawn the page blank.
+- **A table's anonymous rows and cells keep their own pseudo-elements when restyled**, styled from
+  the box each was made in. Restyled as plain anonymous blocks, they had rebuilt the page at every
+  restyle that built no box.
+- **An anonymous cell's parent is the table**, whose layout children list it, so a selection that
+  starts in it reads and outlives a rebuild.
+- **A table's, a row group's and a row's `::before` and `::after` are wrapped** with their loose
+  children; Blitz had never drawn them.
+- **A table's own `height` stays its rows'**, the captions added, as CSS 2.1 § 17.4 has it: the
+  review took the 120 pixels a 100 pixel table and its 20 pixel caption make in a block for the
+  fault, and the 100 they make as a flex or grid item, where Taffy takes the height for the whole,
+  for the rule. That one is written down and deferred.
+- **Tests for what the review found unheld**: captions on both sides, a caption's border, padding,
+  overflow and baseline, each branch of the walk, and the attributes' ratio.

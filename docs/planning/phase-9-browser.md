@@ -1502,8 +1502,9 @@ on the laptop is a thing somebody wants to do twice.
 - **Positioned content in how far a page scrolls**, which Blitz leaves out: a real page that places
   what it shows that way, met on the laptop.
 - **A table's captions as CSS places them**, outside the table's box in the separated borders model,
-  with their margins, and the table as wide as a caption's longest word: a page whose caption reads
-  wrong for it.
+  with their margins, and the table as wide as a caption's longest word; and a table's own `height`
+  as a flex or grid item, which Taffy takes for the whole table where CSS adds the captions to it: a
+  page whose caption reads wrong for it.
 - **`Desktop::Open` for URLs**, so the shell opens a link in the browser: a second program that
   shows one.
 - **The other servers onto readiness**: each one's own trigger in `TODO(server-fanout)`.
