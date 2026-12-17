@@ -41182,3 +41182,18 @@ block a cell of its own, so a caption beside its picture) or waiting:
 - **Held by seven host tests in `libpage`**, pictures of small pages and the hit on a thumbnail's
   link; each of the change's 22 parts, reverted alone, fails one. The host's render of the article
   draws its diagram and thumbnails, and `blitz-render`'s page keeps its hash.
+
+**The second stick: the pictures drew, and text ran under them** (the maintainer's photograph).
+Blitz caches the layout of a box beside a float under inputs that do not name the float, so when an
+image arrived after the page was laid out and its float grew, the text beside it kept its first
+lines. Wikipedia gives each picture its `width` and `height`, but its CSS sets `height: auto`, and
+Blitz did not use them before the picture came. A second change to `blitz-dom`:
+- **An image not yet loaded takes its `width` and `height` as its natural size**, both or neither:
+  HTML maps them to an `auto w / h` aspect ratio for this, so a page does not move when its images
+  come. The image's own size replaces them once decoded.
+- **An image arriving at another size, on a page with a float, drops every cached layout**, so the
+  next frame lays the page out whole. With the first part a Wikipedia picture arrives at the size
+  it was laid out at, and costs nothing.
+- **Held by three host tests**, two of them in `nxweb` with the picture served late; each of the
+  change's four parts, reverted alone, fails one. The live article browsed by `nxweb` on the host,
+  its pictures over the network, wraps its text around every float.

@@ -1424,6 +1424,13 @@ tests in `libpage`, and the docs. Each of the change's 22 parts, reverted alone,
 `blitz-render`'s page keeps its hash, `eeb139d78056c240`, as its tables have rows and cells;
 `test-qemu` and `check-web` pass under KVM, and `nxweb` is 10,800,616 bytes.
 
+**A second stick**: the pictures drew, but text ran under the floated ones. An image arriving after
+the first layout grew its float, and Blitz kept the text beside it laid out around the float as it
+was, cached. A second change: an image not yet loaded takes its `width` and `height` as its natural
+size, as HTML maps them to an aspect ratio so a page does not move; and an image arriving at another
+size, on a page with a float, drops every cached layout. Three host tests, two of them with the
+picture served late; each of its four parts, reverted alone, fails one.
+
 ---
 
 ## Part G — JavaScript (stretch)

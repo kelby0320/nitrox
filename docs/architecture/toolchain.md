@@ -338,10 +338,13 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
   redirects followed there, a body to a limit, and a cookie jar.
 - **Its features**: `blitz-dom` without its defaults, with `svg`, `woff` and `floats`; `blitz-paint`
   with `svg`. System fonts, accessibility and ICU's case mapping are off.
-- **Three crates are vendored, each with one change** (`third_party/<crate>/PATCHES.md`):
-  - **`blitz-dom` 0.3.0-beta.7**, whose tables gain the anonymous rows and cells CSS wraps around
-    what a table holds that is not a row or a cell, and their captions. Blitz dropped both: a
-    picture in a box styled `display: table`, as MediaWiki styles every thumbnail, was not drawn.
+- **Three crates are vendored, with changes of ours** (`third_party/<crate>/PATCHES.md`):
+  - **`blitz-dom` 0.3.0-beta.7**, with two. Its tables gain the anonymous rows and cells CSS wraps
+    around what a table holds that is not a row or a cell, and their captions: Blitz dropped both,
+    so a picture in a box styled `display: table`, as MediaWiki styles every thumbnail, was not
+    drawn. And an image that arrives late no longer leaves text under a float: one not yet loaded
+    takes its `width` and `height` as its size, and one arriving at another size, on a page with a
+    float, has the page laid out whole again.
   - **Stylo 0.25.0**, where a target that is not Unix, Windows or wasm32 takes wasm32's
     `DummyThreadHandle`. The type is only what `get_thread_handles` reports of the pool's threads,
     for a profiler, and nothing here calls it. The pool joins its threads through `std`'s handles,
