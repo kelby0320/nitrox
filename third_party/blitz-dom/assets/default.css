@@ -399,6 +399,16 @@ plaintext {
 
 /* tables */
 
+/* The anonymous rows and cells a table's walk wraps loose children in (CSS 2.1 § 17.2.1). Stylo
+   takes a precomputed pseudo-element's style from these user-agent rules alone. */
+*|*::-servo-anonymous-table-row {
+    display: table-row;
+}
+
+*|*::-servo-anonymous-table-cell {
+    display: table-cell;
+}
+
 table {
     display: table;
     border-spacing: 2px;

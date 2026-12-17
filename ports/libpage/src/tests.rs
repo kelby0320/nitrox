@@ -33,9 +33,13 @@ fn at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 3] {
 }
 
 fn png(path: &Path, rgb: [u8; 3]) {
-    let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), 16, 16);
+    sized_png(path, rgb, 16, 16);
+}
+
+fn sized_png(path: &Path, rgb: [u8; 3], width: u32, height: u32) {
+    let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), width, height);
     encoder.set_color(png::ColorType::Rgb);
-    encoder.write_header().unwrap().write_image_data(&rgb.repeat(256)).unwrap();
+    encoder.write_header().unwrap().write_image_data(&rgb.repeat((width * height) as usize)).unwrap();
 }
 
 /// **`file:` and `data:` are read here, and any other scheme is left to the caller.**
@@ -125,4 +129,231 @@ fn a_painter_kept_between_frames_paints_as_a_fresh_one() {
     assert_eq!(again, Painter::new(level()).paint(base, 300, 200));
     assert_eq!(first, again);
     assert!(extent(base).1 >= 40.0, "{:?}", extent(base));
+}
+
+const RED: [u8; 3] = [200, 40, 40];
+const GREEN: [u8; 3] = [30, 180, 60];
+const BLUE: [u8; 3] = [40, 60, 200];
+const WHITE: [u8; 3] = [255, 255, 255];
+
+/// `body` rendered 400 by 300 beside 40-pixel squares `r.png`, `g.png` and `b.png`, the colours
+/// [`render`] asks of a picture below row 200.
+fn squares(name: &str, body: &str) -> Vec<u8> {
+    let dir = scratch(name);
+    for (file, rgb) in [("r.png", RED), ("g.png", GREEN), ("b.png", BLUE)] {
+        sized_png(&dir.join(file), rgb, 40, 40);
+    }
+    let html = format!(
+        "<body style='margin:0;font:16px sans-serif'>{body}\
+         <div style='position:absolute;top:200px;width:400px'>{INKED}</div></body>"
+    );
+    let url = format!("file://{}/page.html", dir.display());
+    render(&Page { url: Some(&url), size: (400, 300), ..Page::new(&html) }, ASSETS, level()).unwrap().pixels
+}
+
+/// `html` parsed and laid out 400 by 300, naming no resource.
+fn laid_out(html: &str) -> HtmlDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
+        font_ctx: Some(fonts(ASSETS).unwrap()),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(html, config);
+    doc.as_mut().resolve_frame(Timestamp::ZERO);
+    doc
+}
+
+/// `inner` placed at `x`, `y` on the page.
+fn placed(x: u32, y: u32, inner: &str) -> String {
+    format!("<div style='position:absolute;left:{x}px;top:{y}px'>{inner}</div>")
+}
+
+/// **What a table box holds that is not a row or a cell is drawn** (CSS 2.1 § 17.2.1): an image,
+/// an image in a span, a block, and text, each wrapped in an anonymous row and cell; an image in a
+/// row, in a row group, and in a `display: contents` box.
+#[test]
+fn a_table_boxs_loose_children_are_drawn() {
+    let table = |inner: &str| format!("<div style='display:table'>{inner}</div>");
+    let body = [
+        placed(0, 0, &table("<img src=r.png style='display:block'>")),
+        placed(60, 0, &table("<span><img src=g.png></span>")),
+        placed(120, 0, &table("<div style='width:40px;height:40px;background:rgb(40,60,200)'></div>")),
+        placed(180, 0, "<div style='display:table;font:40px/1 sans-serif'>HH</div>"),
+        placed(0, 100, &table("<div style='display:table-row'><img src=r.png style='display:block'></div>")),
+        placed(60, 100, &table("<div style='display:table-row-group'><img src=g.png style='display:block'></div>")),
+        placed(120, 100, &table("<div style='display:contents'><img src=b.png style='display:block'></div>")),
+    ]
+    .concat();
+    let pixels = squares("loose", &body);
+    assert_eq!(at(&pixels, 400, 20, 20), RED, "an image");
+    assert_eq!(at(&pixels, 400, 80, 20), GREEN, "an image in a span");
+    assert_eq!(at(&pixels, 400, 140, 20), BLUE, "a block");
+    let inked = (180..260).flat_map(|x| (0..40).map(move |y| (x, y))).filter(|&(x, y)| at(&pixels, 400, x, y)[0] < 100);
+    assert!(inked.count() > 100, "text");
+    assert_eq!(at(&pixels, 400, 20, 120), RED, "an image in a row");
+    assert_eq!(at(&pixels, 400, 80, 120), GREEN, "an image in a row group");
+    assert_eq!(at(&pixels, 400, 140, 120), BLUE, "an image in a display: contents box");
+}
+
+/// **A run of loose children shares one anonymous cell, and a real cell ends it**: in a table 50
+/// pixels wide, two images in one run, a hidden span between them, wrap in their cell, and the
+/// cell after them is beside it. A cell with no row has an anonymous one before the real row after
+/// it, and white space between cells makes none.
+#[test]
+fn a_run_shares_one_cell_and_a_real_cell_ends_it() {
+    let cell = |file: &str| format!("<div style='display:table-cell'><img src={file} style='display:block'></div>");
+    let body = [
+        placed(
+            0,
+            0,
+            &format!(
+                "<div style='display:table;width:50px;line-height:0'><img src=r.png><span style='display:none'>\
+             </span> <img src=g.png>{}</div>",
+                cell("b.png")
+            ),
+        ),
+        placed(
+            0,
+            100,
+            &format!(
+                "<div style='display:table;border-spacing:0'>{}<div style='display:table-row'>{}</div></div>",
+                cell("r.png"),
+                cell("g.png")
+            ),
+        ),
+        placed(
+            200,
+            0,
+            &format!("<div style='display:table;border-spacing:10px'>{} {}</div>", cell("r.png"), cell("g.png")),
+        ),
+    ]
+    .concat();
+    let pixels = squares("run", &body);
+    assert_eq!(at(&pixels, 400, 20, 20), RED, "the run's first image");
+    assert_eq!(at(&pixels, 400, 20, 60), GREEN, "its second, wrapped below it in the one cell");
+    assert_eq!(at(&pixels, 400, 60, 20), BLUE, "the real cell, beside the run's");
+    assert_eq!(at(&pixels, 400, 20, 120), RED, "a cell with no row");
+    assert_eq!(at(&pixels, 400, 20, 160), GREEN, "the real row's, below it");
+    assert_eq!(at(&pixels, 400, 265, 30), GREEN, "the second cell, one spacing after the first");
+}
+
+/// **A caption is drawn on its side of the rows, as wide as the table, which its line does not
+/// widen**: Wikipedia's thumbnail, a figure whose image is in a block and whose caption is below
+/// it, and the same with the caption above. The image's link is hit where the image is drawn.
+#[test]
+fn a_caption_sits_on_its_side_and_never_widens_its_table() {
+    let figure = |side: &str| {
+        format!(
+            "<figure style='display:table;float:right;margin:0;border-collapse:collapse;line-height:0'>\
+             <a href=x id=link style='display:block'><img src=r.png id=image></a>\
+             <figcaption style='display:table-caption;caption-side:{side};padding:4px;line-height:20px;\
+             background:rgb(40,60,200);color:rgb(40,60,200)'>a b c d e f g h</figcaption>\
+             </figure>"
+        )
+    };
+    let rows = |pixels: &[u8], x: u32, rgb: [u8; 3]| {
+        (0..190).filter(move |&y| at(pixels, 400, x, y) == rgb).collect::<Vec<_>>()
+    };
+    for side in ["bottom", "top"] {
+        let pixels = squares(side, &figure(side));
+        let (image, caption) = (rows(&pixels, 380, RED), rows(&pixels, 362, BLUE));
+        assert_eq!(image.len(), 40, "{side}: the image, at the right");
+        assert!(caption.len() > 40, "{side}: the caption, wrapped to the image's width: {caption:?}");
+        let (first, last) = (caption[0], caption[caption.len() - 1]);
+        match side {
+            "bottom" => assert!(image[39] < first, "the caption below the image, from row {first}"),
+            _ => assert!(last < image[0], "the caption above the image, to row {last}"),
+        }
+        assert!(rows(&pixels, 355, WHITE).len() == 190, "{side}: the figure no wider than its image");
+    }
+
+    let doc = laid_out(&format!(
+        "<body style='margin:0'>{}</body>",
+        figure("bottom").replace("<img", "<img width=40 height=40")
+    ));
+    let image = doc.as_ref().query_selector("#image").unwrap().unwrap();
+    let link = doc.as_ref().query_selector("#link").unwrap().unwrap();
+    let hit = doc.as_ref().hit(380.0, 20.0).map(|hit| hit.node_id);
+    assert!(hit == Some(image) || hit == Some(link), "the image or its link, not {hit:?}");
+}
+
+/// **A table's caption is above its rows**: inside the table's border in the separated borders
+/// model, and outside the borders around the rows in the collapsed one. A cell made for loose
+/// children gives the collapsed model no border.
+#[test]
+fn a_tables_caption_is_above_its_rows_and_its_borders_around_them() {
+    let caption = "<caption style='height:20px;background:rgb(40,60,200)'></caption>";
+    let body = [
+        placed(0, 0, &format!(
+            "<table style='border-collapse:collapse'>{caption}\
+             <tr><td style='border:4px solid rgb(0,0,0);padding:0'><img src=g.png style='display:block'></td></tr></table>"
+        )),
+        placed(100, 0, &format!(
+            "<table style='border:4px solid rgb(0,0,0);border-spacing:0'>{caption}\
+             <tr><td style='padding:0'><img src=g.png style='display:block'></td></tr></table>"
+        )),
+        placed(200, 0, "<div style='display:table;border-collapse:collapse;line-height:0'><img src=r.png>\
+             <div style='display:table-cell;border:4px solid rgb(0,0,0)'><img src=g.png style='display:block'></div></div>"),
+    ]
+    .concat();
+    let pixels = squares("caption", &body);
+    assert_eq!(at(&pixels, 400, 20, 10), BLUE, "collapsed: the caption");
+    assert_eq!(at(&pixels, 400, 20, 22), [0, 0, 0], "the cell's top border, below it");
+    assert_eq!(at(&pixels, 400, 20, 44), GREEN, "the cell");
+    assert_eq!(at(&pixels, 400, 120, 2), [0, 0, 0], "separated: the table's top border");
+    assert_eq!(at(&pixels, 400, 120, 10), BLUE, "the caption, inside it");
+    assert_eq!(at(&pixels, 400, 120, 44), GREEN, "the cell");
+    assert_eq!(at(&pixels, 400, 270, 1), [0, 0, 0], "the real cell's border, after an anonymous cell");
+}
+
+/// **A height a table is given holds its captions too**: as a flex item 100 pixels tall, its
+/// caption and its row share the 100.
+#[test]
+fn a_height_given_a_table_holds_its_captions() {
+    let body = "<div style='display:flex;flex-direction:column;height:100px'>\
+                <table style='flex:1;border-spacing:0'><caption style='height:20px;background:rgb(40,60,200)'></caption>\
+                <tr><td style='padding:0;background:rgb(30,180,60)'></td></tr></table></div>";
+    let pixels = squares("given", body);
+    assert_eq!(at(&pixels, 400, 2, 10), BLUE, "the caption");
+    assert_eq!(at(&pixels, 400, 2, 95), GREEN, "the row, to the height's end");
+    assert_eq!(at(&pixels, 400, 2, 105), WHITE, "nothing past it");
+}
+
+/// **A positioned box in a caption, or in a cell below one, is placed where it would have been**:
+/// its static position moves with the caption, and with the rows below it.
+#[test]
+fn a_positioned_box_in_a_caption_or_below_one_is_placed() {
+    let absolute =
+        |file: &str| format!("<span style='position:absolute'><img src={file} style='display:block'></span>");
+    let body = placed(
+        0,
+        0,
+        &format!(
+            "<table style='border-spacing:0'><caption style='height:60px;padding-top:10px'>{}</caption>\
+             <tr><td style='padding:0;width:40px;height:40px'>{}</td></tr></table>",
+            absolute("r.png"),
+            absolute("g.png")
+        ),
+    );
+    let pixels = squares("positioned", &body);
+    assert_eq!(at(&pixels, 400, 20, 30), RED, "in the caption, below its padding");
+    assert_eq!(at(&pixels, 400, 20, 90), GREEN, "in the cell, below the caption");
+}
+
+/// **A table built again and again keeps no anonymous box of an earlier build**: each build as an
+/// inline table holds as many nodes as the one before, and each as a block-level table too.
+#[test]
+fn a_table_rebuilt_keeps_no_earlier_anonymous_box() {
+    let mut doc = laid_out(
+        "<body><div id=t style='display:table'>loose <b>text</b><div style='display:table-cell'>cell</div>\
+         and more</div><table><caption>caption</caption><tr><td>cell</td></tr></table></body>",
+    );
+    let table = doc.as_ref().query_selector("#t").unwrap().unwrap();
+    let mut counts = Vec::new();
+    for display in ["inline-table", "table"].repeat(3) {
+        doc.as_mut().mutate().set_style_property(table, "display", display);
+        doc.as_mut().resolve_frame(Timestamp::ZERO);
+        counts.push(doc.as_ref().tree().len());
+    }
+    assert!(counts.windows(3).all(|w| w[0] == w[2]), "nodes after each build, as inline-table then table: {counts:?}");
 }

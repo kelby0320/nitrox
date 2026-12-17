@@ -578,11 +578,37 @@ impl LayoutPassState<'_> {
                         doc: self,
                         ctx: context,
                     };
-                    let mut output = compute_grid_layout(&mut table_wrapper, node_id, inputs);
+                    // A height given the table is its grid's and its captions' together
+                    let mut grid_inputs = inputs;
+                    if let Some(height) = inputs.known_dimensions.height {
+                        if !table_wrapper.ctx.captions.is_empty() {
+                            let measure = taffy::LayoutInput {
+                                run_mode: RunMode::ComputeSize,
+                                known_dimensions: taffy::Size {
+                                    width: inputs.known_dimensions.width,
+                                    height: None,
+                                },
+                                ..inputs
+                            };
+                            let grid = compute_grid_layout(&mut table_wrapper, node_id, measure);
+                            let grid_height = grid.size.height;
+                            let ctx = Arc::clone(&table_wrapper.ctx);
+                            let whole =
+                                table::lay_out_captions(table_wrapper.doc, &ctx, measure, grid);
+                            let captions = whole.size.height - grid_height;
+                            grid_inputs.known_dimensions.height =
+                                Some((height - captions).max(0.0));
+                        }
+                    }
+                    let mut output = compute_grid_layout(&mut table_wrapper, node_id, grid_inputs);
+
+                    let context = table_wrapper.ctx;
+                    if !context.captions.is_empty() {
+                        output = table::lay_out_captions(self, &context, inputs, output);
+                    }
 
                     // Absolutely positioned children take no part in the table grid. Their
                     // static position is the top-left of the table's content box.
-                    let context = table_wrapper.ctx;
                     if inputs.run_mode == RunMode::PerformLayout && !context.oof_children.is_empty()
                     {
                         let style = &context.style;
@@ -598,7 +624,7 @@ impl LayoutPassState<'_> {
                             y: padding.top + border.top,
                         }
                         .map(|pos| AxisStaticPosition::from_edge(pos, AxisStaticEdge::Start));
-                        let in_flow_count = context.cells.len();
+                        let in_flow_count = context.cells.len() + context.captions.len();
                         for (idx, (child_id, position)) in context.oof_children.iter().enumerate() {
                             output.oof_candidates.push(OofCandidate {
                                 node: taffy_node_id(*child_id),

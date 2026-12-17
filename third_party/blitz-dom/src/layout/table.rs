@@ -7,6 +7,7 @@ use stylo_taffy::CopyStyleGetters;
 use atomic_refcell::AtomicRefCell;
 use markup5ever::local_name;
 use style::properties::style_structs::Border;
+use style::selector_parser::PseudoElement;
 use style::servo_arc::Arc as ServoArc;
 use style::typed_om::NumericBaseType;
 use style::values::computed::calc::CalcPercentageLeaf;
@@ -18,17 +19,19 @@ use style::values::generics::Optional;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::{
     Atom, computed_values::border_collapse::T as BorderCollapse,
+    computed_values::caption_side::T as CaptionSide,
     computed_values::table_layout::T as TableLayout, values::computed::BorderStyle,
 };
 use style_traits::values::specified::AllowedNumericType;
 use taffy::{
-    CalcHandle, DetailedGridInfo, LayoutPartialTree as _, ResolveOrZero, TrackSizingFunction,
-    style_helpers,
+    CalcHandle, CoreStyle as _, DetailedGridInfo, LayoutPartialTree as _, ResolveOrZero,
+    TrackSizingFunction, style_helpers,
 };
 
 use crate::BaseDocument;
 use crate::layout::LayoutPassState;
 
+use super::construct::create_anonymous_node;
 use super::damage::{CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC};
 use super::resolve_calc_value;
 
@@ -47,6 +50,9 @@ pub struct TableContext {
     pub oof_children: Vec<(NodeId, taffy::Position)>,
     pub rows: Vec<TableRow>,
     pub columns: Vec<TableColumn>,
+    /// The table's captions, in document order. They take no part in the table grid: each is laid
+    /// out across the table, above or below its rows.
+    pub captions: Vec<TableCaption>,
     pub computed_grid_info: AtomicRefCell<Option<DetailedGridInfo<Atom>>>,
     pub border_style: Option<ServoArc<Border>>,
     pub border_collapse: BorderCollapse,
@@ -120,6 +126,196 @@ pub struct TableColumn {
     pub node_id: NodeId,
     /// The column group (if any) that contains the column
     pub group: Option<NodeId>,
+}
+
+/// A caption of the table's: a child of it with `display: table-caption`.
+#[derive(Debug, Clone)]
+pub struct TableCaption {
+    pub node_id: NodeId,
+    /// Whether it is below the rows (`caption-side: bottom`) rather than above them
+    pub below: bool,
+}
+
+/// What the walk of a table generates beside its grid: the anonymous rows and cells it wrapped
+/// loose children in, which the table's next construction frees, and the captions it found.
+#[derive(Default)]
+struct Generated {
+    anonymous: Vec<NodeId>,
+    captions: Vec<TableCaption>,
+}
+
+/// Where a list of children sits in a table, for the anonymous boxes CSS 2.1 § 17.2.1 wraps around
+/// those that do not belong there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Table,
+    RowGroup,
+    Row,
+}
+
+/// How a child is taken at its level.
+enum Fit {
+    /// It belongs there, or is one the walk ignores: it ends any run of loose children.
+    Proper,
+    /// A table cell: proper in a row; elsewhere it joins a run's anonymous row.
+    Cell,
+    /// Content that is not table-internal: it joins, or begins, a run's anonymous cell.
+    Loose,
+    /// White space, or a box out of the table's flow (`display: none`, absolutely positioned):
+    /// it joins an open anonymous cell, and is otherwise left to the walk, white space dropped.
+    Along,
+    /// `display: contents`: its children are taken in its place.
+    Contents,
+}
+
+fn fit(doc: &BaseDocument, node_id: NodeId, level: Level) -> Fit {
+    let node = &doc.nodes[node_id];
+    if node.is_text_node() {
+        return match node.is_whitespace_node() {
+            true => Fit::Along,
+            false => Fit::Loose,
+        };
+    }
+    if !node.is_element() && !node.is_anonymous() {
+        return Fit::Along;
+    }
+    let Some(display) = node.display_style() else {
+        return Fit::Proper;
+    };
+    if display.inside() == DisplayInside::Contents {
+        return Fit::Contents;
+    }
+    let out_of_flow = node
+        .primary_styles()
+        .is_some_and(|style| style.clone_position().is_absolutely_positioned());
+    if display.outside() == DisplayOutside::None || out_of_flow {
+        return Fit::Along;
+    }
+    match display.inside() {
+        DisplayInside::TableCell => Fit::Cell,
+        DisplayInside::TableRow
+        | DisplayInside::TableRowGroup
+        | DisplayInside::TableHeaderGroup
+        | DisplayInside::TableFooterGroup
+        | DisplayInside::TableColumn
+        | DisplayInside::TableColumnGroup => Fit::Proper,
+        _ if display.outside() == DisplayOutside::TableCaption && level == Level::Table => {
+            Fit::Proper
+        }
+        _ => Fit::Loose,
+    }
+}
+
+/// The anonymous row and cell a fix-up has open.
+#[derive(Default)]
+struct Run {
+    row: Option<NodeId>,
+    cell: Option<NodeId>,
+}
+
+/// `children` of `parent`, a box at `level`, as the walk takes them: each run of those that do not
+/// belong at `level` wrapped in an anonymous cell, and at a table or a row group, a run of those and
+/// of cells in an anonymous row (CSS 2.1 § 17.2.1). The anonymous boxes borrow their children, and
+/// are added to `anonymous`.
+fn fixed_children(
+    doc: &mut BaseDocument,
+    parent: NodeId,
+    children: &[NodeId],
+    level: Level,
+    anonymous: &mut Vec<NodeId>,
+) -> Vec<NodeId> {
+    let mut fixed = Vec::new();
+    fix_up(
+        doc,
+        parent,
+        children,
+        level,
+        anonymous,
+        &mut Run::default(),
+        &mut fixed,
+    );
+    fixed
+}
+
+fn fix_up(
+    doc: &mut BaseDocument,
+    parent: NodeId,
+    children: &[NodeId],
+    level: Level,
+    anonymous: &mut Vec<NodeId>,
+    run: &mut Run,
+    fixed: &mut Vec<NodeId>,
+) {
+    for child_id in children.iter().copied() {
+        match fit(doc, child_id, level) {
+            Fit::Proper => {
+                *run = Run::default();
+                fixed.push(child_id);
+            }
+            Fit::Along => match run.cell {
+                Some(cell) => doc.nodes[cell].children.push(child_id),
+                None if doc.nodes[child_id].is_element() => fixed.push(child_id),
+                None => {}
+            },
+            Fit::Contents => {
+                doc.nodes[child_id]
+                    .remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                let children = doc.nodes[child_id].children.clone();
+                fix_up(doc, parent, &children, level, anonymous, run, fixed);
+            }
+            Fit::Cell if level == Level::Row => {
+                run.cell = None;
+                fixed.push(child_id);
+            }
+            Fit::Cell => {
+                run.cell = None;
+                let row = open_row(doc, parent, anonymous, run, fixed);
+                doc.nodes[row].children.push(child_id);
+            }
+            Fit::Loose => {
+                let cell = match run.cell {
+                    Some(cell) => cell,
+                    None => {
+                        let holder = match level {
+                            Level::Row => parent,
+                            _ => open_row(doc, parent, anonymous, run, fixed),
+                        };
+                        let cell = create_anonymous_node(
+                            doc,
+                            holder,
+                            &PseudoElement::ServoAnonymousTableCell,
+                        );
+                        anonymous.push(cell);
+                        match level {
+                            Level::Row => fixed.push(cell),
+                            _ => doc.nodes[holder].children.push(cell),
+                        }
+                        run.cell = Some(cell);
+                        cell
+                    }
+                };
+                doc.nodes[cell].children.push(child_id);
+            }
+        }
+    }
+}
+
+/// The run's anonymous row, opened in `parent` if none is.
+fn open_row(
+    doc: &mut BaseDocument,
+    parent: NodeId,
+    anonymous: &mut Vec<NodeId>,
+    run: &mut Run,
+    fixed: &mut Vec<NodeId>,
+) -> NodeId {
+    if let Some(row) = run.row {
+        return row;
+    }
+    let row = create_anonymous_node(doc, parent, &PseudoElement::ServoAnonymousTableRow);
+    anonymous.push(row);
+    fixed.push(row);
+    run.row = Some(row);
+    row
 }
 
 #[derive(Debug, Clone)]
@@ -203,10 +399,11 @@ fn percent_plus_length(
     dim.into()
 }
 
+/// The table's context, its layout children, and the anonymous rows and cells made for it.
 pub(crate) fn build_table_context(
     doc: &mut BaseDocument,
     table_root_node_id: NodeId,
-) -> (TableContext, Vec<NodeId>) {
+) -> (TableContext, Vec<NodeId>, Vec<NodeId>) {
     let mut cells: Vec<TableCell> = Vec::new();
     let mut oof_children: Vec<(NodeId, taffy::Position)> = Vec::new();
     let mut rows: Vec<TableRow> = Vec::new();
@@ -272,8 +469,16 @@ pub(crate) fn build_table_context(
             _ => 1,
         }
     };
+    let mut generated = Generated::default();
+    let fixed = fixed_children(
+        doc,
+        table_root_node_id,
+        &children,
+        Level::Table,
+        &mut generated.anonymous,
+    );
     for order in 0..3 {
-        for child_id in children.iter().copied() {
+        for child_id in fixed.iter().copied() {
             if row_group_order(doc, child_id) != order {
                 continue;
             }
@@ -291,6 +496,7 @@ pub(crate) fn build_table_context(
                 &mut column_sizes,
                 &mut first_cell_border,
                 &mut percent_columns,
+                &mut generated,
             );
         }
     }
@@ -417,6 +623,7 @@ pub(crate) fn build_table_context(
     let layout_children = cells
         .iter()
         .map(|cell| cell.node_id)
+        .chain(generated.captions.iter().map(|caption| caption.node_id))
         .chain(oof_children.iter().map(|(node_id, _)| *node_id))
         .collect();
     let root_node = &mut doc.nodes[table_root_node_id];
@@ -429,12 +636,14 @@ pub(crate) fn build_table_context(
             oof_children,
             rows,
             columns,
+            captions: generated.captions,
             computed_grid_info: AtomicRefCell::new(None),
             border_collapse,
             border_style: first_cell_border,
             calc_values,
         },
         layout_children,
+        generated.anonymous,
     )
 }
 
@@ -529,10 +738,11 @@ fn collect_table_cells(
     columns: &mut Vec<TrackSizingFunction>,
     first_cell_border: &mut Option<ServoArc<Border>>,
     percent_columns: &mut Vec<(u16, f32, f32)>,
+    generated: &mut Generated,
 ) {
     let node = &mut doc.nodes[node_id];
 
-    if !node.is_element() {
+    if !node.is_element() && !node.is_anonymous() {
         return;
     }
 
@@ -555,6 +765,20 @@ fn collect_table_cells(
         return;
     }
 
+    // The walk's fix-ups leave a caption only among the table's own children
+    if display.outside() == DisplayOutside::TableCaption {
+        let side = node
+            .primary_styles()
+            .unwrap()
+            .get_inherited_table()
+            .caption_side;
+        generated.captions.push(TableCaption {
+            node_id,
+            below: side == CaptionSide::Bottom,
+        });
+        return;
+    }
+
     match display.inside() {
         DisplayInside::TableRowGroup
         | DisplayInside::TableHeaderGroup
@@ -562,7 +786,14 @@ fn collect_table_cells(
         | DisplayInside::Contents => {
             let first_row = rows.len();
             let children = std::mem::take(&mut doc.nodes[node_id].children);
-            for child_id in children.iter().copied() {
+            let fixed = fixed_children(
+                doc,
+                node_id,
+                &children,
+                Level::RowGroup,
+                &mut generated.anonymous,
+            );
+            for child_id in fixed.iter().copied() {
                 doc.nodes[child_id]
                     .remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
                 collect_table_cells(
@@ -579,6 +810,7 @@ fn collect_table_cells(
                     columns,
                     first_cell_border,
                     percent_columns,
+                    generated,
                 );
             }
             doc.nodes[node_id].children = children;
@@ -605,7 +837,14 @@ fn collect_table_cells(
             });
 
             let children = std::mem::take(&mut doc.nodes[node_id].children);
-            for child_id in children.iter().copied() {
+            let fixed = fixed_children(
+                doc,
+                node_id,
+                &children,
+                Level::Row,
+                &mut generated.anonymous,
+            );
+            for child_id in fixed.iter().copied() {
                 collect_table_cells(
                     doc,
                     child_id,
@@ -620,6 +859,7 @@ fn collect_table_cells(
                     columns,
                     first_cell_border,
                     percent_columns,
+                    generated,
                 );
             }
             doc.nodes[node_id].children = children;
@@ -645,7 +885,8 @@ fn collect_table_cells(
                 style.border = taffy::Rect::ZERO.map(style_helpers::length);
             }
 
-            if first_cell_border.is_none() {
+            // An anonymous cell has no border to give the collapsed model
+            if first_cell_border.is_none() && !node.is_anonymous() {
                 *first_cell_border = Some(stylo_style.clone_border());
             }
 
@@ -766,6 +1007,122 @@ fn collect_table_cells(
             // Ignore
         }
     }
+}
+
+/// Lay the table's captions out across its width: those above the rows first, moving the rows and
+/// their grid lines down, and those below after the rows. `output` is the grid's, returned grown by
+/// the captions' height. In the separated borders model the table's border is drawn at its box's
+/// edges, so a caption is inside it; in the collapsed model it is drawn around the rows, and a
+/// caption is outside it, as in CSS. Unlike CSS's, a caption's margins are not applied, and it
+/// never widens the table.
+pub(crate) fn lay_out_captions(
+    doc: &mut LayoutPassState<'_>,
+    context: &TableContext,
+    inputs: taffy::LayoutInput,
+    mut output: taffy::LayoutOutput,
+) -> taffy::LayoutOutput {
+    let border = match context.border_collapse {
+        BorderCollapse::Separate => context
+            .style
+            .border
+            .resolve_or_zero(inputs.parent_size.width, resolve_calc_value),
+        BorderCollapse::Collapse => taffy::Rect::zero(),
+    };
+    let width = (output.size.width - border.left - border.right).max(0.0);
+    let caption_inputs = taffy::LayoutInput {
+        run_mode: inputs.run_mode,
+        sizing_mode: taffy::SizingMode::InherentSize,
+        axis: taffy::RequestedAxis::Both,
+        known_dimensions: taffy::Size {
+            width: Some(width),
+            height: None,
+        },
+        known_dimensions_are_definite: taffy::Size {
+            width: true,
+            height: true,
+        },
+        parent_size: taffy::Size {
+            width: Some(width),
+            height: None,
+        },
+        available_space: taffy::Size {
+            width: taffy::AvailableSpace::Definite(width),
+            height: taffy::AvailableSpace::MaxContent,
+        },
+        vertical_margins_are_collapsible: taffy::Line::FALSE,
+    };
+    let mut laid: Vec<(&TableCaption, taffy::LayoutOutput)> = context
+        .captions
+        .iter()
+        .map(|caption| {
+            let id = crate::taffy_node_id(caption.node_id);
+            (caption, doc.compute_child_layout(id, caption_inputs))
+        })
+        .collect();
+    let height = |below: bool| -> f32 {
+        let of_side = laid.iter().filter(|(caption, _)| caption.below == below);
+        of_side.map(|(_, out)| out.size.height).sum()
+    };
+    let (above, below) = (height(false), height(true));
+
+    if inputs.run_mode == taffy::RunMode::PerformLayout {
+        if above > 0.0 {
+            for cell in &context.cells {
+                doc.nodes[cell.node_id].unrounded_layout_mut().location.y += above;
+            }
+            output
+                .oof_candidates
+                .translate(taffy::Point { x: 0.0, y: above });
+            if let Some(info) = &mut *context.computed_grid_info.borrow_mut() {
+                for line in &mut info.rows.positions {
+                    line.start += above;
+                    line.end += above;
+                }
+                if let Some(line) = &mut info.rows.empty_axis_line {
+                    *line += above;
+                }
+            }
+        }
+        let mut y_above = border.top;
+        let mut y_below = output.size.height + above - border.bottom;
+        for (index, (caption, out)) in laid.iter_mut().enumerate() {
+            let y = if caption.below {
+                &mut y_below
+            } else {
+                &mut y_above
+            };
+            let style = doc.nodes[caption.node_id].layout_style();
+            let padding = style
+                .padding()
+                .resolve_or_zero(Some(width), resolve_calc_value);
+            let caption_border = style
+                .border()
+                .resolve_or_zero(Some(width), resolve_calc_value);
+            drop(style);
+            let layout = taffy::Layout {
+                order: (context.cells.len() + index) as u32,
+                location: taffy::Point {
+                    x: border.left,
+                    y: *y,
+                },
+                size: out.size,
+                scrollable_overflow_rect: out.scrollable_overflow_rect,
+                padding,
+                border: caption_border,
+                ..Default::default()
+            };
+            doc.set_unrounded_layout(crate::taffy_node_id(caption.node_id), &layout);
+            let mut candidates = out.oof_candidates.take();
+            candidates.translate(layout.location);
+            output.oof_candidates.append(&mut candidates);
+            *y += out.size.height;
+        }
+    }
+
+    output.size.height += above + below;
+    output.baselines.first = output.baselines.first.map(|y| y + above);
+    output.baselines.last = output.baselines.last.map(|y| y + above);
+    output
 }
 
 pub struct RangeIter(Range<usize>);
