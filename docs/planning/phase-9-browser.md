@@ -1429,7 +1429,8 @@ the first layout grew its float, and Blitz kept the text beside it laid out arou
 was, cached. A second change: an image not yet loaded takes its `width` and `height` as its natural
 size, as HTML maps them to an aspect ratio so a page does not move; and an image arriving at another
 size, on a page with a float, drops every cached layout. Three host tests, two of them with the
-picture served late; each of its four parts, reverted alone, fails one.
+picture served late; each of its four parts, reverted alone, fails one. A third stick, built from
+the branch, the maintainer found right.
 
 ---
 

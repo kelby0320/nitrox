@@ -41197,3 +41197,6 @@ Blitz did not use them before the picture came. A second change to `blitz-dom`:
 - **Held by three host tests**, two of them in `nxweb` with the picture served late; each of the
   change's four parts, reverted alone, fails one. The live article browsed by `nxweb` on the host,
   its pictures over the network, wraps its text around every float.
+
+**A third stick**, built from this branch: the maintainer found the article's pictures and the text
+around them right on the laptop.
