@@ -41092,3 +41092,30 @@ change, and the part.
 - **The test live image's ceiling of 80 MiB** sits beside the release's 64 MiB, its reason the
   gates' memory. A live image now sizes its roots by whole 4 KiB blocks, which 185 more licence
   directories of small files outgrew by bytes. The roots are 46 MiB and 65 MiB.
+
+## 2026-12-16 — Phase 9 Part E detailed: the browser
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part E*, on `main` at #515's merge
+(`72ba5e42`). It was read from Blitz's providers, events, scrolling, forms and resource handlers,
+its own shell and browser, `fetch` and `ureq`, `libui`, `libsurface`, the clipboard, the image's
+packages, and `test-qemu`'s host peers; `openssl s_server -HTTP` was tried here. One PR:
+
+- **The maintainer's calls**:
+  - cookies in a jar of `nxweb`'s own, held for the window's life, over `ureq`'s `cookies` feature,
+    which would bring `cookie_store` and nine more crates. `nxweb` follows redirects itself so a
+    redirect's cookie is kept;
+  - the desktop's scrollbar beside the page, over Blitz's overlay bars, which fade on a timer;
+  - the gate's form posted over plain HTTP to a server of xtask's, the rest of the site served over
+    HTTPS by `openssl s_server -HTTP`, which answers no `POST`.
+- **E adds no crate**: gzip's `flate2` and the PNG, JPEG, GIF and WebP decoders are built already,
+  and brotli is left out.
+- **Two libraries in `ports/`**: `libhttps`, `fetch`'s client moved below it and `nxweb`, and
+  `libpage`, `blitz-render`'s engine setup moved below it and `nxweb`.
+- **`nxweb`**: a `libui` window around Blitz's document, its loop waiting on the compositor and on a
+  channel its six fetching threads ring; a cache in memory; a history for the window; a package and
+  a launcher entry of its own.
+- **The gate is `check-web`**, where boot-probe runs `nxweb` as it runs `fetch`, in a copy of the
+  root with `/system/tls` bound: the test image's `nxterm` runs in the root's namespace, which binds
+  none. The gate holds each page shown to the host's render, by its hash and by a screendump,
+  follows a link through a redirect, goes back, and posts a form, its field and both cookies read
+  on the host.
