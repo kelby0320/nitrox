@@ -1,9 +1,9 @@
 # Nitrox: Added TLS authorities (`/system/tls`)
 
-**Status: normative for what is built (2026-12-13), Phase 8 Part E.2.** Read by
-[`fetch`](../../ports/fetch) at each start (`ports/fetch/src/trust.rs`); see
-[`fetch(1)`](../manual/1/fetch.md) and [`phase-8-networking.md`](../planning/phase-8-networking.md)
-§ *Part E*.
+**Status: normative for what is built (2026-12-13), Phase 8 Part E.2.** Read by `libhttps`
+(`ports/libhttps/src/trust.rs`), so by both [`fetch`](../../ports/fetch) and `nxweb` at each start;
+see [`fetch(1)`](../manual/1/fetch.md) and
+[`phase-8-networking.md`](../planning/phase-8-networking.md) § *Part E*.
 
 ## Where they live
 
@@ -13,7 +13,8 @@ read-only, in every session's and application's namespace. A name two packages c
 package's, in the profile's order. **A machine's own authority comes in a package**; a release
 image's packages carry none, so its `/system/tls` is empty.
 
-They are added to Mozilla's root authorities, which `fetch` carries, never in their place.
+They are added to Mozilla's root authorities, which `libhttps` carries as `webpki-root-certs`, never
+in their place.
 
 ## A file
 

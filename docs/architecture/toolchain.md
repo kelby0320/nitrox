@@ -297,9 +297,10 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   stripped, 2.2 MB. At `release` it was 3.9 MB of the 4 MiB a spawn then took; graviola's work is in
   its assembly, which the level does not touch. `cargo xtask ports` builds the other members at
   `release` and it here (`ports::SMALL`).
-- **It asks for graviola's CPU features first**, AES, PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2, and
-  names those missing, rather than meet graviola's panic or an invalid opcode: graviola asserts six,
-  and its P-256 code runs BMI2's `mulx` without asking.
+- **It asks for graviola's CPU features first** (`libhttps::cpu`, which `nxweb` asks too), AES,
+  PCLMULQDQ, BMI1, BMI2, ADX, AVX and AVX2, and names those missing, rather than meet graviola's
+  panic or an invalid opcode: graviola asserts six, and its P-256 code runs BMI2's `mulx` without
+  asking.
 - **What it links is in `ports::CRATES`**, 22 crates with `getrandom`'s `cfg-if`, held by `cargo tree`.
 - **Its command line is a table**, `args::FLAGS`, that parses it and prints `--help`, which fetch(1)
   is held to name: `-o FILE`, `-O`, `-q`, `--timeout SECONDS`, `--help` and `--version`, as every
@@ -307,9 +308,11 @@ workspace: a `GET` over HTTPS or HTTP through `ureq` 3.6.0, rustls 0.23.49 with 
   for the timeout, ureq's `timeout_per_read`, `_per_write`, `_connect` and `_resolve`; nothing
   limits the whole fetch.
 - **Host-tested**, `cargo test -p fetch` in `cargo xtask test`, against servers of its own, plain and
-  TLS: every framing of a body cut short, redirects, a refusal's status, a stall and a slow body,
-  the trust list's refusals, the CPU check and `-o`; and the binary itself (`tests/command_line.rs`):
-  `--help` and its exits, `-O`, and what it says.
+  TLS: every framing of a body cut short, the redirect limit, a refusal's status, an unknown
+  issuer, a stall and a slow body and `-o`; and the binary itself (`tests/command_line.rs`):
+  `--help` and its exits, `-O`, and what it says. The client's own tests are `libhttps`'s
+  (`cargo test -p libhttps`): redirects by status, the trust list's refusals, the CPU check, the
+  words for a failure and the cookie jar.
 - **The image stages it as the store package `fetch-0.1.0`**, beside `ripgrep`, so `/bin/fetch` is
   in every session.
 - **`test-qemu` fetches with it** from three `openssl s_server`s on the host, xtask's

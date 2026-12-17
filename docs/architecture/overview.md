@@ -79,7 +79,7 @@ The [namespace and capabilities rationale](../rationale/why-capabilities.md) goe
 │ Userspace                                                       │
 │                                                                 │
 │   User applications                                             │
-│   Desktop shell, compositor; nxterm / nxfiles / nxedit          │
+│   Desktop shell, compositor; nxterm / nxfiles / nxedit / nxweb  │
 │   Shell (nxsh)                                                  │
 │   Service manager, session managers, profile + input servers    │
 │   Resource servers (fs-servers, netstack, etc.)                 │
