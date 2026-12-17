@@ -41112,10 +41112,12 @@ packages, and `test-qemu`'s host peers; `openssl s_server -HTTP` was tried here.
 - **Two libraries in `ports/`**: `libhttps`, `fetch`'s client moved below it and `nxweb`, and
   `libpage`, `blitz-render`'s engine setup moved below it and `nxweb`.
 - **`nxweb`**: a `libui` window around Blitz's document, its loop waiting on the compositor and on a
-  channel its six fetching threads ring; a cache in memory; a history for the window; a package and
-  a launcher entry of its own.
+  channel its fetching threads ring, six for a page's resources and one for its navigation; a
+  cache in memory; a history for the window; a package and a launcher entry of its own.
 - **The gate is `check-web`**, where boot-probe runs `nxweb` as it runs `fetch`, in a copy of the
   root with `/system/tls` bound: the test image's `nxterm` runs in the root's namespace, which binds
   none. The gate holds each page shown to the host's render, by its hash and by a screendump,
-  follows a link through a redirect, goes back, and posts a form, its field and both cookies read
-  on the host.
+  follows a link through a redirect, scrolls, goes back, and posts a form once, its field and
+  cookies read on the host, a `Secure` one withheld over HTTP.
+- **`libhttps` follows redirects itself**, dropping a redirect's body unread, so `ureq`'s second
+  change, which only its own following reached, is reverted.
