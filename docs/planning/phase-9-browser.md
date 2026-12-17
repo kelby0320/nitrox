@@ -7,7 +7,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
 parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14; Part B detailed
 2026-12-15, built 2026-12-15; Part C detailed 2026-12-15, built 2026-12-15; Part D detailed
-2026-12-16, built 2026-12-16; Part E detailed 2026-12-16.**
+2026-12-16, built 2026-12-16; Part E detailed 2026-12-16, built 2026-12-16.**
 
 ---
 
@@ -1360,8 +1360,8 @@ it shares.
 
 ### What changes in the docs
 
-- **A new architecture doc, `docs/architecture/browser.md`**: `nxweb`, its threads and waits, its <!-- check-docs: allow-missing -->
-  providers, its cache and jar, and its limits.
+- **A new architecture doc, [`browser.md`](../architecture/browser.md)**: `nxweb`, its threads and
+  waits, its providers, its cache and jar, and its limits.
 - [`toolchain.md`](../architecture/toolchain.md) § *Blitz*: `libpage` and `libhttps`.
 - [`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md): `check-web`'s paragraph
   and its row; and the root `CLAUDE.md`'s list of commands.
@@ -1369,6 +1369,30 @@ it shares.
 - `third_party/ureq/PATCHES.md`: its second change reverted, and why.
 - [`overview.md`](../architecture/overview.md), which names the desktop's three applications:
   `nxweb` the fourth.
+
+**Built 2026-12-16**, in eleven commits: the two moves, `libhttps`'s client and jar, `ureq`'s second
+change reverted, `libpage`'s painter and file pages, a jar fix, `nxweb`, its package, the gate, and
+the docs. Each test is held by a control that undoes what it holds: forty-three on the host, and
+fifteen boots of `check-web`. Where it departs:
+- **Blitz leaves what is positioned out of how far a page scrolls**: an element placed absolutely
+  below the fold cannot be scrolled to. The sites the tests browse keep their form in the flow;
+  the gap is deferred (§ *Deferred*).
+- **The test image's own windows come first in `check-web`.** `input-testclient` opens an unseen
+  window over the whole screen at the first press it reads, and took the wheel the first time the
+  gate ran. The gate waits for it to go idle and for `ui-testclient` to pass, as `check-terminal`
+  does, then raises `nxweb` by a click on its address field.
+- **The window frame's round corner is drawn over the page's bottom left**, as the compositor cuts
+  the window there, so the screen comparison leaves out that square, 64 pixels (`libdraw`'s
+  `WINDOW_RADIUS`), and says so.
+- **A cookie set again keeps its place in the `Cookie` header**, RFC 6265 § 5.3: the jar first moved it
+  to the end, which the host test of a form found.
+- **`fetch` has gzip built in**, at 2,303,424 bytes, as it is built beside `nxweb`; it still asks for
+  none.
+- **`nxweb` is 10,784,232 bytes**, and the ports still link 233 crates: E added none.
+- **On the guest**, the index settles 255 ms after it is asked for, the second page 48 ms, and each is
+  the host's render by hash and on the screen.
+- **The live roots** are 56 MiB for the release and 75 MiB for the test image, under their 64 and
+  80, against an estimate of 57 and 76.
 
 ---
 
@@ -1445,6 +1469,8 @@ on the laptop is a thing somebody wants to do twice.
 - **Bars for a page's inner scroll boxes**, which scroll by the wheel without one: a person who
   cannot tell that a box scrolls.
 - **Zoom, and file fields in a form**: a person asking, or a form a person needs.
+- **Positioned content in how far a page scrolls**, which Blitz leaves out: a real page that places
+  what it shows that way, met on the laptop.
 - **`Desktop::Open` for URLs**, so the shell opens a link in the browser: a second program that
   shows one.
 - **The other servers onto readiness**: each one's own trigger in `TODO(server-fanout)`.
