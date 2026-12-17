@@ -7,7 +7,7 @@ current status, the full phase list, and the cross-cutting workstreams. This pha
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
 parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14; Part B detailed
 2026-12-15, built 2026-12-15; Part C detailed 2026-12-15, built 2026-12-15; Part D detailed
-2026-12-16, built 2026-12-16.**
+2026-12-16, built 2026-12-16; Part E detailed 2026-12-16.**
 
 ---
 
@@ -1043,54 +1043,332 @@ control that fails them. Where it departs:
 
 ## Part E — The browser
 
-`nxweb`, a port: a window, a page, the network, navigation. Its pieces are Blitz's providers,
-which a program implements: the network, the shell (redraw, title, clipboard) and navigation.
+`nxweb`, a port: a window, a page, the network, navigation. Two libraries beside it in `ports/`,
+boot-probe, xtask.
+
+**Detailed 2026-12-16**, on `main` at #515's merge (`72ba5e42`). It was read from:
+- Blitz 0.3.0-beta.7's traits and document: its providers, events, scrolling, forms and resource
+  handlers. Its own shell and browser, at beta.6, for how an embedder drives a document;
+- `fetch`, and `ureq` 3.6's redirects, statuses, body limits and compression;
+- `libui`'s windows, custom node, text field and scrollbar; `libsurface`'s events and waits;
+  `nxterm` and `std-window`;
+- the clipboard, the image's packages and launcher entries, and an application's namespace;
+- `test-qemu`'s host peers, and boot-probe's check of `fetch`;
+- `openssl s_server -HTTP`, tried here.
+
+One PR, its sub-parts in the order below; the two libraries are built first, each one's move a
+commit of its own. Where it departs from the phase's outline:
+- **E adds no crate.**
+  - `ureq`'s `gzip` takes the `flate2` the build has, with the same backend.
+  - PNG, JPEG, GIF and WebP decode already: `blitz-paint`'s `svg` turns on `image`'s four
+    decoders, through `anyrender_svg`.
+  - `data-url`, `form_urlencoded` and `keyboard-types` are linked already.
+  - **No brotli**: `ureq` 3.6 takes `brotli-decompressor` 5, where the build has 6.4 for WOFF2. A
+    server sends gzip to a client that offers nothing else.
+  - **Cookies are a jar of ours**, held for the window's life, the maintainer's call (2026-12-16).
+    `ureq`'s `cookies` feature would bring `cookie_store` 0.22 and nine more crates, seven of them
+    linked. Neither has a public-suffix list.
+- **Two libraries, as a helper with two consumers belongs below both**: the rule
+  `userspace/CLAUDE.md` § *Crate layering* gives its own crates, applied to the ports.
+  - **`libhttps`**: `fetch`'s agent, trust, CPU check and words for a failure, moved there. It
+    follows redirects itself, and keeps each hop's cookies in a jar when given one. It also holds
+    the address rule: no scheme means HTTPS. `fetch` and `nxweb` take it.
+  - **`libpage`**: Blitz as these ports configure it, from `blitz-render`. It reads the faces and
+    names the generic families, narrows the SIMD level, and paints a document into an RGBA buffer,
+    with its hash and bands. It also serves `file:` and `data:` resources. `blitz-render` and
+    `nxweb` take it.
+- **The scrollbar is the desktop's**: `libui`'s, beside the page and always shown, the maintainer's
+  call (2026-12-16). Blitz's own `scrollbars` stay off. They are overlay bars that fade on a timer,
+  which a gate comparing pixels would have to wait out. A page's inner scroll boxes scroll by the
+  wheel without a bar.
+- **The gate is one of its own, `check-web`, and boot-probe runs `nxweb` there**, not a shell:
+  - the test image's `nxterm` runs as a service in the root's namespace, which binds no
+    `/system/tls` (the maintainer's call, 2026-12-13), so `nxweb` run from it would refuse the
+    gate's certificate;
+  - boot-probe runs it as it runs `fetch`: in a copy of the root with `/system/tls` bound as a
+    session binds it. It relays `nxweb`'s lines to the serial port.
+- **The form posts over plain HTTP**, the maintainer's call (2026-12-16).
+  - The page, its stylesheet, its images, a redirect and three cookies come over HTTPS from
+    `openssl s_server -HTTP`. That serves files holding whole responses, headers ours, one
+    connection after another: eight at once were served here. It answers a `POST` with nothing.
+  - The form posts to a small HTTP server of xtask's at the same name, which records what it
+    received.
+- **`libhttps` follows redirects itself**, with `ureq`'s following off, so that a redirect's
+  `Set-Cookie` is kept, and each hop is held to the rule for `file:`. `ureq` drops the `Cookie`
+  header at every hop, and follows no 307 or 308 after a `POST`.
 
 ### E.1 The window
 
-- **A `libui` window**: its title bar, a toolbar (back, forward, reload or stop, the address field),
-  and the page as a custom node, painted from `vello_cpu`'s buffer, red and blue swapped into
-  `XRGB8888`, damage the page's rectangle.
-- **Scrolling**: the wheel, the keys (arrows, Page Up and Down, Space, Home, End), and a scrollbar;
-  a page's own scroll containers through Blitz.
-- **Resize** lays the page out again.
+- **`nxweb [--simd avx2|sse4.2] [--report] [URL]`**, a port at `release-small`, in `ports::SMALL`
+  beside `fetch`, so in every image.
+  - **About 11 MB**, an estimate: `blitz-render`'s 8.5 MB, `fetch`'s TLS and HTTP, and `libui`. A
+    spawn takes 16 MiB.
+  - **With no URL it opens `about:blank`**, with the address field holding the keyboard.
+  - **`--simd`** pins the level as `blitz-render`'s does. Without it, the level is the one detected.
+  - **`--report` prints, for the gate**:
+    - where its page and its toolbar's buttons are on the screen;
+    - each page it shows, once settled: its URL, how long it took, its pixels' hash and its bands.
+- **A `libui` window, which draws its own frame**, as `nxterm`'s does: the title bar with its
+  buttons, a toolbar, and the page.
+  - **The toolbar**: back, forward, reload (stop while a page loads), and the address field, a
+    `libui` text field.
+  - **The page is a custom node**, painted from `vello_cpu`'s buffer, red and blue swapped into
+    `XRGB8888`. Its rectangle is the damage whenever it is painted again.
+  - **The window opens at 1024×640**, or at what the compositor configures. A `Configure` resizes
+    it, and the page is laid out again at its new size.
+- **The window's loop waits on two handles**: the compositor's channel, and a channel of its own,
+  which the fetching threads and Blitz's callbacks ring.
+  - A ring is an empty message sent without blocking. A full ring is one already waiting; any
+    other refusal, such as the window's end closed after Ctrl+W, is let go.
+  - **The loop takes every ring before it looks at anything else**: it empties its own channel,
+    then drains the navigations queued, Blitz's messages and the compositor's events. A ring sent
+    after the channel was emptied waits at the next wait, so no answer waits for input.
+  - While Blitz animates, or has a time to be woken at (`needs_wakeup_at`), the wait has a
+    deadline: 16 ms, or that time.
+  - Every queued event is handled before a frame is drawn: the document is resolved, painted and
+    presented once.
+- **Scrolling**:
+  - **The wheel** is Blitz's wheel event, three lines a detent, so a page's own scroll boxes scroll
+    before the page does.
+  - **The keys** scroll while no text field in the page holds the keyboard:
+    - the arrows by 40 pixels;
+    - Page Up, Page Down and Space by the page's height less 40, and never by less than 40;
+    - Home and End to the ends.
+  - **`libui`'s scrollbar** stands beside the page, its `ScrollState` in pixels: the document's
+    height against the page's. A drag, or a click on its track, scrolls the page.
+  - There is no horizontal bar: Left and Right scroll a wide page.
 
 ### E.2 Input into the page
 
-- **Pointer and keys into Blitz's events**, the toolbar's height taken off; text from the keymap.
-- **Forms**: text fields, check boxes, buttons, submission.
-- **The clipboard**: copy and paste of text through `/dev/clipboard`.
+- **The pointer**, inside the page's rectangle, is Blitz's pointer events:
+  - moved, pressed and released, with the left, right and middle buttons;
+  - its coordinates less the page's origin, with the scroll added for the page's coordinates;
+  - leaving the page is a `PointerLeave`.
+- **The keys**: each evdev code becomes `keyboard-types`' `Code` and `Key`, either a named key or
+  the character `libinput::keymap` gives, with the modifiers, repeats and releases. Text is US
+  ASCII, as the keymap's is.
+- **The keyboard goes to the toolbar or to the page**, whichever was clicked last. Ctrl+L gives it
+  to the address field. The window's own keys:
+  - Alt+Left and Alt+Right go back and forward;
+  - F5 and Ctrl+R reload;
+  - Escape stops a load, or puts the address back;
+  - Ctrl+W closes the window.
+- **Forms are Blitz's**: text fields, check boxes, radio buttons, buttons, and submission, which
+  reaches `nxweb` as a navigation.
+  - **`nxweb` encodes a `POST`'s body** as the form's `enctype` says: URL-encoded,
+    `multipart/form-data` with a boundary of its own, or `text/plain`.
+  - File fields stay off, as Blitz's `file-input` feature is.
+- **The clipboard** is `/dev/clipboard`, as `nxterm`'s is:
+  - Blitz copies a selection or a field's text through it;
+  - a paste reaches the field as Blitz's `Paste` event, on the loop's next turn;
+  - the address field pastes too.
+- **The cursor stays the arrow**: `nxweb` does not ask Blitz for a cursor (§ *Deferred*).
 
 ### E.3 The network
 
-- **Blitz's `NetProvider` on our HTTPS client**: `ureq` as `fetch` takes it, rustls on graviola,
-  `webpki-root-certs` and `/system/tls`, the connections on worker threads, at most six to a
-  host.
-- **Redirects, compressed bodies, and cookies held for the session**; a cache in memory;
-  `data:` and `file:` URLs.
-- **What a fetch refuses is said**: a name not found, a certificate refused, a status, a timeout.
+- **Blitz's `NetProvider` is `nxweb`'s**. It hands each of a page's resources to six threads, so at
+  most six are fetched at once, from one host or from all.
+  - **Every request it is given ends in its handler's `bytes` or `error`, once.** Blitz holds a
+    page's layout until each stylesheet in its `<head>` is answered (`pending_critical_resources`),
+    and a handler dropped unanswered would hold it for good. `bytes` takes a body with a status of
+    200 to 299. Any other status, a refusal, a body past its limit and an abort go to `error`, as
+    Blitz's own provider sends them.
+  - **A thread fetches through `libhttps`** and hands the body to Blitz's handler, which parses a
+    stylesheet or decodes an image there, off the window's thread. Only then does the thread count
+    its fetch done, and ring the window: the handler's own ring comes before that, so the window
+    could take it and still find the fetch running.
+  - **An abort is seen between reads.** A request whose document has gone, by a navigation or Stop,
+    is not started; one under way ends at its next read, of at most 64 KiB, in `error`. A server
+    that sends nothing for 30 seconds ends a read anyway.
+  - **A navigation's own fetch has a thread of its own**, so a page does not queue behind the
+    resources of the one it replaces, which are aborted.
+  - **An image is measured before Blitz decodes it**: the thread reads its size from its header with
+    `image`'s reader, and one past 16 megapixels, 64 MiB decoded, goes to `error`. `image`'s own
+    limit, which Blitz decodes under, is 512 MiB.
+  - **`data:` and `file:` are `libpage`'s**. A `file:` URL is a path in `nxweb`'s namespace. It is
+    read for a `file:` page, or when typed, and refused for a page from the network.
+- **`libhttps`'s request**:
+  - **`ureq`, as `fetch` takes it**: rustls on graviola, Mozilla's roots and `/system/tls`, and the
+    caller's limit on a step without progress: `fetch`'s `--timeout`, and 30 seconds for `nxweb`.
+  - **Redirects**: twenty at most for `nxweb`, and ten for `fetch`, as its manual says. A 301, 302
+    or 303 turns a `POST` into a `GET`; a 307 or 308 keeps it.
+    - **A redirect's body is dropped unread**, with its connection, so a body cut short cannot fail
+      the hop. `fetch`'s `a_redirect_whose_body_a_reset_cuts_is_followed` moves with it and holds
+      that.
+    - **`ureq`'s second change, in `third_party/ureq`, is reverted**: it kept a redirect's body,
+      read to be thrown away, from failing at a reset, in `ureq`'s own following, which nothing of
+      ours reaches once `libhttps` follows.
+  - **A body is read in pieces of at most 64 KiB, to the caller's limit**, the caller's abort asked
+    between pieces. `nxweb`'s limit is 16 MiB a body, so its seven threads hold at most 112 MiB of
+    bodies at once.
+  - **What the caller chooses**, so that moving `fetch` changes nothing it does:
+    - `fetch` keeps a status of 400 or more a failure, asks for no compression, and names itself
+      as it does today, as its manual says. Its tests that hold these move with it.
+    - `nxweb` offers gzip, which `ureq` undoes, takes a status of 400 or more as an answer, and is
+      asked as `nxweb/0.1 (Nitrox)`, with `Accept` and `Accept-Language` set.
+- **The cookies**, held in memory for the window's life:
+  - **Taken from every response's `Set-Cookie`**, a redirect's among them: the name and value,
+    `Path`, `Domain`, `Secure`, `Max-Age` and `Expires`. An expired one removes its cookie.
+  - **A `Domain` is refused** unless it is the host, or a parent of the host with a dot inside it;
+    on a host that is an IP address, unless it is that address (RFC 6265 § 5.1.3). Without a
+    public-suffix list, the parent may still be a suffix such as `co.uk` (§ *Deferred*).
+  - **Sent as one `Cookie` header**, by RFC 6265's rules for domain and path, a `Secure` cookie over
+    HTTPS alone.
+- **A cache in memory**:
+  - it holds a `GET`'s answer with status 200, by URL, unless the answer says `no-store`;
+  - with the `POST` answers the history keeps, it holds at most 32 MiB of bodies, the oldest
+    leaving first;
+  - back, forward and a page's resources take from it, and a reload does not.
+- **What `nxweb` holds in all is bounded only by the machine**: each body, image and cache is
+  bounded, and the documents and decoded images a page keeps are not. Per-process memory limits
+  are deferred, with `nxweb` the first program they would hold (§ *Deferred*).
+- **A document is a page, text or an image**:
+  - `text/html`, or no type at all, is parsed as UTF-8. A page in another charset is read lossily
+    (§ *Deferred*).
+  - `text/plain` is shown in a `pre`, and an image in an `img`.
+  - Anything else is an error page saying what was answered: there are no downloads.
+- **What a fetch refuses is said** on an error page of ours, in `libhttps`'s words, which are
+  `fetch`'s: a name not found, a certificate refused with what was trusted, a timeout, a connection
+  refused, a body past its limit.
+  - A page answered with a status of 400 or more shows the server's body, as browsers do; one with
+    no body is said. A resource with any status but 200 to 299 is its handler's `error`, above.
+- **The CPU's features are asked once**, as `fetch` asks them, for graviola. On a CPU without them,
+  any HTTPS URL shows an error page saying so.
 
 ### E.4 Navigation
 
-- **Links, forms by GET and POST, back, forward and reload**, a history for the window.
-- **The address field**: no scheme is HTTPS, as `fetch` takes it.
-- **The page's title is the window's**; an error is a page of ours; `about:blank`.
+- **A navigation is a request**: from a link, a form, the address field, back, forward or reload.
+  - **Blitz's `NavigationProvider` queues it** and rings the window. The loop starts it, aborting
+    the one before.
+  - A link to a fragment of the same page scrolls, as Blitz already does. A page loaded with a
+    fragment scrolls to it once laid out.
+- **When the answer arrives**, the window's thread takes it only if its navigation is still the one
+  under way; an answer to one aborted or replaced is dropped there, so an older page is never built
+  over a newer one. The document is built from it, with its final URL as the base and with the
+  providers, the faces and the viewport. The page before is dropped.
+- **The history is the window's**: each entry holds its request and its scroll.
+  - **A navigation enters it when its page, or its error page, is built**, not when it starts, and
+    then drops the entries ahead of the current one. Stop before the answer leaves the history and
+    the page as they were.
+  - Back and forward make an entry's request again, through the cache.
+  - **A `POST` is never sent again but by its form.** Its answer is kept in its entry, counted in
+    the cache's 32 MiB. Back or forward to it, or a reload of it, shows that answer again. One the
+    cache has let go shows a page of ours saying so.
+  - The scroll is put back once the page is laid out, before it counts as settled.
+- **A page has settled** once no fetch of its document is running, Blitz has nothing queued or
+  pending, its scroll has been put back, and a frame has been presented since. `--report` prints it
+  then, so the frame it hashes is the one on the screen.
+- **The address field**: Enter navigates.
+  - `about:`, `data:` and `file:` URLs are taken as typed.
+  - Anything else follows `libhttps`'s rule, as `fetch` takes it: no scheme means HTTPS, and a
+    scheme is recognised only before `://`.
+  - The field shows the page's URL again once a navigation starts.
+- **The page's title is the window's**, for its title bar and the compositor. A page with no title
+  is called by its host. `about:blank` is an empty page.
 
 ### E.5 On the desktop
 
-- **A launcher entry**, `nxweb URL` from the shell, and `nxweb(1)`.
+- **A package of its own, `nxweb`**, beside `fetch`'s, in the system profile.
+  - Its launcher entry, *Web Browser*, joins `GRAPHICAL_APPLICATIONS`, and is staged in the package
+    as Part C made it.
+- **`nxweb URL` from a shell** opens a window, as `std-window` does.
+- **`nxweb(1)`** joins the manual.
+- **`check-login` counts the release's launcher entries**: its `STAGED_APPLICATIONS`
+  (`gates/logout.rs`) goes from 3 to 4. The desktop shell's line naming four is the first gate to
+  see `nxweb`'s entry, as Part C left it to E.
+- **The live images**: after D, the release root is 46 MiB and the test root 65 MiB. `nxweb` would
+  bring them to about 57 and 76 MiB, under their 64 and 80. The build measures both.
 
 ### The gate
 
-- **A site served from the host** by xtask over HTTPS with the test authority, as Phase 8's gate
-  serves its page: an index with a stylesheet, a PNG, a JPEG, a link and a form; a second page.
-- **The gate opens `nxweb` on it, compares the page's region of the screen with the host's render
-  of the same page, follows the link, compares again, and goes back.**
-- **The comparison is exact**: the gate sets `nxweb`'s SIMD level to the one the host's render
-  pins, as D.3's port does.
-- **The form is posted**: the host's server checks the field it received.
-- Controls: the link not followed; the stylesheet not fetched; the PNG or the JPEG not decoded,
-  its region differing; the form's field not posted; the history not kept.
+`check-web`, a gate of its own: the test image, booted with one NIC and a display at the gates'
+size. In CI it runs in the `harness` group, beside `test-qemu`, whose host build of `blitz-render`
+it shares.
+- **The host serves a site** of xtask's making, in `tools/build-cache/web/`:
+  - **Over HTTPS**, from `openssl s_server -HTTP` on port 47447, with the test authority's leaf for
+    `https.nitrox.test`. Each file is a whole response:
+    - `index.html`: a stylesheet, a PNG that xtask encodes, a JPEG, a link, and below the fold a
+      form. It sets two cookies, `gate` and `held`, `held` alone `Secure`;
+    - `style.css`, sent gzipped, which places the link and the form's field at fixed places. xtask
+      compresses it with `flate2`, already in the tools' lock through `png`;
+    - `next`, a 302 to `second.html`, setting a third cookie, `hop`;
+    - `second.html`, taller than the page, showing the JPEG again.
+  - **The JPEG is a small file in the repository**, made once, as xtask encodes no JPEG. It is an
+    input: the expected pixels are still computed from it.
+  - **Over HTTP, xtask's own server**, at `https.nitrox.test:47448`. It takes the form's `POST`,
+    records its method, type, body and `Cookie` header, and answers with a page. `tls_peers`' ports
+    are 47443 to 47446.
+  - `test-qemu`'s DNS server answers the name.
+- **boot-probe** sees the web gate's NIC, by an address of its own. It runs `nxweb --simd avx2
+  --report` on the site's index, in a copy of the root with `/system/tls` bound, and prints its
+  lines. Its verdict is that `nxweb` exited with 0.
+- **The host's render is the guest's page by construction**: `blitz-render`, at AVX2, renders the
+  site's files at the size `nxweb` reports for its page, the scrollbar beside it not counted, and
+  at the scroll it reports. Its faces are `assets/fonts`, which `/system/fonts` stages whole (D.2).
+  So a difference is in the drawing, not in the fonts or the size.
+  - **`blitz-render` gains `--size WxH` and `--scroll Y`**, and loads a page's resources from beside
+    it through `libpage`'s `file:`.
+- **The gate, in order**:
+  1. requires `nxweb`'s hash for the index to be the host's render of it, naming the bands that
+     differ, and the page's rectangle in a screendump to hold the host's pixels;
+  2. clicks the link, which `next` redirects, and compares the second page the same way;
+  3. turns the wheel over the second page, and compares it again, at the scroll `nxweb` reports;
+  4. clicks Back, and compares the index again, at its top;
+  5. clicks an empty spot of the page and presses End, so the form's field is where its fixed
+     place less the reported scroll puts it; clicks it, types a word and presses Enter. The host's
+     server must have received one `POST` of the word, URL-encoded, with `gate` and `hop` and
+     without `held`;
+  6. clicks Back, then Forward: the form's answer is shown again, and the host's server has still
+     received one `POST`;
+  7. presses Ctrl+W; boot-probe's verdict must pass.
+- **The pointer leaves the page before each screendump**, and the site has no `:hover` rule, so
+  hover changes nothing that is compared.
+- **Host tests**, run by `cargo xtask test`, each held by a control that undoes what it tests:
+  - `libhttps`, against servers of its own as `fetch`'s tests are: the jar's rules for `Domain`
+    (a single label and an IP host among them), `Path`, expiry, and a `Secure` cookie withheld
+    over HTTP; redirects, their limit and methods, and a redirect's body dropped unread; the
+    address rule; `fetch`'s choices, statuses and no compression; gzip undone; a body's limit, and
+    an abort between pieces from a server that sends a byte at a time;
+  - `libpage`: `file:` and `data:`;
+  - `nxweb`'s, run on the host as `fetch`'s are, the window's start behind `cfg(target_os =
+    "nitrox")`:
+    - the keys, and the window's own;
+    - the three form encodings;
+    - the history: an entry entered when its page is built, the entries ahead dropped then, and a
+      `POST` sent once, by its form alone;
+    - the cache: status 200 alone, `no-store`, the 32 MiB with the oldest out, a reload not taking
+      from it, and a `POST`'s answer let go;
+    - the scroll steps, never under 40, and the pointer's coordinates with a scroll;
+    - six resources fetched at once at most, and a navigation on its own thread, against a server
+      that counts its connections;
+    - every request answered once, by `bytes` or `error`, an abort and a status of 404 among them;
+  - xtask's site, and its reading of the `POST`'s record.
+- **Held by no test**: a resize laying the page out again, and the clipboard, as no gate resizes a
+  port's window or reads the clipboard between two programs. The build's boots try them by hand.
+- **Controls**, each failing the gate:
+  - the link not followed, or the redirect not: no second page;
+  - the stylesheet not fetched, or its gzip not undone: the hash, in its bands;
+  - the PNG or the JPEG not decoded: its bands;
+  - the page painted and its damage not committed: the screendump, while the hash passes;
+  - the wheel not scrolling, or the scroll left out of the pointer's coordinates: the scrolled
+    comparison, or the click missing the field;
+  - the history not kept: Back leaves the second page up, and the comparison fails;
+  - the field not posted: the host's record;
+  - the jar off, a redirect's cookie dropped, or a `Secure` cookie sent over HTTP: the `Cookie`
+    header the host received;
+  - a `POST`'s answer not kept: a second `POST` on the host.
+
+### What changes in the docs
+
+- **A new architecture doc, `docs/architecture/browser.md`**: `nxweb`, its threads and waits, its <!-- check-docs: allow-missing -->
+  providers, its cache and jar, and its limits.
+- [`toolchain.md`](../architecture/toolchain.md) § *Blitz*: `libpage` and `libhttps`.
+- [`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md): `check-web`'s paragraph
+  and its row; and the root `CLAUDE.md`'s list of commands.
+- The manual: `nxweb`'s page, and `fetch`'s if its words move.
+- `third_party/ureq/PATCHES.md`: its second change reverted, and why.
+- [`overview.md`](../architecture/overview.md), which names the desktop's three applications:
+  `nxweb` the fourth.
 
 ---
 
@@ -1148,7 +1426,8 @@ on the laptop is a thing somebody wants to do twice.
   object, the mapper refused at map time; native heaps committing what they hand out; and an
   out-of-memory policy beside them, per-process limits or a chosen victim. Trigger: a program
   image or a window buffer past 16 MiB, a 4K screen's among them.
-- **Per-process memory limits**: a program starving the machine.
+- **Per-process memory limits**: a program starving the machine. `nxweb` is the first they would
+  hold: its bodies, images and cache are bounded each, and what a page keeps is not.
 - **Copy-on-write data and shared text**: many instances of one program.
 - **Cursor shapes** (a hand over a link, an I-beam over text): the compositor's one arrow is met
   first by the browser; a person asking.
@@ -1157,6 +1436,15 @@ on the laptop is a thing somebody wants to do twice.
 - **Tabs, bookmarks, history and cookies kept across sessions, downloads**: a person using the
   browser twice.
 - **HTTP/2**: `ureq` speaks HTTP/1.1; a page measured slow for it.
+- **A page in a charset other than UTF-8**, which `nxweb` reads lossily: a page a person reads in
+  one.
+- **Brotli**, which `ureq` 3.6 takes at a version the build does not have: a server that compresses
+  with nothing else.
+- **A public-suffix list**, so a cookie's `Domain` cannot be a suffix such as `co.uk`: cookies kept
+  across sessions.
+- **Bars for a page's inner scroll boxes**, which scroll by the wheel without one: a person who
+  cannot tell that a box scrolls.
+- **Zoom, and file fields in a form**: a person asking, or a form a person needs.
 - **`Desktop::Open` for URLs**, so the shell opens a link in the browser: a second program that
   shows one.
 - **The other servers onto readiness**: each one's own trigger in `TODO(server-fanout)`.
