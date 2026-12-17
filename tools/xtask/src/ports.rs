@@ -65,8 +65,8 @@ pub(crate) fn cmd_shipped() -> R<()> {
 }
 
 /// **The ports built at `release-small`**, the workspace's profile for a program that must shrink:
-/// `fetch`, a TLS client, is 3.9 MB at `release` and 2.2 MB there.
-pub(crate) const SMALL: [&str; 1] = ["fetch"];
+/// `fetch`, a TLS client, is 3.9 MB at `release` and 2.2 MB there, and `nxweb` is Blitz and both.
+pub(crate) const SMALL: [&str; 2] = ["fetch", "nxweb"];
 
 /// **The test ports built at `release-small`**, by `cargo xtask ports` alone, as no release image
 /// ships them: `blitz-render`, Blitz, is 10 MB there, of the 16 MiB a spawn takes.

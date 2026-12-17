@@ -9,6 +9,7 @@ members = [
     "fetch",
     "libhttps",
     "libpage",
+    "nxweb",
     "std-big",
     "std-child",
     "std-clock",
