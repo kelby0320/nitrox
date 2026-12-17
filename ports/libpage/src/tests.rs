@@ -340,6 +340,23 @@ fn a_positioned_box_in_a_caption_or_below_one_is_placed() {
     assert_eq!(at(&pixels, 400, 20, 90), GREEN, "in the cell, below the caption");
 }
 
+/// **An image not drawn keeps the size its width and height give**, both or neither: one never
+/// read, `height: auto` as Wikipedia styles its pictures, keeps 30 pixels for itself, and one with
+/// a width alone keeps none.
+#[test]
+fn an_image_not_drawn_keeps_its_width_and_height() {
+    let block = "<div style='width:40px;height:20px;background:rgb(40,60,200)'></div>";
+    let body = [
+        placed(0, 0, &format!("<img src=missing.png width=40 height=30 style='display:block;height:auto'>{block}")),
+        placed(100, 0, &format!("<img src=missing.png width=40 style='display:block;height:auto'>{block}")),
+    ]
+    .concat();
+    let pixels = squares("missing", &body);
+    assert_eq!(at(&pixels, 400, 20, 25), WHITE, "the image's place");
+    assert_eq!(at(&pixels, 400, 20, 40), BLUE, "the block, below it");
+    assert_eq!(at(&pixels, 400, 120, 10), BLUE, "the block, with no place kept above it");
+}
+
 /// **A table built again and again keeps no anonymous box of an earlier build**: each build as an
 /// inline table holds as many nodes as the one before, and each as a block-level table too.
 #[test]

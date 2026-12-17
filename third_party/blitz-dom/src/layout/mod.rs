@@ -56,7 +56,21 @@ fn tag_intrinsic_sizes(
     tag_name: &LocalName,
     attr_size: taffy::Size<Option<f32>>,
 ) -> (IntrinsicSizes, taffy::Size<f32>) {
-    if *tag_name == local_name!("img") || *tag_name == local_name!("svg") {
+    // An image not yet loaded takes its width and height attributes as its natural size, both or
+    // neither, so the page does not move when it arrives. HTML maps them to an `auto w / h`
+    // aspect ratio for the same end; the image's own size replaces them once it is decoded.
+    if *tag_name == local_name!("img") {
+        let sizes = match (attr_size.width, attr_size.height) {
+            (Some(width), Some(height)) if width > 0.0 && height > 0.0 => IntrinsicSizes {
+                width: Some(width),
+                height: Some(height),
+                ratio: Some(width / height),
+            },
+            _ => IntrinsicSizes::default(),
+        };
+        return (sizes, taffy::Size::ZERO);
+    }
+    if *tag_name == local_name!("svg") {
         return (IntrinsicSizes::default(), taffy::Size::ZERO);
     }
     if *tag_name == local_name!("canvas") {
@@ -423,7 +437,7 @@ impl LayoutPassState<'_> {
                     // `synthesize_presentational_hints_for_legacy_attributes`, so they
                     // are already part of the style. They are only read here for the
                     // elements whose attributes determine their *intrinsic* size
-                    // (canvas, and custom widgets on canvas tags).
+                    // (canvas, custom widgets on canvas tags, and an image not yet loaded).
                     let attr_size = taffy::Size {
                         width: element_data
                             .attr(local_name!("width"))

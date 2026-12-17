@@ -1754,6 +1754,7 @@ impl BaseDocument {
         self.image_cache.insert(url.to_string(), image.clone());
 
         // Apply to all waiting nodes
+        let mut resized = false;
         for (node_id, image_type) in waiting_nodes {
             let Some(node) = self.get_node_mut(node_id) else {
                 continue;
@@ -1766,6 +1767,7 @@ impl BaseDocument {
                     if element.custom_widget_data().is_some() {
                         continue;
                     }
+                    resized |= arrival_resizes(element, &image);
                     element.special_data = SpecialElementData::Image(Box::new(image.clone()));
 
                     // Clear layout cache
@@ -1788,6 +1790,23 @@ impl BaseDocument {
                 }
             }
         }
+
+        // A box beside a float keeps its layout around the float as it was laid out, cached
+        // under inputs that do not name the float. An image arriving at a size other than the
+        // one it was laid out at may move or resize a float, so every cached layout is dropped.
+        if resized && self.has_float() {
+            for (_, node) in self.nodes.iter_mut() {
+                node.clear_layout_cache();
+            }
+        }
+    }
+
+    /// Whether any element of the document is floated.
+    fn has_float(&self) -> bool {
+        self.nodes.iter().any(|(_, node)| {
+            node.primary_styles()
+                .is_some_and(|style| style.clone_float().is_floating())
+        })
     }
 
     /// Snapshot the node's pre-mutation state (element state and attributes) ahead of
@@ -4331,5 +4350,25 @@ mod change_tracking_tests {
         doc.clear_changes();
         doc.clear_focus();
         assert!(doc.has_changes());
+    }
+}
+
+/// Whether `image` arriving for `element` changes the size it was laid out at: its `width` and
+/// `height` attributes, both or neither, until then.
+fn arrival_resizes(element: &ElementData, image: &ImageData) -> bool {
+    let attr = |name| {
+        let value = element
+            .attr(name)
+            .and_then(|value| value.parse::<f32>().ok());
+        value.filter(|value| *value > 0.0)
+    };
+    let before = attr(local_name!("width")).zip(attr(local_name!("height")));
+    match image {
+        ImageData::Raster(raster) => before != Some((raster.width as f32, raster.height as f32)),
+        #[cfg(feature = "svg")]
+        ImageData::Svg(svg) => {
+            before.is_none() || before != svg.intrinsic_width().zip(svg.intrinsic_height())
+        }
+        ImageData::None => false,
     }
 }
