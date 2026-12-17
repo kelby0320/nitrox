@@ -676,7 +676,9 @@ target refused as in use, the stick refused as holding the running system (Phase
 asking before it writes — a `no` that writes nothing, then a `yes`; its questions for the new
 machine's first account answered (Part G.2); and the milestones a destructive operation records.
 It also aims the installer at the pristine root, a RAM disk, named correctly, and asserts nothing
-was installed to it.
+was installed to it. **That boot's machine has 384 MiB**, not the gates' 256: the firmware loads
+the live root, the ESP to install and the pristine root before the kernel runs, and since the
+browser joined both roots they no longer fit in 256 (`INSTALLER_MIB`).
 
 **Then it carves the root partition off the written disk and checks it on the host**, which is where
 H.2's claims live — a boot proves the filesystem works and says nothing about its size, and H.1's

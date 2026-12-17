@@ -53,9 +53,23 @@ pub(crate) fn preflight_accel(accel: Accel) -> R<()> {
     Ok(())
 }
 
+/// The memory every gate's machine has, but one boot's that says why it needs more.
+pub(crate) const MACHINE_MIB: u64 = 256;
+
 /// QEMU's machine, CPU, memory and firmware, and the screen: `Some(size)` for a mode of that size,
 /// `None` for QEMU's default (`test-qemu` and `test-interactive`, so CI boots two sizes).
 pub(crate) fn qemu_base_args(qemu: &mut Command, ovmf: &Firmware, accel: Accel, screen: Option<DisplaySize>) -> R<()> {
+    qemu_machine_args(qemu, ovmf, accel, screen, MACHINE_MIB)
+}
+
+/// [`qemu_base_args`] with `memory_mib` of memory in place of [`MACHINE_MIB`].
+pub(crate) fn qemu_machine_args(
+    qemu: &mut Command,
+    ovmf: &Firmware,
+    accel: Accel,
+    screen: Option<DisplaySize>,
+    memory_mib: u64,
+) -> R<()> {
     if let Some(size) = screen {
         qemu.arg("-vga").arg("none").arg("-device").arg(format!("VGA,xres={},yres={}", size.w, size.h));
     }
@@ -65,7 +79,7 @@ pub(crate) fn qemu_base_args(qemu: &mut Command, ovmf: &Firmware, accel: Accel, 
         // XSAVE/AVX state. Splicing `+xsave,+avx` onto `qemu64` *hangs* TCG at the `CR4.OSXSAVE`
         // enable. KVM (`-cpu host`) proves the real hardware path.
         .arg("-m")
-        .arg("256M");
+        .arg(format!("{memory_mib}M"));
     match accel {
         Accel::Tcg => {
             qemu.arg("-cpu").arg("max");
