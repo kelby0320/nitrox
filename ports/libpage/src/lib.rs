@@ -6,6 +6,8 @@ mod faces;
 mod local;
 mod paint;
 mod render;
+#[cfg(feature = "scripts")]
+mod scripts;
 
 pub use blitz_dom;
 pub use blitz_html;
@@ -14,8 +16,14 @@ pub use faces::{fonts, level};
 pub use fearless_simd::Level;
 pub use local::{Files, kind, local};
 pub use paint::{Painter, extent};
-pub use render::{HEIGHT, Page, Picture, WIDTH, render};
+pub use render::{HEIGHT, Input, Page, Picture, TIMERS_MAX, TIMERS_WITHIN, WIDTH, render};
+#[cfg(feature = "scripts")]
+pub use scripts::{FilesFetcher, LIMIT, click, in_turn, scripted, typed};
+#[cfg(feature = "scripts")]
+pub use {blitz_vibey_script, keyboard_types};
 
+#[cfg(all(test, feature = "scripts"))]
+mod scripted_tests;
 #[cfg(test)]
 mod tests;
 

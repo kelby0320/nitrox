@@ -24,9 +24,10 @@ vello_cpu = "=0.5.0"
 # (`third_party/blitz-vibey-script/PATCHES.md`): `nxweb` runs pages' scripts, and `blitz-render`
 # on the host renders a scripted page as `nxweb` shows it.
 blitz-vibey-script = { path = "../../third_party/blitz-vibey-script", optional = true }
+keyboard-types = { version = "=0.8.3", optional = true }
 
 [features]
-scripts = ["dep:blitz-vibey-script"]
+scripts = ["dep:blitz-vibey-script", "dep:keyboard-types"]
 
 [dev-dependencies]
 png = "=0.18.1"

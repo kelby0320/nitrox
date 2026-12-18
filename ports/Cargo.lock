@@ -1618,6 +1618,7 @@ dependencies = [
  "blitz-vibey-script",
  "data-url",
  "fearless_simd",
+ "keyboard-types",
  "parley",
  "peniko",
  "percent-encoding",
