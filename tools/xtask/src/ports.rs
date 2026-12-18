@@ -69,7 +69,7 @@ pub(crate) fn cmd_shipped() -> R<()> {
 pub(crate) const SMALL: [&str; 2] = ["fetch", "nxweb"];
 
 /// **The test ports built at `release-small`**, by `cargo xtask ports` alone, as no release image
-/// ships them: `blitz-render`, Blitz, is 10 MB there, of the 16 MiB a spawn takes.
+/// ships them: `blitz-render`, Blitz, is 8.5 MB there, of the 16 MiB a spawn takes.
 pub(crate) const SMALL_TEST: [&str; 1] = ["blitz-render"];
 
 /// Where [`SMALL`]'s programs are built.

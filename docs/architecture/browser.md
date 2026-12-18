@@ -4,10 +4,11 @@
 `nxweb` ships in every image, in a package of its own with a launcher entry, *Web Browser*;
 `check-web` holds it against a site the host serves.
 
-`nxweb` is a port: a `std` program in `ports/nxweb`, built at `release-small` (10.8 MB) beside
-`fetch`. It is a `libui` window around a Blitz document ([`toolchain.md`](toolchain.md) § *Blitz*),
-with our network, input, clipboard and navigation. What a person can do with it is its manual
-page's, `docs/manual/1/nxweb.md`; this is how it is made.
+`nxweb` is a port: a `std` program in `ports/nxweb`, built at `release-small` (15,974,256 bytes,
+803 KB under the 16 MiB a spawn takes) beside `fetch`. It is a `libui` window around a Blitz
+document ([`toolchain.md`](toolchain.md) § *Blitz*), with our network, input, clipboard and
+navigation. What a person can do with it is its manual page's, `docs/manual/1/nxweb.md`; this is
+how it is made.
 
 ## Its parts
 
@@ -104,19 +105,28 @@ render of it in `check-web` are painted by the same `Painter`.
 
 A page's scripts run in Blitz's script layer, `blitz-vibey-script`, on Boa, an interpreter, each
 vendored with changes of ours (`third_party/*/PATCHES.md`). The toolbar's `JS` switch, held down
-while they run, turns them off for the window and builds the page shown again; `--no-scripts` starts
-with them off.
+while they run, turns them off for the window; `--no-scripts` starts with them off. It builds again,
+from the answer it has and asking nothing again, a page waiting for its scripts, or else the page
+shown, its scroll kept; a navigation under way builds its page as the switch says when it comes.
 
 - **A page waits for its scripts as its navigation.** Its external scripts are fetched after its
   HTML, as its other resources are, and the page before stays shown, the navigation pending, until
   they have come; Stop shows it without those not come, and Back or a link cancels it. Its scripts
   run in order at its first frame. A module's import is fetched while the window waits, no longer
-  than the turn's time limit.
-- **One time limit a turn of the loop**: 2 s (`libpage::LIMIT`), set as the turn begins, which every
-  entry into the page's scripts in it shares: the load, an event, a timer, a job, a `fetch()`'s
-  answer. Past it the script running is stopped, a script error, and nothing more starts until the
-  next turn, which comes at once. Boa reads the deadline every 1,024 calls and loop turns, and
-  `regress` every 4,096 backtracks; a built-in that runs long without calling back is not stopped.
+  than the turn's time limit. A resize reaches a page waiting as it does the page shown.
+- **A module comes from the page's own origin alone**, by `src` or an import, at every hop, as
+  `fetch()` does; another is refused unsent. A browser fetches a module in CORS mode, without the
+  person's cookies and only where the answer allows the page, and its parse errors and exports are
+  the page's to read; `nxweb` does no CORS.
+- **One time limit a turn of the loop**: 2 s (`libpage::LIMIT`), set once the turn has taken what
+  came, a page built among it, which every entry into the page's scripts in it shares: the load, an
+  event, a timer, a job, a `fetch()`'s answer, and a module's import fetched while the window waits.
+  Past it the script running is stopped, a script error, and nothing more starts until the next
+  turn, which comes at once while the scripts have work left. At the load, the scripts not yet run
+  are not run, each a script error, and its `DOMContentLoaded` and `load` listeners do not run; a
+  `once` listener skipped is kept. Boa reads the deadline every 1,024 calls and loop turns, and
+  `regress` every 4,096 backtracks, then tries no later start; a built-in that runs long without
+  calling back is not stopped.
 - **Timers** are the loop's: its wait's deadline takes the next timer's, beside Blitz's own.
 - **`fetch()`** reaches the page's own origin alone, at every hop, on the resource threads with the
   jar; another is refused unsent, as a refused CORS request is, and an answer the cache holds from
@@ -126,7 +136,8 @@ with them off.
   reads one, sets one, replaces or deletes one, nor pushes one out of a full jar.
 - **`localStorage` and `sessionStorage`** are each origin's, held for the window's life as the jar
   is, 5 MiB an area and 16 MiB a window, the origin handed out longest ago let go past it.
-- **An error from another origin's script** reaches the page as `Script error.`; the log keeps it.
+- **An error from another origin's script**, the origin of the URL its answer came from after any
+  redirect, reaches the page as `Script error.`; the log keeps it.
 - **`<noscript>`** is hidden by a user-agent rule of `libpage`'s while scripts run.
 - **The log**: the console's lines and each script error on standard error, as `nxweb: console:`
   and `nxweb: script:`, each cut at 200 characters; script errors on standard output too with
@@ -146,8 +157,8 @@ What the layer lacks, a script a script inserts and `XMLHttpRequest` among them,
   forms and the history.
 - **Scripts, on the host**: the script layer's own suite, with tests of ours of Boa's deadline,
   `fetch()`, cookies and storage; `libpage`'s scripted render; and `nxweb`'s, a scripted page held to
-  the host's render of it, the switch, the wait for scripts, `fetch()`'s origin, cookies, storage,
-  timers and the limit.
+  the host's render of it, the switch, the wait for scripts, `fetch()`'s origin and a module's, an
+  error muted by where its script came from, cookies, storage, timers and the limit.
 - **In a gate**, `check-web` ([`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md)).
 - **Held by no test**: the window's loop itself, which builds for Nitrox alone (its rule for a frame
   is `Browser`'s, which is tested), and the clipboard between two programs.

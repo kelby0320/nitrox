@@ -376,11 +376,11 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
   asks for is a face of its own**, as Blitz never draws a synthesised bold, only a skew: Sans has
   its bold, oblique and bold oblique, Sans Mono the same, and Serif its bold.
 - **`blitz-render` is built at `release-small`**, 8.5 MB, in `ports::SMALL_TEST`: by `cargo xtask
-  ports` alone, never by a release build. `nxweb`, 10.8 MB, is in `ports::SMALL` beside `fetch`, so in
-  every image. `blitz-render --size WxH --scroll Y` renders a page file at a size and scroll, its
-  resources read beside it, as `check-web` asks of the host; with `--scripts` its scripts run, its
-  timers on virtual time, then each `--click X,Y` and `--type TEXT` in order, and `--where SELECTOR`
-  says an element's box.
+  ports` alone, never by a release build. `nxweb`, 16.0 MB, 803 KB under the 16 MiB a spawn takes,
+  is in `ports::SMALL` beside `fetch`, so in every image. `blitz-render --size WxH --scroll Y`
+  renders a page file at a size and scroll, its resources read beside it, as `check-web` asks of the
+  host; with `--scripts` its scripts run, its timers on virtual time, then each `--click X,Y` and
+  `--type TEXT` in order, and `--where SELECTOR` says an element's box.
 - **What it links is in `ports::CRATES`**, 312 crates with the other ports'. 14 are MPL-2.0,
   accepted by name (`licences::MPL_CRATES`), each with a `SOURCE` note beside its licence;
   `cargo xtask licences` copies the others' texts from Cargo's registry, each version's under its

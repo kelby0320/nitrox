@@ -2521,9 +2521,10 @@ scripts in `nxweb` through `blitz-vibey-script` on Boa, vendored with changes of
   `location.href` goes nowhere; the layer's `history` is in memory, its `pushState` changing
   `location` alone, never the address shown or the window's history, and no `popstate` comes.
   Trigger: a page whose links are a script's.
-- **Another origin's answer a server allows — `TODO(cors)`.** A script's `fetch()` reaches its
-  page's origin alone, every hop, with no CORS: a site that allows another to read it is refused
-  as one that does not. Trigger: a page whose script reads a server that allows it.
+- **Another origin's answer a server allows — `TODO(cors)`.** A script's `fetch()`, and a module,
+  by `src` or an import, reach the page's origin alone, every hop, with no CORS: a site that allows
+  another to read it is refused as one that does not, a library's module on a CDN among them.
+  Trigger: a page whose script reads a server that allows it, or runs a module from one.
 - **A module's imports fetched ahead — `TODO(imports-ahead)`.** The layer's module loader asks
   for an import as it runs, synchronously, so `nxweb` fetches it while the window waits, no longer
   than the turn's time limit. Trigger: a page of modules measured slow to open.

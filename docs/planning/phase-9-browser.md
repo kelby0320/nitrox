@@ -1734,7 +1734,7 @@ step. Where it departs:
   window, so `nxweb` said the page before the window, which the gate reads in order.
 - **Found on the way**: the layer's due timers were reordered by a `swap_remove`, and a flag a
   stopped script left set made every `DOMRect` after read 0; each fixed in our copy, with a test.
-- **`nxweb` is 15,966,064 bytes**, 811 KB under the 16 MiB a spawn takes, and the ports link 312
+- **`nxweb` is 15,974,256 bytes**, 803 KB under the 16 MiB a spawn takes, and the ports link 312
   crates.
 - **The live roots are 62 MiB for the release and 82 MiB for the test image**, under their 64 and
   88, as estimated; `check-copy` and `check-storage` pass at the test root's size.

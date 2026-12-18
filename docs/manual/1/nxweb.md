@@ -10,8 +10,9 @@ nxweb [--simd avx2|sse4.2] [--report] [--no-scripts] [URL]
 ## Description
 
 `nxweb` opens a window showing a web page: its title bar, a toolbar of back, forward and reload,
-the address field and a `JS` switch, and the page, with a scrollbar beside it. It draws pages with Blitz, an HTML and
-CSS engine, on the CPU. With no URL it opens `about:blank`, the address field holding the keyboard.
+the address field and a `JS` switch, and the page, with a scrollbar beside it. It draws pages with
+Blitz, an HTML and CSS engine, on the CPU. With no URL it opens `about:blank`, the address field
+holding the keyboard.
 The desktop's Applications menu calls it *Web Browser*.
 
 ```
@@ -33,14 +34,20 @@ again, and so does reloading it, even where the answer failed. A link to a `#nam
 scrolls to it.
 
 **A page's scripts run** while the toolbar's `JS` switch is held down, as it is when `nxweb` opens.
-A press switches them off for the window, or on again, and shows the page again. A page whose
-scripts it names have not come yet waits for them, the page before still shown; Stop shows it
-without them. A script that runs longer than 2 seconds in one go is stopped, and the page goes on
-without it, so no script holds the window.
+A press switches them off for the window, or on again, and shows the page again without fetching
+it; a page coming is shown as the switch says. A page whose scripts it names have not come yet
+waits for them, the page before still shown; Stop shows it without them.
+
+**A page's scripts have 2 seconds at a time**, shared by everything they run in that time, so no
+script holds the window: past them, the script running is stopped and the rest wait a moment. While
+a page loads, its scripts not yet run when the 2 seconds pass are not run at all, nor what waits
+for its load, so a page whose scripts take longer to load may be shown unfinished.
 
 What a page's scripts may do is narrower than in other browsers:
 - **`fetch()` reaches the page's own site alone**, the same scheme, host and port, its redirects
   too; a site that would let another read it is refused all the same. `GET` and `HEAD` alone.
+- **A module script comes from the page's own site alone**, as `fetch()` does; one from another
+  site, a library on a CDN among them, is not run.
 - **`document.cookie`** reads and sets the window's cookies, but never one marked `HttpOnly`.
 - **`localStorage` and `sessionStorage`** last while the window is open, as its cookies do, 5 MiB
   each for a site and 16 MiB for every site together.

@@ -41307,3 +41307,29 @@ published, then each change of ours a commit with its tests.
   methods and bodies, navigation by script, CORS, a module's imports fetched ahead, and a long
   built-in under the limit.
 - **On the laptop**, the maintainer tried the image from this branch: scripts work.
+
+**After review** (#520's: three findings blocking, twelve worth fixing, ten optional; each
+reproduced first, the two the review left unverified probed):
+- **A script is known by the URL its answer came from**: a page's own URL that redirected to another
+  site's script had that site's errors told to the page whole.
+- **A module comes from the page's own origin alone, at every hop**, as `fetch()` does, the
+  maintainer's call: one of another origin, fetched with the person's cookies, told its parse error
+  to the page, an `HttpOnly` session's words among them, and its exports are the page's to read. A
+  browser fetches a module in CORS mode; `TODO(cors)` now names modules.
+- **The turn's deadline is one, the browser's**, which a module's import is fetched against: an
+  import a click ran on a page idle past 2 s was refused unsent. It begins once the turn has built
+  what came: run under load for the review's flaky test, a page's build took its first turn, and
+  its scripts were not run.
+- **A module's import ends at the turn's deadline**: `libhttps` takes a deadline for a whole
+  request, as a server answering in 6 s held the window 6 s. **`regress` tries no later start once
+  it has given up**, where `/a+$/` held its thread seconds past the deadline.
+- **The switch builds again from the answer it has**, asking nothing again: a page waiting for its
+  scripts, which ran them with the switch off, or the page shown; a navigation under way goes on.
+  **A resize reaches a page waiting.**
+- **A `fetch()` answer of a status no `Response` holds rejects**, and one a stop cut short settles
+  at the next poll; **a `once` listener a deadline skips is kept**; **a turn wakes the loop at once
+  only when its scripts ran out of time**, not whenever it ran long.
+- **The load's scripts not run past its limit**, as the plan has it, are now what the manual and
+  `browser.md` say, the maintainer's call.
+- **Tests for what the review found unheld**, and two older tests made deterministic, one load-bound
+  since a page builds its scripts' context. `nxweb` is 15,974,256 bytes.
