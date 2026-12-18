@@ -14,6 +14,12 @@ const MAC: &str = "52:54:00:4e:58:03";
 const INDEX: &str = "https://https.nitrox.test:47447/index.html";
 const SECOND: &str = "https://https.nitrox.test:47447/second.html";
 const POSTED: &str = "http://https.nitrox.test:47448/posted";
+const SCRIPTED: &str = "https://https.nitrox.test:47447/scripted.html";
+const LOOPING: &str = "https://https.nitrox.test:47447/looping.html";
+const AWAITING: &str = "https://https.nitrox.test:47447/awaiting.html";
+const TODO: &str = "https://https.nitrox.test:47447/todo/index.html";
+/// What `nxweb` says of a script its time limit stopped.
+const STOPPED: &str = "ran past its time limit";
 /// How far three detents of the wheel scroll a page: Blitz's three lines of 20 pixels each.
 const WHEELED: f64 = 180.0;
 const WORD: &str = "nitrox";
@@ -24,6 +30,7 @@ struct Window {
     back: (i32, i32),
     forward: (i32, i32),
     address: (i32, i32),
+    scripts: (i32, i32),
 }
 
 /// `cargo xtask check-web`: the test image, one NIC of [`MAC`], the gate's DNS server, the site over
@@ -79,6 +86,41 @@ pub(crate) fn cmd_check_web(accel: Accel) -> R<()> {
         Ok(())
     };
 
+    // A page whose scripts run draws again as their answers and timers come: the picture held is
+    // the first of the guest's that is the host's, or the last before none came for `QUIET`; and
+    // then the screen.
+    let scripted = |what: &str,
+                    file: &str,
+                    more: &[&str],
+                    first: Option<Rendered>,
+                    session: &mut Session,
+                    qmp: &mut Qmp| {
+        let shot = work.join(format!("{}.ppm", what.replace(' ', "-")));
+        let mut flags = vec!["--size".into(), format!("{width}x{height}"), "--scripts".into()];
+        flags.extend(more.iter().map(|f| f.to_string()));
+        let host = page::render(
+            &blitz,
+            &flags,
+            site.files.join(file).as_os_str(),
+            shot.with_extension("host.ppm").as_os_str(),
+        )?;
+        let mut guest = first;
+        while guest.as_ref() != Some(&host) {
+            match next_picture(session)? {
+                Some(next) => guest = Some(next),
+                None => break,
+            }
+        }
+        let guest = guest.ok_or_else(|| format!("no picture of {what} in {} s", QUIET.as_secs()))?;
+        page::held(&guest, &host, what)?;
+        let left_out = on_screen(qmp, &window, &shot, what)?;
+        println!(
+            "  ok: {what} is the host's render with scripts, {}, on the screen but the frame's corner ({left_out} pixels)",
+            host.pixels
+        );
+        R::Ok(())
+    };
+
     let (index, scroll) = shown(&mut session, INDEX)?;
     // The test image's own windows first: `ui-testclient`'s raise themselves until it passes, and
     // `input-testclient` opens an unseen window over the whole screen at the first press it reads,
@@ -104,6 +146,46 @@ pub(crate) fn cmd_check_web(accel: Accel) -> R<()> {
     let (again, scroll) = shown(&mut session, INDEX)?;
     held("the index again", "index.html", scroll, again, &mut qmp)?;
 
+    click_at(&mut qmp, &mut session, x + site::SCRIPTED.0, y + site::SCRIPTED.1)?;
+    let (built, _) = shown(&mut session, SCRIPTED)?;
+    scripted("the page its scripts build", "scripted.html", &[], Some(built), &mut session, &mut qmp)?;
+    click_at(&mut qmp, &mut session, window.scripts.0, window.scripts.1)?;
+    let (off, scroll) = shown(&mut session, SCRIPTED)?;
+    held("the page its scripts build, scripts off", "scripted.html", scroll, off, &mut qmp)?;
+    click_at(&mut qmp, &mut session, window.scripts.0, window.scripts.1)?;
+    let (on, _) = shown(&mut session, SCRIPTED)?;
+    scripted("the page its scripts build, scripts on again", "scripted.html", &[], Some(on), &mut session, &mut qmp)?;
+    click_at(&mut qmp, &mut session, window.back.0, window.back.1)?;
+    shown(&mut session, INDEX)?;
+
+    for (link, url, file, what) in [
+        (site::LOOPING, LOOPING, "looping.html", "the page whose script never ends"),
+        (site::AWAITING, AWAITING, "awaiting.html", "the page whose module never ends"),
+    ] {
+        let before = session.transcript().matches(STOPPED).count();
+        click_at(&mut qmp, &mut session, x + link.0, y + link.1)?;
+        let (first, _) = shown(&mut session, url)?;
+        said_times(&session, STOPPED, before + 1)?;
+        scripted(what, file, &[], Some(first), &mut session, &mut qmp)?;
+        click_at(&mut qmp, &mut session, window.back.0, window.back.1)?;
+        shown(&mut session, INDEX)?;
+        println!("  ok: {what} was stopped at its time limit, and the window answers");
+    }
+
+    click_at(&mut qmp, &mut session, x + site::TODO.0, y + site::TODO.1)?;
+    let (todo, _) = shown(&mut session, TODO)?;
+    scripted("Preact's TodoMVC", "todo/index.html", &[], Some(todo), &mut session, &mut qmp)?;
+    let flags = ["--size".into(), format!("{width}x{height}"), "--scripts".into()];
+    let [fx, fy, fw, fh] = page::found(&blitz, &flags, ".new-todo", site.files.join("todo/index.html").as_os_str())?;
+    let (fx, fy) = ((fx + fw / 2.0) as i32, (fy + fh / 2.0) as i32);
+    click_at(&mut qmp, &mut session, x + fx, y + fy)?;
+    type_answer(&mut qmp, WORD)?;
+    let (click, text) = (format!("{fx},{fy}"), format!("{WORD}\\n"));
+    let input = ["--click", click.as_str(), "--type", text.as_str()];
+    scripted("Preact's TodoMVC, a todo typed and listed", "todo/index.html", &input, None, &mut session, &mut qmp)?;
+    click_at(&mut qmp, &mut session, window.back.0, window.back.1)?;
+    shown(&mut session, INDEX)?;
+
     click_at(&mut qmp, &mut session, x + site::EMPTY.0, y + site::EMPTY.1)?;
     press(&mut qmp, "end")?;
     let (_, end) = picture_at(&mut session, |scroll| scroll > 0.0)?;
@@ -125,6 +207,30 @@ pub(crate) fn cmd_check_web(accel: Accel) -> R<()> {
     session.expect("boot-probe: nxweb: the gate's site browsed, and its window closed by Ctrl+W ok")?;
     expect_probe_pass(&session)?;
     println!("\nxtask: check-web passed");
+    Ok(())
+}
+
+/// How long a scripted page may go without drawing again before its last picture is the one held:
+/// a page a time limit stops takes about this under TCG.
+const QUIET: Duration = Duration::from_secs(30);
+
+/// The next picture `nxweb` says it drew, or `None` if none comes within [`QUIET`].
+fn next_picture(session: &mut Session) -> R<Option<Rendered>> {
+    if !session.expect_within("boot-probe: nxweb: pixels ", QUIET)? {
+        return Ok(None);
+    }
+    Ok(Some(picture_read(session)?.0))
+}
+
+/// Wait until `nxweb` has said `what`, relayed, at least `times` times in the transcript.
+fn said_times(session: &Session, what: &str, times: usize) -> R<()> {
+    let until = std::time::Instant::now() + Duration::from_secs(120);
+    while session.transcript().matches(what).count() < times {
+        if std::time::Instant::now() > until {
+            return Err(format!("{what:?} not said {times} times in two minutes").into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     Ok(())
 }
 
@@ -152,9 +258,9 @@ fn window(line: &str) -> R<Window> {
     let (at, size) = parts.next().and_then(|p| p.trim().split_once(' ')).ok_or_else(unread)?;
     let ((x, y), (w, h)) = (point(at).ok_or_else(unread)?, size.split_once('x').ok_or_else(unread)?);
     let mut named = |name: &str| parts.next().and_then(|p| p.strip_prefix(name)).and_then(point).ok_or_else(unread);
-    let (back, forward, _reload, address) =
-        (named("back at ")?, named("forward at ")?, named("reload at ")?, named("address at ")?);
-    Ok(Window { page: (x, y, w.parse()?, h.parse()?), back, forward, address })
+    let (back, forward, _reload, address, scripts) =
+        (named("back at ")?, named("forward at ")?, named("reload at ")?, named("address at ")?, named("scripts at ")?);
+    Ok(Window { page: (x, y, w.parse()?, h.parse()?), back, forward, address, scripts })
 }
 
 /// The page `url`, shown and settled: its picture and scroll.
@@ -166,6 +272,11 @@ fn shown(session: &mut Session, url: &str) -> R<(Rendered, f64)> {
 /// The next picture `nxweb` says it drew.
 fn picture(session: &mut Session) -> R<(Rendered, f64)> {
     session.expect("boot-probe: nxweb: pixels ")?;
+    picture_read(session)
+}
+
+/// The picture whose `pixels ` the session has just read.
+fn picture_read(session: &mut Session) -> R<(Rendered, f64)> {
     let line = session.rest_of_line()?;
     let (pixels, scroll) = line.trim().split_once("; scroll ").ok_or_else(|| format!("no scroll in {line:?}"))?;
     session.expect("boot-probe: nxweb: bands ")?;
@@ -232,6 +343,17 @@ fn posted_once(posts: &site::Posts) -> R<()> {
     }
     if !cookies.contains(&"gate=1") || !cookies.contains(&"hop=1") || cookie.contains("held") {
         return Err(format!("the form's POST did not carry gate and hop without held: {cookie:?}").into());
+    }
+    // What the scripted page's script read and did, in cookies of its own: it read no `HttpOnly`
+    // cookie, and its `fetch()`es of another origin, one asked and one a redirect led to, were
+    // refused, this server hearing nothing but the form.
+    for script in ["saw=ok", "other=refused", "away=refused"] {
+        if !cookies.contains(&script) {
+            return Err(format!("the form's POST did not carry {script}: {cookie:?}").into());
+        }
+    }
+    if let Some(other) = heard.iter().find(|h| h.method != "POST") {
+        return Err(format!("the form's server heard a script's request: {other:?}").into());
     }
     println!("  ok: the form posted `word={WORD}` once, with {cookie:?}");
     Ok(())

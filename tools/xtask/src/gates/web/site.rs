@@ -1,7 +1,8 @@
-//! **`check-web`'s site**: an index with a stylesheet, a PNG, a JPEG, a link and a form; a redirect
-//! setting a cookie; and a second page, taller than the window. Each file is written twice: its body,
-//! which the host renders, and the whole response `openssl s_server -HTTP` serves, headers ours. The
-//! form posts over plain HTTP to a server of xtask's, which keeps what it heard.
+//! **`check-web`'s site**: an index with a stylesheet, a PNG, a JPEG, links and a form; a redirect
+//! setting a cookie; a second page, taller than the window; a page its scripts build, a script and a
+//! module that never end, and Preact's TodoMVC. Each file is written twice: its body, which the host
+//! renders, and the whole response `openssl s_server -HTTP` serves, headers ours. The form posts over
+//! plain HTTP to a server of xtask's, which keeps what it heard.
 
 use crate::*;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,6 +21,11 @@ pub(crate) const POST_PORT: u16 = 47_448;
 /// page scrolls.
 pub(crate) const LINK: (i32, i32) = (40, 152);
 pub(crate) const FIELD: (i32, i32) = (140, 910);
+/// Where the links to the scripted pages are in the index, each one's centre.
+pub(crate) const SCRIPTED: (i32, i32) = (40, 202);
+pub(crate) const LOOPING: (i32, i32) = (40, 242);
+pub(crate) const AWAITING: (i32, i32) = (40, 282);
+pub(crate) const TODO: (i32, i32) = (40, 322);
 /// A spot of each page with nothing on it that takes a click.
 pub(crate) const EMPTY: (i32, i32) = (700, 320);
 
@@ -29,7 +35,11 @@ const INDEX: &str = r#"<!DOCTYPE html>
 <p>Served from the host over HTTPS, under the test authority's certificate.</p>
 <div class="band"></div>
 <img class="png" src="dot.png" alt=""><img class="jpeg" src="photo.jpg" alt="">
-<a class="next" href="next">The second page</a></div>
+<a class="next" href="next">The second page</a>
+<a class="scripted" href="scripted.html">A page its scripts build</a>
+<a class="looping" href="looping.html">A script that never ends</a>
+<a class="awaiting" href="awaiting.html">A module that never ends</a>
+<a class="todo" href="todo/index.html">Preact's TodoMVC</a></div>
 <form method="post" action="http://https.nitrox.test:47448/posted"><input class="word" name="word"></form>
 </body></html>
 "#;
@@ -48,12 +58,58 @@ h1 { font-family: serif; font-size: 28px; margin: 0 0 8px }
 .png { position: absolute; left: 420px; top: 40px }
 .jpeg { position: absolute; left: 500px; top: 40px }
 .next { position: absolute; left: 20px; top: 140px; font-size: 20px }
+.scripted, .looping, .awaiting, .todo { position: absolute; left: 20px; font-size: 20px }
+.scripted { top: 190px } .looping { top: 230px } .awaiting { top: 270px } .todo { top: 310px }
 .top { height: 880px }
 form { margin: 0 }
 .word { display: block; margin: 0 0 0 4px; width: 240px; height: 28px }
 .big { display: block; width: 320px; height: 200px; margin: 16px 0 }
 .tall { height: 2400px; background: linear-gradient(#e0e8f0, #304050) }
 ";
+
+/// A page its scripts build: an inline script, `scripted.js` beside it, a `fetch()`, storage and a
+/// timer, each in an element of its own, so the order their answers come in draws nothing.
+const SCRIPTED_PAGE: &str = r#"<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>A page its scripts build</title><link rel="stylesheet" href="style.css"></head>
+<body><h1>A page its scripts build</h1><div class="band"></div>
+<noscript><p>Scripts are off.</p></noscript>
+<ul id="built"></ul><p id="stored"></p><p id="fetched"></p><p id="later"></p>
+<script>document.getElementById('built').innerHTML = '<li>Built by an inline script</li>';</script>
+<script src="scripted.js"></script>
+</body></html>
+"#;
+
+/// The script `scripted.html` names. Its cookies say what it read and what its `fetch()`es of
+/// another origin did, which the form's `POST` carries back; none is drawn.
+const SCRIPTED_JS: &str = r#"const line = (id, text) => { document.getElementById(id).textContent = text; };
+const item = document.createElement('li');
+item.textContent = 'Built by scripted.js';
+document.getElementById('built').append(item);
+localStorage.setItem('kept', 'A stored value, read back');
+line('stored', localStorage.getItem('kept'));
+fetch('data.txt').then((r) => r.text()).then((t) => line('fetched', t.trim()));
+setTimeout(() => line('later', 'A timer, 200 ms later'), 200);
+const read = document.cookie;
+document.cookie = 'saw=' + (read.includes('gate=1') && !read.includes('secret') ? 'ok' : 'wrong') + '; Path=/';
+const said = (name) => [() => { document.cookie = name + '=answered; Path=/'; }, () => { document.cookie = name + '=refused; Path=/'; }];
+fetch('http://https.nitrox.test:47448/stolen').then(...said('other'));
+fetch('away').then(...said('away'));
+"#;
+
+/// A page whose script builds a line, then never ends; and one whose module does so before a
+/// top-level `await`.
+const LOOPING_PAGE: &str = r#"<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>A script that never ends</title><link rel="stylesheet" href="style.css"></head>
+<body><h1>A script that never ends</h1><div class="band"></div><p id="first"></p>
+<script>document.getElementById('first').textContent = 'Its line, before the loop'; while (true) {}</script>
+</body></html>
+"#;
+const AWAITING_PAGE: &str = r#"<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>A module that never ends</title><link rel="stylesheet" href="style.css"></head>
+<body><h1>A module that never ends</h1><div class="band"></div><p id="first"></p>
+<script type="module">document.getElementById('first').textContent = 'Its line, before the loop'; for (;;) {} await 0;</script>
+</body></html>
+"#;
 
 /// The JPEG, made once by ImageMagick, as xtask encodes none: an input, from which the host computes
 /// what is expected as the guest does.
@@ -105,7 +161,44 @@ pub(crate) fn write(dir: &Path) -> R<Site> {
         (String::from("Set-Cookie"), String::from("hop=1; Path=/")),
     ];
     fs::write(www.join("next"), response("302 Found", &redirect, b""))?;
+    let secret = vec![
+        (String::from("Content-Type"), String::from("text/html; charset=utf-8")),
+        (String::from("Set-Cookie"), String::from("secret=1; Path=/; HttpOnly")),
+    ];
+    let scripted: [(&str, &[u8], Vec<u8>); 5] = [
+        ("scripted.html", SCRIPTED_PAGE.as_bytes(), response("200 OK", &secret, SCRIPTED_PAGE.as_bytes())),
+        ("scripted.js", SCRIPTED_JS.as_bytes(), response("200 OK", &typed("text/javascript"), SCRIPTED_JS.as_bytes())),
+        ("data.txt", b"Answered by fetch()\n", response("200 OK", &typed("text/plain"), b"Answered by fetch()\n")),
+        ("looping.html", LOOPING_PAGE.as_bytes(), response("200 OK", &typed("text/html"), LOOPING_PAGE.as_bytes())),
+        ("awaiting.html", AWAITING_PAGE.as_bytes(), response("200 OK", &typed("text/html"), AWAITING_PAGE.as_bytes())),
+    ];
+    for (name, body, whole) in scripted {
+        fs::write(files.join(name), body)?;
+        fs::write(www.join(name), whole)?;
+    }
+    let away = [(String::from("Location"), String::from("http://https.nitrox.test:47448/taken"))];
+    fs::write(www.join("away"), response("302 Found", &away, b""))?;
+    todo(&files, &www)?;
     Ok(Site { files, www })
+}
+
+/// Preact's TodoMVC, as Blitz's script layer vendors it: its page and Preact's two builds.
+fn todo(files: &Path, www: &Path) -> R<()> {
+    let example = repo_root().join("third_party/blitz-vibey-script/examples/preact");
+    for (name, kind) in [
+        ("index.html", "text/html; charset=utf-8"),
+        ("vendor/preact.min.js", "text/javascript"),
+        ("vendor/hooks.umd.js", "text/javascript"),
+    ] {
+        let body = fs::read(example.join(name))?;
+        for dir in [files, www] {
+            fs::create_dir_all(dir.join("todo/vendor"))?;
+        }
+        fs::write(files.join("todo").join(name), &body)?;
+        let typed = [(String::from("Content-Type"), kind.to_string())];
+        fs::write(www.join("todo").join(name), response("200 OK", &typed, &body))?;
+    }
+    Ok(())
 }
 
 /// A whole HTTP/1.0 response, which the connection's close ends.
@@ -196,7 +289,8 @@ impl Drop for Posts {
     }
 }
 
-/// Take the form's `POST`s over HTTP, each answered with a page saying what came.
+/// Take every request over HTTP, the form's `POST` and any a script should never have sent, each
+/// answered with a page saying what came.
 pub(crate) fn take_posts() -> R<Posts> {
     let listener = TcpListener::bind(("127.0.0.1", POST_PORT))
         .map_err(|e| format!("check-web's form server cannot take 127.0.0.1:{POST_PORT}: {e}"))?;

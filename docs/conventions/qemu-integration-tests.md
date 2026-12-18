@@ -455,7 +455,7 @@ each time.
 | `check-shutdown` | `images` | 76 | `with power shutdown`'s sequence, the root left clean on the host, and the clock set and kept across a reboot. |
 | `test-qemu` | `harness` | 125 / 33 | The self-test boot adjudicated whole by `isa-debug-exit`; USB enumeration and hot-plug, a disk written past 2 TiB, the I/O counters, AHCI claimed over MSI; two NICs, an e1000e over MSI and an e1000 over INTx, each answered by QEMU's network through its interrupt, and its link taken down and brought back over QMP; `fetch` over HTTPS from three `openssl s_server`s on the host (ports 47443 to 47445), TLS 1.3 and 1.2, refused by name and by issuer, from a session's namespace too, the page's hash held to the served file's; its `--help`, `-o` with its length said, `-qO` with no scheme, and `--timeout` against a fourth port that never answers (47446) and an address no host holds; a page Blitz paints, its pixels the host's render of it. Each port must be free on the host. |
 | `check-terminal` | `harness` | 54 | The compositor-to-shell round trip — a click, keys to `nxsh`, the answer rendered — a script asking and displaying in the window, its first error and its stage's sibling there, `OSC 7` back to `nxterm`, the PS/2 locks and lights read from QEMU's trace, and a port's window run from the shell. |
-| `check-web` | `harness` | 34 | A port's browser on the desktop: a site over HTTPS with the test authority, a gzipped stylesheet, a PNG and a JPEG decoded, a redirect, cookies, the wheel and End scrolling, a form posted once, back and forward, each page the host's render on the screen. Ports 47447 and 47448 must be free. |
+| `check-web` | `harness` | 34 | A port's browser on the desktop: a site over HTTPS with the test authority, a gzipped stylesheet, a PNG and a JPEG decoded, a redirect, cookies, the wheel and End scrolling, a form posted once, back and forward, each page the host's render on the screen; pages' scripts, built content, `fetch()` held to its origin, cookies without `HttpOnly`, storage, a timer, the `JS` switch, a script and a module stopped at the time limit, and Preact's TodoMVC with a todo typed. Ports 47447 and 47448 must be free. |
 | `check-fbcon` | `harness` | 35 | A machine with no serial port: the boot and a panic read off the screen with the kernel's own glyphs. |
 | `test-interactive` | `release` | 120 / 32 | The release image's serial login and shell, its 72 steps through the real `login()` and `tty` layer, a Ctrl-C at `nitrox login:` among them. |
 | `check-login` | `release` | 61 | The graphical greeter on PS/2, then the desktop driven step by step: menus, windows, the overview, Files, the editor, the clipboard, dialogs, and Files' and the editor's context menus. |
@@ -594,18 +594,31 @@ of the root with `/system/tls` bound as a session binds it, and relays its lines
 as they come; the rest of boot-probe is `test-qemu`'s.
 - **The host serves**, from `tools/build-cache/web/`: the site over HTTPS by `openssl s_server -HTTP`
   on port 47447, with the test authority's leaf for `https.nitrox.test`, each file a whole response,
-  headers xtask's (an index with a gzipped stylesheet, a PNG, a JPEG, a link and a form; a 302 that
-  sets a cookie; a second page taller than the window); the form's `POST` over plain HTTP to a
-  server of xtask's on 47448, which `s_server` cannot take; and the gate's DNS server. The JPEG is
-  `tools/xtask/src/gates/web/photo.jpg`, made once, as xtask encodes none.
+  headers xtask's (an index with a gzipped stylesheet, a PNG, a JPEG, links and a form; a 302 that
+  sets a cookie; a second page taller than the window; a page its scripts build, setting an
+  `HttpOnly` cookie; a script and a module that never end; a 302 to the form's server; and Preact's
+  TodoMVC, from `third_party/blitz-vibey-script/examples/preact`); the form's `POST` over plain HTTP
+  to a server of xtask's on 47448, which `s_server` cannot take; and the gate's DNS server. The
+  JPEG is `tools/xtask/src/gates/web/photo.jpg`, made once, as xtask encodes none.
 - **Each comparison is twice**: `nxweb`'s hash and bands for the page, held to `blitz-render`'s on the
   host at the size and scroll `nxweb` reports, from `assets/fonts`; and the page's rectangle in a
-  screendump, the pointer moved off it first, held to the host's picture pixel for pixel.
+  screendump, the pointer moved off it first, held to the host's picture pixel for pixel. The host's
+  `blitz-render` is built with `--features scripts`; a scripted page is held to its render with
+  `--scripts`, its timers on virtual time: the guest's first picture that is the host's, or its last
+  once none has come for 30 s, as long as a page a time limit stops takes under TCG.
 - **In order**: the index; the link through the redirect to the second page; three detents of the
-  wheel over it (180 pixels); Back to the index; a click on it, End, and a click on the form's field
-  where its fixed place less the reported scroll puts it, a word typed and Enter. The form's server
-  must have heard one `POST` of the word, URL-encoded, with `gate` and `hop` and not `Secure`
-  `held`; Back and Forward show the answer again and post nothing; Ctrl+W ends `nxweb` with 0, and
+  wheel over it (180 pixels); Back to the index. Then the scripted page, its inline and external
+  script, `fetch()`, storage and a 200 ms timer; the toolbar's `JS` switch (`scripts at`) up, the
+  page its `<noscript>` line, and down again; the looping and the awaiting pages, each with what it
+  drew before the loop, `nxweb` saying a script ran past its time limit, and Back answering; and
+  the TodoMVC, a click on `.new-todo` where `blitz-render --where` puts it on the host, a word and
+  Enter, held to the host's render given the same click and keys. Then a click on the index, End,
+  and a click on the form's field where its fixed place less the reported scroll puts it, a word
+  typed and Enter. The form's server must have heard one `POST` of the word, URL-encoded, with
+  `gate` and `hop` and not `Secure` `held`, and with the scripted page's cookies: `saw=ok` (its
+  script read `gate` and not the `HttpOnly` `secret`), `other=refused` and `away=refused` (its
+  `fetch()`es of the form's server, asked and by a redirect, refused); and nothing but `POST`s.
+  Back and Forward show the answer again and post nothing; Ctrl+W ends `nxweb` with 0, and
   boot-probe's verdict passes.
 
 `cargo xtask check-login` is the **graphical login gate**, on the release image as
