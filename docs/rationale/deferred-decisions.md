@@ -2518,8 +2518,9 @@ scripts in `nxweb` through `blitz-vibey-script` on Boa, vendored with changes of
 - **`fetch()`'s other methods and bodies — `TODO(fetch-bodies)`.** `GET` and `HEAD` alone, bodies
   as text. Trigger: a page whose script posts.
 - **Navigation by `location` and the history API — `TODO(script-navigation)`.** Assigning
-  `location.href` goes nowhere, and `history.pushState` is absent. Trigger: a page whose links are
-  a script's.
+  `location.href` goes nowhere; the layer's `history` is in memory, its `pushState` changing
+  `location` alone, never the address shown or the window's history, and no `popstate` comes.
+  Trigger: a page whose links are a script's.
 - **Another origin's answer a server allows — `TODO(cors)`.** A script's `fetch()` reaches its
   page's origin alone, every hop, with no CORS: a site that allows another to read it is refused
   as one that does not. Trigger: a page whose script reads a server that allows it.
