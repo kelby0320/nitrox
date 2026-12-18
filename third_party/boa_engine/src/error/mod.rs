@@ -398,6 +398,26 @@ impl EngineError {
 }
 
 impl JsError {
+    /// Nitrox: the path of the source the innermost bytecode frame this error passed through was
+    /// read from, if that source named one: the script whose code threw it, by which a host
+    /// tells a script of another origin, whose errors it mutes.
+    #[must_use]
+    pub fn script_path(&self) -> Option<&std::path::Path> {
+        let innermost = self
+            .backtrace
+            .as_ref()?
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                ShadowEntry::Bytecode { source_info, .. } => Some(source_info),
+                ShadowEntry::Native { .. } => None,
+            })?;
+        match innermost.map().path() {
+            crate::vm::SourcePath::Path(path) => Some(path),
+            _ => None,
+        }
+    }
+
     /// Creates a new `JsError` from a native error `err`.
     ///
     /// # Examples

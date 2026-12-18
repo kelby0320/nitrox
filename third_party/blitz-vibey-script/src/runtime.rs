@@ -131,6 +131,21 @@ impl ScriptRuntime {
         self.run_jobs(description);
     }
 
+    /// Nitrox: evaluate an external classic script under its URL, which names its frames, so that
+    /// an error thrown in its code is known for another origin's; then drain the microtask queue.
+    /// An error of evaluating a script of another origin is muted for the page.
+    pub fn eval_script(&mut self, code: &str, url: &Url) {
+        let source = Source::from_bytes(code).with_path(std::path::Path::new(url.as_str()));
+        if let Err(error) = self.context.eval(source) {
+            let muted = match &self.ctx.state.borrow().base_url {
+                Some(document) => document.origin() != url.origin(),
+                None => true,
+            };
+            events::report_js_error_from(&self.ctx, &mut self.context, url.as_str(), &error, muted);
+        }
+        self.run_jobs(url.as_str());
+    }
+
     fn eval_internal(&mut self, code: &str, description: &str) {
         if let Err(error) = self.context.eval(Source::from_bytes(code)) {
             report_js_error(&self.ctx, &mut self.context, description, &error);

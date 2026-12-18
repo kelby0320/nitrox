@@ -17,6 +17,22 @@ use crate::state::{DomCtx, Listener};
 /// steps) so that `window.onerror` / `addEventListener("error")` handlers
 /// observe it.
 pub(super) fn report_js_error(ctx: &DomCtx, context: &mut Context, what: &str, error: &JsError) {
+    report_js_error_from(ctx, context, what, error, false);
+}
+
+/// Nitrox: [`report_js_error`], `muted` if the error came of evaluating a script of another
+/// origin, whose parse errors name no frame of it. An error is muted for the page as browsers mute
+/// it, `Script error.` with nothing more, when it came of such a script or was thrown in its
+/// code: an error's message quotes a script's words, so a page could read another site's answer
+/// through it. The embedder's record keeps the whole.
+pub(super) fn report_js_error_from(
+    ctx: &DomCtx,
+    context: &mut Context,
+    what: &str,
+    error: &JsError,
+    muted: bool,
+) {
+    let muted = muted || thrown_in_another_origin(ctx, error);
     #[cfg(feature = "tracing")]
     tracing::error!("Uncaught JS error in {what}: {error}");
     let already_dispatching = {
@@ -27,14 +43,30 @@ pub(super) fn report_js_error(ctx: &DomCtx, context: &mut Context, what: &str, e
     if already_dispatching {
         return;
     }
-    dispatch_error_event(ctx, context, error);
+    dispatch_error_event(ctx, context, error, muted);
     ctx.state.borrow_mut().dispatching_error_event = false;
+}
+
+/// Nitrox: whether `error` was thrown in the code of a script from another origin than the
+/// document's, which it names by the URL it was evaluated under.
+fn thrown_in_another_origin(ctx: &DomCtx, error: &JsError) -> bool {
+    let Some(script) = error
+        .script_path()
+        .and_then(|path| path.to_str())
+        .and_then(|path| url::Url::parse(path).ok())
+    else {
+        return false;
+    };
+    match &ctx.state.borrow().base_url {
+        Some(document) => document.origin() != script.origin(),
+        None => true,
+    }
 }
 
 /// Fire an `ErrorEvent`-shaped `error` event at the window for an uncaught
 /// exception. Exceptions thrown by the handlers themselves are recorded (via
 /// [`report_js_error`]) but do not fire further `error` events.
-fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError) {
+fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError, muted: bool) {
     let listeners: Vec<Listener> = {
         let mut state = ctx.state.borrow_mut();
         match state.window_listeners.get_mut("error") {
@@ -67,6 +99,11 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError) {
         .and_then(|obj| obj.get(js_string!("message"), context).ok())
         .filter(|message| message.is_string())
         .unwrap_or_else(|| js_str(&error.to_string()));
+    // Nitrox: a muted error says nothing of itself.
+    let (message, error_value) = match muted {
+        true => (js_str("Script error."), JsValue::null()),
+        false => (message, error_value),
+    };
     crate::dom::define_value(&event_obj, "message", message.clone(), context);
     crate::dom::define_value(&event_obj, "filename", js_str(""), context);
     crate::dom::define_value(&event_obj, "lineno", JsValue::from(0), context);

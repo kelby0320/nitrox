@@ -193,13 +193,11 @@ impl ScriptDocument {
                 // Inline modules resolve imports against the document base URL
                 let module_url = url.or_else(|| self.base_url.clone());
                 self.runtime.eval_module(&code, module_url.as_ref());
+            } else if let Some(url) = &url {
+                // Nitrox: under its URL, by which its errors are known for another origin's.
+                self.runtime.eval_script(&code, url);
             } else {
-                let description = url
-                    .as_ref()
-                    .map(Url::as_str)
-                    .unwrap_or("<inline script>")
-                    .to_string();
-                self.runtime.eval(&code, &description);
+                self.runtime.eval(&code, "<inline script>");
             }
         }
 
