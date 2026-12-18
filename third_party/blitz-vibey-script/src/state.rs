@@ -98,6 +98,12 @@ pub(crate) struct RuntimeState {
     pub base_url: Option<Url>,
     /// Fetcher backing `fetch()` (shared with `<script src>` and module loading)
     pub fetcher: Option<Rc<RefCell<Box<dyn ScriptFetcher>>>>,
+    /// Nitrox: the answers of `fetch()`es come, waiting for the next poll.
+    pub fetch_answers: crate::fetch::Answers,
+    /// Nitrox: the number the next `fetch()` takes.
+    pub next_fetch: u64,
+    /// Nitrox: the bootstrap's function settling a `fetch()`'s promise, which it hands over once.
+    pub fetch_settle: Option<JsObject>,
 }
 
 /// Maximum number of errors stored in [`RuntimeState::uncaught_errors`] between

@@ -1,6 +1,8 @@
-    // `fetch()`: a minimal Fetch API on top of the synchronous `__blitz_fetch_sync`
-    // native (which goes through the document's ScriptFetcher). Bodies are
+    // `fetch()`: a minimal Fetch API on top of the `__blitz_fetch_start` native
+    // (which goes through the document's ScriptFetcher). Bodies are
     // text-only; `Headers` is a simple case-insensitive map.
+    // Nitrox: asynchronous, each answer settled by `settle` at the document's
+    // next poll, which the native holds and no page can reach.
     if (typeof globalThis.fetch !== "function") {
         class Headers {
             #map = new Map();
@@ -69,6 +71,23 @@
 
         globalThis.Headers = Headers;
         globalThis.Response = Response;
+        const pending = new Map();
+        __blitz_fetch_register((id, status, url, text, headers) => {
+            const waiting = pending.get(id);
+            if (!waiting) return;
+            pending.delete(id);
+            if (status === null) {
+                waiting.reject(new TypeError(text));
+                return;
+            }
+            waiting.resolve(new Response(waiting.method === "HEAD" ? "" : text, {
+                status,
+                statusText: status === 200 ? "OK" : status === 404 ? "Not Found" : "",
+                headers,
+                url,
+            }));
+        });
+        delete globalThis.__blitz_fetch_register;
         globalThis.fetch = function fetch(input, init) {
             return new Promise((resolve, reject) => {
                 let url;
@@ -84,12 +103,7 @@
                     return;
                 }
                 try {
-                    const [status, resolvedUrl, text] = __blitz_fetch_sync(url);
-                    resolve(new Response(method === "HEAD" ? "" : text, {
-                        status,
-                        statusText: status === 200 ? "OK" : status === 404 ? "Not Found" : "",
-                        url: resolvedUrl,
-                    }));
+                    pending.set(__blitz_fetch_start(url, method), { resolve, reject, method });
                 } catch (e) {
                     reject(e);
                 }

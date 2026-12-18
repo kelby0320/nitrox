@@ -35,6 +35,73 @@ impl std::error::Error for FetchError {}
 /// scripts to execute in document order, blocking parsing.
 pub trait ScriptFetcher: 'static {
     fn fetch(&self, url: &Url) -> Result<String, FetchError>;
+
+    /// Nitrox: start `request`, a script's `fetch()`, and answer it through `answer` once it has
+    /// come, from any thread. A redirect must be followed only to `request.origin`, where it
+    /// names one, and another refused as a network error. The default answers at once from
+    /// [`fetch`](Self::fetch).
+    fn fetch_async(&self, request: ScriptRequest, answer: FetchAnswer) {
+        let response = |status, text| ScriptResponse {
+            status,
+            url: request.url.to_string(),
+            headers: Vec::new(),
+            text,
+        };
+        answer.send(match self.fetch(&request.url) {
+            Ok(text) => Ok(response(200, text)),
+            // A missing resource is a 404, as an HTTP server would answer.
+            Err(FetchError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(response(404, String::new()))
+            }
+            Err(error) => Err(error.to_string()),
+        });
+    }
+}
+
+/// Nitrox: a script's `fetch()`, which the layer has held to the document's origin.
+#[derive(Clone, Debug)]
+pub struct ScriptRequest {
+    /// Where to.
+    pub url: Url,
+    /// `GET` or `HEAD`.
+    pub method: String,
+    /// The origin every hop must stay at: the document's, for an `http:` or `https:` request.
+    pub origin: Option<url::Origin>,
+}
+
+/// Nitrox: a `fetch()`'s answer.
+#[derive(Clone, Debug)]
+pub struct ScriptResponse {
+    /// Its status.
+    pub status: u16,
+    /// The URL it came from, after any redirect.
+    pub url: String,
+    /// Its headers.
+    pub headers: Vec<(String, String)>,
+    /// Its body, as text.
+    pub text: String,
+}
+
+/// Answers waiting for a document's next poll: each `fetch()`'s number, and its answer or why
+/// it failed.
+pub(crate) type Answers = std::sync::Arc<
+    std::sync::Mutex<std::collections::VecDeque<(u64, Result<ScriptResponse, String>)>>,
+>;
+
+/// Nitrox: where a `fetch()`'s answer goes, from any thread: onto its document, which settles
+/// it at its next poll. An embedder that waits on its own loop wakes it after sending.
+pub struct FetchAnswer {
+    pub(crate) id: u64,
+    pub(crate) answers: Answers,
+}
+
+impl FetchAnswer {
+    /// The answer, or why the request failed, which the page sees as a network error.
+    pub fn send(self, result: Result<ScriptResponse, String>) {
+        if let Ok(mut answers) = self.answers.lock() {
+            answers.push_back((self.id, result));
+        }
+    }
 }
 
 /// Whether a document at `document_url` may load `url` (via `<script src>`,

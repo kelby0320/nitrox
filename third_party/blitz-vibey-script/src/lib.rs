@@ -40,4 +40,7 @@ mod state;
 mod timers;
 
 pub use document::ScriptDocument;
-pub use fetch::{DefaultScriptFetcher, FetchError, ScriptFetcher, document_may_load};
+pub use fetch::{
+    DefaultScriptFetcher, FetchAnswer, FetchError, ScriptFetcher, ScriptRequest, ScriptResponse,
+    document_may_load,
+};

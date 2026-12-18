@@ -917,6 +917,8 @@ fn fetch_via_script_fetcher() {
     )
     .with_fetcher(MapFetcher);
     doc.execute_scripts();
+    // Nitrox: `fetch()` is asynchronous, its answers settled at the next poll.
+    doc.poll(None);
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(text_of_selector(&doc, "#out"), "42");
     assert_eq!(
@@ -1080,6 +1082,8 @@ fn file_document_can_load_sibling_file_urls() {
         },
     );
     doc.execute_scripts();
+    // Nitrox: `fetch()` is asynchronous, its answers settled at the next poll.
+    doc.poll(None);
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(text_of_selector(&doc, "#classic"), "classic");
     assert_eq!(text_of_selector(&doc, "#module"), "module");

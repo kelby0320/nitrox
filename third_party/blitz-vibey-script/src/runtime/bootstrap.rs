@@ -101,8 +101,10 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
     // Embedder message channel (see `ScriptDocument::take_messages`)
     register_global_fn(context, "__blitz_send_message", 1, window::send_message);
 
-    // Synchronous resource fetch backing the bootstrap's `fetch()`
-    register_global_fn(context, "__blitz_fetch_sync", 1, fetch::fetch_sync);
+    // Nitrox: the asynchronous resource fetch backing the bootstrap's `fetch()`, held to the
+    // document's origin, and the bootstrap's handing over of its settling function.
+    register_global_fn(context, "__blitz_fetch_start", 2, fetch::fetch_start);
+    register_global_fn(context, "__blitz_fetch_register", 1, fetch::fetch_register);
 
     // CSS property support check, used by the style Proxy's `has` trap
     register_global_fn(

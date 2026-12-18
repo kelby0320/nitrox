@@ -298,6 +298,13 @@ impl ScriptDocument {
             .set_deadline(deadline);
     }
 
+    /// Nitrox: how many `fetch()` answers have come and wait for a poll to settle them: an
+    /// embedder whose deadline passed with some waiting polls again.
+    pub fn fetches_waiting(&self) -> usize {
+        let answers = self.runtime.ctx.state.borrow().fetch_answers.clone();
+        answers.lock().map_or(0, |answers| answers.len())
+    }
+
     /// The deadline of the soonest pending JS timer (if any).
     ///
     /// Embedders which drive the document manually (rather than through an
@@ -472,8 +479,10 @@ impl Document for ScriptDocument {
             ran = true;
         }
 
-        // Nitrox: jobs left queued at an earlier deadline run first.
+        // Nitrox: jobs left queued at an earlier deadline run first, then the `fetch()` answers
+        // come since.
         self.runtime.run_jobs("queued jobs");
+        ran |= self.runtime.settle_fetches();
         ran |= self.runtime.run_due_timers();
 
         // Dispatch events queued on the document by scripts (e.g. focus events from
