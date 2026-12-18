@@ -41271,3 +41271,38 @@ first where it could be run):
 - **A script's cookie neither deletes nor pushes out an `HttpOnly` one**, and **storage is held
   to 16 MiB a window**.
 - **A page waiting for its scripts waits as its navigation**, its history entry made when shown.
+
+## 2026-12-17 — Phase 9 Part G built: JavaScript
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part G*, on `phase-9/g-scripts`, in thirty
+commits: the crates as published, then each change of ours a commit with its tests.
+- **The crates**: Blitz's script layer from `ac3527439a63`, Boa's engine and parser and `regress`
+  vendored, ICU's pins moved; `cargo xtask licences` keeps a crate's texts at each version where
+  they differ, as `rand`'s and `rand_core`'s do. The ports link 312 crates.
+- **Boa**: a deadline, read every 1,024 calls and loop turns, which no script catches; a module
+  stopped by a limit ends as one that threw, where it ended the program; a failing promise job lets
+  the others wait; an error knows its script. **`regress`** reads the deadline every 4,096
+  backtracks.
+- **The layer**: one deadline a turn, nothing started past it; timers due together run in the order
+  set, where a `swap_remove` reordered them; `fetch()` asynchronous through a hook, held to the
+  page's origin; `document.cookie` and storage through the embedder; another origin's errors muted;
+  its bootstrap's private constructions by a token, where a flag a stopped script left set made
+  every `DOMRect` after read 0.
+- **`libhttps`** holds a request to an origin at every hop, and its jar learns `HttpOnly` and a
+  script's view. **`libpage`** gains a page whose scripts run, `<noscript>` hidden, a click and keys
+  given as `nxweb` gives them; **`blitz-render`** offers it on the host alone.
+- **`nxweb`**, 15,966,064 bytes of the 16 MiB a spawn takes: scripts on by default behind the `JS`
+  switch, a page waiting for its scripts as its navigation, one deadline a turn of the loop.
+- **`check-web`** holds the page its scripts build, both ways of the switch, a script and a module
+  stopped at the limit, and Preact's TodoMVC with a todo typed and listed, each the host's render by
+  hash and on the screen; and what the script read and was refused, in cookies the form's `POST`
+  carries. Six controls, a boot each.
+- **Found by the gate**: the host's scripted render had no HTML parser, so `innerHTML` built
+  nothing there; `libpage`'s colour floor refused the TodoMVC, 234 colours, and is 64 now, held at
+  its neighbour; and a page could settle before the compositor configured the window, so `nxweb`
+  said the page before the window. Each is fixed, with a test.
+- **The live roots are 62 MiB (release) and 82 MiB (test)**, under their 64 and 88; `check-copy` and
+  `check-storage` pass at the test root's size, the copy of 512 MiB in 26 s under KVM.
+- **Deferred**, each with a trigger: a script a script inserts, `XMLHttpRequest`, `fetch()`'s other
+  methods and bodies, navigation by script, CORS, a module's imports fetched ahead, and a long
+  built-in under the limit.

@@ -333,12 +333,14 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
 `nxweb`, the browser, shows pages with it in a window ([`browser.md`](browser.md)).
 - **`libpage` holds Blitz as the ports configure it**, below both: the faces, the SIMD level, one
   `Painter`, a page rendered whole from files, and `file:` and `data:`. So a page `nxweb` shows and
-  `blitz-render`'s render of it are painted by the same code. **`libhttps` holds `fetch`'s client**,
+  `blitz-render`'s render of it are painted by the same code. Its feature `scripts` gives a page
+  whose scripts run, through Blitz's script layer on Boa, which `nxweb` turns on and `blitz-render`
+  offers for the host's build alone. **`libhttps` holds `fetch`'s client**,
   below `fetch` and `nxweb`: `ureq` on rustls and graviola, the trust, the words for a failure,
   redirects followed there, a body to a limit, and a cookie jar.
 - **Its features**: `blitz-dom` without its defaults, with `svg`, `woff` and `floats`; `blitz-paint`
   with `svg`. System fonts, accessibility and ICU's case mapping are off.
-- **Three crates are vendored, with changes of ours** (`third_party/<crate>/PATCHES.md`):
+- **Seven crates are vendored, with changes of ours** (`third_party/<crate>/PATCHES.md`):
   - **`blitz-dom` 0.3.0-beta.7**, with two. Its tables gain the anonymous rows and cells CSS wraps
     around what a table holds that is not a row or a cell, and their captions: Blitz dropped both,
     so a picture in a box styled `display: table`, as MediaWiki styles every thumbnail, was not
@@ -352,6 +354,17 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
   - **`anyrender_vello_cpu` 0.20.0**, which gains `with_settings`: a renderer whose painters, a
     pattern tile's among them, take `vello_cpu`'s settings, its SIMD level among them. Without it
     `vello_cpu` detects the level itself.
+  - **`blitz-vibey-script`, Blitz's script layer**, unpublished, from the commit Blitz 0.3.0-beta.7
+    was published from, `ac3527439a63`, with Preact's TodoMVC beside it. A member of the ports'
+    workspace, so its own suite runs on their lock, an empty `rustfmt.toml` keeping it to upstream's
+    style. Ours: its manifest written out; a deadline a turn; `fetch()` asynchronous, through a
+    hook, held to the page's origin; `document.cookie` and storage through the embedder; another
+    origin's errors muted; and more ([`browser.md`](browser.md) § *Scripts*).
+  - **Boa's `boa_engine` and `boa_parser` 0.22.0, and `regress` 0.12.0**, its regular expressions.
+    Each of Boa's pins ICU at `~2.3`, where Parley takes 2.4, and Cargo holds one 2.x of a crate:
+    the pins move. The engine takes a deadline, read at calls and loop turns, and `regress` one,
+    read in its backtracking; a module a limit stops ends as one that threw; and a failing promise
+    job lets the others wait. Blitz's own workspace takes an unpublished fork of Boa for the pins.
 - **The SIMD level is pinned where pictures are compared.** The levels draw a little apart: four
   pixels of `blitz-render`'s page, each one step in one channel, differ between AVX2 and SSE4.2.
   Our kernel enables AVX but not AVX-512 (`arch/x86_64/fpu.rs`), so a host with AVX-512 detects a
@@ -365,14 +378,17 @@ Stylo, lays out with Taffy and Parley, and paints on the CPU with `vello_cpu`, t
 - **`blitz-render` is built at `release-small`**, 8.5 MB, in `ports::SMALL_TEST`: by `cargo xtask
   ports` alone, never by a release build. `nxweb`, 10.8 MB, is in `ports::SMALL` beside `fetch`, so in
   every image. `blitz-render --size WxH --scroll Y` renders a page file at a size and scroll, its
-  resources read beside it, as `check-web` asks of the host.
-- **What it links is in `ports::CRATES`**, 233 crates with the other ports'. 14 are MPL-2.0,
+  resources read beside it, as `check-web` asks of the host; with `--scripts` its scripts run, its
+  timers on virtual time, then each `--click X,Y` and `--type TEXT` in order, and `--where SELECTOR`
+  says an element's box.
+- **What it links is in `ports::CRATES`**, 312 crates with the other ports'. 14 are MPL-2.0,
   accepted by name (`licences::MPL_CRATES`), each with a `SOURCE` note beside its licence;
-  `cargo xtask licences` copies the others' texts from Cargo's registry.
+  `cargo xtask licences` copies the others' texts from Cargo's registry, each version's under its
+  own name where two versions' differ, as `rand`'s and `rand_core`'s do.
 - **`test-qemu` holds its picture**: boot-probe runs `blitz-render --simd avx2 /system/fonts - -` on
   its own page, which prints the pixels' FNV-1a hash, one for each band of 64 rows, and its times
   and peak. xtask builds it for the host at the same profile, renders the page from `assets/fonts`,
   which `/system/fonts` holds whole, and requires the guest's hash be the host's, naming the bands
   that differ. It refuses faces of which none parses, or lacking a DejaVu family its generics
-  name, and a picture of fewer than 256 colours. So a page drawn blank, or without its text, on
+  name, and a picture of fewer than 64 colours. So a page drawn blank, or without its text, on
   both sides cannot agree with itself. Its own host tests, in `cargo xtask test`, hold both.

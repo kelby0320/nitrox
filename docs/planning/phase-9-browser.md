@@ -1721,6 +1721,25 @@ listed in its patches file, as each vendored crate's are.
 - [`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md): `check-web`'s paragraph.
 - `deferred-decisions.md`: what the layer lacks, each with its trigger.
 
+**Built 2026-12-17**, in thirty commits: the crates as published, then each change of ours a commit
+with its tests, each test held by a control that fails it, and six boots of `check-web`, each
+failing at its own step. Where it departs:
+- **The TodoMVC is opened by a link** in the index, as the other pages are, not by its address.
+- **A refused read says `saw=wrong`**, not `saw=httponly`: it is also what a missing `gate` says.
+- **`nxweb` says its script errors on stdout too under `--report`**, which boot-probe relays, so
+  the gate reads the time limit's stop.
+- **Found by the gate**, each fixed with a test: `libpage`'s scripted document had no HTML parser,
+  so `innerHTML` built nothing on the host; its colour floor, 256, refused the TodoMVC's 234 and is
+  64 now, held at its neighbour; and a page could settle before the compositor configured the
+  window, so `nxweb` said the page before the window, which the gate reads in order.
+- **Found on the way**: the layer's due timers were reordered by a `swap_remove`, and a flag a
+  stopped script left set made every `DOMRect` after read 0; each fixed in our copy, with a test.
+- **`nxweb` is 15,966,064 bytes**, 811 KB under the 16 MiB a spawn takes, and the ports link 312
+  crates.
+- **The live roots are 62 MiB for the release and 82 MiB for the test image**, under their 64 and
+  88, as estimated; `check-copy` and `check-storage` pass at the test root's size.
+- **On the laptop**, a lightly scripted real page, is the maintainer's, as Part F's was.
+
 ---
 
 ## Part H — Miri at the phase's end
