@@ -1119,3 +1119,18 @@ fn class_list_replace() {
         "true|a x c|false|a x c|true|a x|true|c b"
     );
 }
+
+// Nitrox: timers due together run in the order they were set, as HTML has them.
+#[test]
+fn timers_due_together_run_in_the_order_they_were_set() {
+    let mut doc = ScriptDocument::from_html(
+        "<script>for (const n of ['one', 'two', 'three', 'four', 'five']) \
+         setTimeout(() => __blitz_send_message(n), 0);</script>",
+        common::config(),
+    )
+    .with_virtual_time();
+    doc.execute_scripts();
+    doc.advance_clock_to(doc.clock_now() + Duration::from_millis(1));
+    doc.poll(None);
+    assert_eq!(doc.take_messages(), ["one", "two", "three", "four", "five"]);
+}

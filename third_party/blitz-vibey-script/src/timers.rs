@@ -76,7 +76,9 @@ impl TimerQueue {
             }
         }
 
-        due.sort_by_key(|timer| timer.deadline);
+        // Nitrox: timers due together run in the order they were set, as HTML has them: `swap_remove`
+        // above reorders them, and their ids are in that order.
+        due.sort_by_key(|timer| (timer.deadline, timer.id));
         due
     }
 }
