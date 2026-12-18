@@ -50,8 +50,7 @@ struct Navigations {
     asked: Mutex<Option<NavigationOptions>>,
 }
 
-// TODO(script-navigation): a link or a form alone navigates; a script's `location` and history
-// reach no navigation.
+// TODO(script-navigation): a script's `location` and history reach no navigation.
 impl NavigationProvider for Navigations {
     fn navigate_to(&self, options: NavigationOptions) {
         if let Ok(mut asked) = self.asked.lock() {
@@ -103,8 +102,7 @@ struct Entering {
     url: String,
 }
 
-/// A page built and not yet shown, waiting for the scripts it names, which its scripts need before
-/// they run; its navigation stays pending.
+/// A page built and not yet shown, its navigation pending, waiting for the scripts it names.
 struct Waiting {
     page: Shown,
     wanted: Vec<String>,
@@ -196,8 +194,7 @@ impl Browser {
         self.scripts = on;
     }
 
-    /// Switch scripts for the window, and show the page shown again, built anew: a `GET` taken
-    /// from the cache while fresh, a `POST`'s kept answer shown, the form not sent.
+    /// Switch scripts for the window, and build the page shown again, sending nothing.
     pub fn switch_scripts(&mut self) {
         self.scripts = !self.scripts;
         let Some(entry) = self.history.current().cloned() else { return };
@@ -320,9 +317,8 @@ impl Browser {
         }
     }
 
-    /// Take what has come since the last turn, which begins a turn: a navigation a page asked
-    /// for, a navigation's answer, and the scripts a page waits for. `true` if a page was built or
-    /// shown.
+    /// Begin a turn, taking what has come: a page's navigation, an answer, and scripts a page
+    /// waits for. `true` if a page was built or shown.
     pub fn take(&mut self) -> bool {
         self.turn = Instant::now() + libpage::LIMIT;
         let asked = self.navigations.asked.lock().ok().and_then(|mut a| a.take());
@@ -453,8 +449,7 @@ impl Browser {
         }
     }
 
-    /// Show `page` in place of the page before, and enter it in the history as its navigation
-    /// asked.
+    /// Show `page`, entered in the history as its navigation asked.
     fn show(&mut self, mut page: Shown, entering: Entering) {
         let Entering { kind, asked, outcome, html, url } = entering;
         page.restore = match kind {
@@ -484,8 +479,7 @@ impl Browser {
         }
     }
 
-    /// The document for `html` from `url`; with scripts, the scripts it names asked for ahead, and
-    /// where they come.
+    /// The document for `html` from `url`; with scripts, those it names asked for, and their texts.
     fn build(&mut self, html: &str, url: &str, started: Instant) -> (Shown, Option<(Vec<String>, Scripts)>) {
         let provider = self.net.provider(!url.starts_with("file:"));
         let stop = AbortController::default();
@@ -515,8 +509,7 @@ impl Browser {
                 if let Some((local, session)) = Url::parse(url).ok().and_then(|u| self.stores.areas(&u)) {
                     doc = doc.with_storage(local, session);
                 }
-                // TODO(script-inserted-scripts): the scripts the HTML holds alone are run; one a
-                // script inserts is not.
+                // TODO(script-inserted-scripts): a script a script inserts is not run.
                 let wanted: Vec<Url> = doc.external_script_urls();
                 for url in &wanted {
                     fetch_ahead(&provider, url, &scripts);
@@ -588,9 +581,8 @@ impl Browser {
         Some(&self.pixels)
     }
 
-    /// When the page next needs a frame though nothing comes: Blitz's next time, an animation's
-    /// next frame, 16 ms after the last, or its scripts' next timer; now, if a deadline left its
-    /// scripts work for the next turn.
+    /// When the page next needs a frame though nothing comes: Blitz's next time, an animation's,
+    /// or its next timer; now, if the deadline left its scripts work.
     pub fn wake_at(&self) -> Option<Timestamp> {
         let shown = self.shown.as_ref()?;
         if shown.doc.left_over(self.turn) {

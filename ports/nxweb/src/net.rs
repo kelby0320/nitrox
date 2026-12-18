@@ -147,8 +147,7 @@ impl Net {
         self.shared.cache.lock().ok()?.get(key)
     }
 
-    /// `url`'s text, fetched while the window waits, until `deadline`: a module's import, which
-    /// the script layer asks for as it runs.
+    /// `url`'s text, a module's import, fetched while the window waits, until `deadline`.
     pub fn fetch_now(&self, url: &Url, deadline: Instant) -> Result<String, String> {
         let read = match local(url) {
             Some(read) => read,
@@ -207,9 +206,8 @@ impl Provider {
         self.shared.resources.stopped();
     }
 
-    /// A page's script's `fetch()` on the resource threads, held at every hop to the origin it
-    /// names, answered through `answer`, the window rung after; `counted` among the page's
-    /// requests until answered, as one made before its load event is, so the page settles after.
+    /// A page's script's `fetch()` on the resource threads, held to its origin at every hop;
+    /// `counted` among the page's requests until answered, as one before its load event is.
     pub fn script_fetch(&self, request: ScriptRequest, answer: FetchAnswer, counted: bool) {
         let origin = request.origin.as_ref().and_then(|o| libhttps::Origin::of(&o.ascii_serialization()));
         if counted {
@@ -298,9 +296,8 @@ impl Shared {
         Ok(kept.body.to_vec())
     }
 
-    /// A page's script's `fetch()`, held to `origin`: a `file:` page's read from a file. An answer
-    /// the cache holds from another origin, which a navigation's redirect led to, is refused as a
-    /// hop to it would be.
+    /// A page's script's `fetch()`, held to `origin`, a `file:` page's read from a file. A cached
+    /// answer from another origin is refused as a hop to it would be.
     fn script(
         &self,
         request: &ScriptRequest,
@@ -316,8 +313,7 @@ impl Shared {
         if let Some(read) = local(&request.url) {
             return read.map(|bytes| response(200, request.url.to_string(), kind(&request.url), &bytes));
         }
-        // TODO(fetch-bodies): `GET` and `HEAD` alone, with no body; and TODO(xhr): there is no
-        // `XMLHttpRequest`, `fetch()` the only way here.
+        // TODO(fetch-bodies): `GET` and `HEAD` alone, no body. TODO(xhr): no `XMLHttpRequest`.
         let method = if request.method == "HEAD" { Method::HEAD } else { Method::GET };
         let asked = Asked { method, url: request.url.to_string(), body: None };
         let accept = vec![(String::from("accept"), String::from("*/*"))];

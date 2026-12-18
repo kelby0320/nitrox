@@ -1,5 +1,4 @@
-//! **A page whose scripts run**: Blitz's script layer's document, configured as `nxweb` runs it
-//! and as the host's render of a scripted page does, with input given as `nxweb` gives it.
+//! **A page whose scripts run**, as `nxweb` runs it and the host's render of it does.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,20 +16,16 @@ use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 
 use crate::local;
 
-/// How long a page's scripts run in one turn of a loop: past it the script running is stopped,
-/// and no more starts until the next turn.
-// TODO(builtin-time-limit): read at calls, loop turns and backtracks; a built-in that runs long
-// without calling back is not stopped.
+/// How long a page's scripts run in one turn: past it the script running is stopped.
+// TODO(builtin-time-limit): a built-in that runs long without calling back is not stopped.
 pub const LIMIT: Duration = Duration::from_secs(2);
 
-/// The user-agent rule hiding `<noscript>` while scripts run. Blitz hides it under
-/// `@media (scripting)`, which Stylo's Servo build does not evaluate, so it was laid out beside
-/// what the scripts built.
+/// Hides `<noscript>` while scripts run: Blitz's rule is under `@media (scripting)`, which Stylo's
+/// Servo build does not evaluate.
 const NOSCRIPT_HIDDEN: &str = "noscript { display: none !important; }";
 
-/// `html`'s document under `config`, its scripts to run: `<noscript>` hidden, Blitz's HTML parser
-/// for `innerHTML` unless `config` names one, and Blitz's timer thread left off, a loop driving its
-/// timers. Its scripts run at its first poll.
+/// `html`'s document, its scripts run at its first poll: `<noscript>` hidden, an HTML parser for
+/// `innerHTML`, and no timer thread, a loop driving its timers.
 pub fn scripted(html: &str, mut config: DocumentConfig) -> ScriptDocument {
     config.ua_stylesheets.push(UserAgentStylesheet::parse(NOSCRIPT_HIDDEN));
     config.html_parser_provider.get_or_insert_with(|| Arc::new(HtmlProvider));
@@ -45,8 +40,7 @@ pub fn in_turn<T>(doc: &mut ScriptDocument, turn: impl FnOnce(&mut ScriptDocumen
     done
 }
 
-/// Scripts and `fetch()`es read through `file:` and `data:`, as a page's other resources are:
-/// for the host's render of a page beside its files.
+/// Scripts and `fetch()`es read through `file:` and `data:`, for the host's render.
 pub struct FilesFetcher;
 
 impl ScriptFetcher for FilesFetcher {
@@ -59,8 +53,7 @@ impl ScriptFetcher for FilesFetcher {
     }
 }
 
-/// A press and its release at `at`, in the page's pixels, the pointer moved there first, as
-/// `nxweb` gives a click.
+/// A click at `at`, in the page's pixels, as `nxweb` gives one: a move, a press and a release.
 pub fn click(doc: &mut ScriptDocument, at: (f32, f32), now: Timestamp) {
     let scroll = doc.inner().viewport_scroll();
     let pointer = |buttons| BlitzPointerEvent {
@@ -91,8 +84,7 @@ pub fn click(doc: &mut ScriptDocument, at: (f32, f32), now: Timestamp) {
     }
 }
 
-/// `text` typed, a key pressed and let go for each character, `\n` as Enter, as `nxweb` gives
-/// typed keys.
+/// `text` typed as `nxweb` gives keys, a press and release a character, `\n` as Enter.
 pub fn typed(doc: &mut ScriptDocument, text: &str, now: Timestamp) {
     for c in text.chars() {
         let (key, code, text) = match c {

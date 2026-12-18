@@ -15,9 +15,8 @@ use crate::{Files, Level, Painter, fonts};
 pub const WIDTH: u32 = 1024;
 /// A picture's height, unless a page says another.
 pub const HEIGHT: u32 = 768;
-/// Fewer distinct colours than this is a page drawn blank: a blank page has one, and text and
-/// gradients make hundreds, a flat page of text alone as Preact's TodoMVC is 234. A page drawn
-/// without its faces still has its gradients, so [`fonts`] refuses that.
+/// Fewer distinct colours than this is a page drawn blank, which has one; a flat page of text has
+/// hundreds. A page drawn without its faces keeps its gradients, so [`fonts`] refuses that.
 pub(crate) const COLOURS_MIN: usize = 64;
 /// How many times a page is resolved for what its resources lead it to ask, before it is refused.
 const PASSES_MAX: usize = 16;
@@ -34,9 +33,7 @@ pub struct Page<'a> {
     pub size: (u32, u32),
     /// How far down it is scrolled, in pixels.
     pub scroll: f64,
-    /// Whether its scripts run, with the feature `scripts`: its timers on the script layer's
-    /// virtual time, each as it comes due, until none is due within [`TIMERS_WITHIN`] or
-    /// [`TIMERS_MAX`] have run.
+    /// Whether its scripts run, with the feature `scripts`, its timers on virtual time.
     pub scripts: bool,
     /// What is given to it, in order, once its scripts have run.
     pub input: &'a [Input<'a>],
@@ -74,8 +71,7 @@ pub struct Picture {
     pub colours: usize,
     /// What parsing, styling and layout, and painting took.
     pub took: [Duration; 3],
-    /// The box of the element [`Page::find`] names, if one matches: its left, top, width and
-    /// height in the page's pixels.
+    /// The box of the element [`Page::find`] names, if any: left, top, width and height.
     pub found: Option<[f64; 4]>,
 }
 
@@ -147,9 +143,8 @@ fn picture(
     Ok(Picture { pixels, colours: colours.len(), took, found })
 }
 
-/// `page` rendered with its scripts run: each poll and each input a turn of [`crate::LIMIT`], its
-/// timers on virtual time, its scripts and `fetch()`es read beside it. A page of an origin, a file
-/// or a site, has storage of its own, empty, as `nxweb` gives it; one of none is denied it.
+/// `page` rendered with its scripts run, each poll and input a turn, its timers on virtual time
+/// while due within [`TIMERS_WITHIN`]; a page of an origin has empty storage, as in `nxweb`.
 #[cfg(feature = "scripts")]
 fn scripted(
     page: &Page,
