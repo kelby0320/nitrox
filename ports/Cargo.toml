@@ -50,3 +50,8 @@ stylo = { path = "../third_party/stylo" }
 anyrender_vello_cpu = { path = "../third_party/anyrender_vello_cpu" }
 # A table's anonymous rows and cells, and its captions (`third_party/blitz-dom/PATCHES.md`).
 blitz-dom = { path = "../third_party/blitz-dom" }
+# ICU 2.4 beside Parley's, and a deadline (`third_party/boa_engine/PATCHES.md`,
+# `third_party/boa_parser/PATCHES.md`, `third_party/regress/PATCHES.md`).
+boa_engine = { path = "../third_party/boa_engine" }
+boa_parser = { path = "../third_party/boa_parser" }
+regress = { path = "../third_party/regress" }

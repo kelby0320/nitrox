@@ -75,5 +75,13 @@ either names a crate from a registry with no directory here, or a directory here
 neither does, and the image build fails the same way. A new dependency's texts come from its package
 (`~/.cargo/registry/src/*/<crate>-<version>/`): its `LICENSE*`, `COPYING*` and any `NOTICE`.
 
+**The ports' crates**, `ports::CRATES` (`tools/xtask/src/ports/crates.rs`), keep theirs here too,
+which `cargo xtask licences` copies from each crate's package, or from its directory in
+`third_party/` where it is vendored. A crate shipped at two versions whose texts differ keeps each
+version's, its version after each file's name, as `rand` and `rand_core` do: one version's alone
+could leave out a notice the other's licence asks be kept. A crate that publishes no licence file,
+which `cargo xtask licences` lists, takes its texts from its repository at the commit its package
+names, as Boa's crates take Boa's.
+
 The fonts keep their licences beside them in [`assets/fonts`](../fonts), and the bootloader's
 travels from its release tarball to the ESP, at `/boot/limine/LICENSE`.

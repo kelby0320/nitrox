@@ -20,5 +20,13 @@ peniko = "=0.6.1"
 percent-encoding = "=2.3.2"
 vello_cpu = "=0.5.0"
 
+# Blitz's script layer on Boa, unpublished, vendored with our changes
+# (`third_party/blitz-vibey-script/PATCHES.md`): `nxweb` runs pages' scripts, and `blitz-render`
+# on the host renders a scripted page as `nxweb` shows it.
+blitz-vibey-script = { path = "../../third_party/blitz-vibey-script", optional = true }
+
+[features]
+scripts = ["dep:blitz-vibey-script"]
+
 [dev-dependencies]
 png = "=0.18.1"

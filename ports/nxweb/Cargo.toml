@@ -16,7 +16,7 @@ libhttps = { path = "../libhttps", features = ["gzip"] }
 libinput = { path = "../../userspace/libinput" }
 libkern = { path = "../../userspace/libkern", features = ["beside-std"] }
 libos = { path = "../../userspace/libos" }
-libpage = { path = "../libpage" }
+libpage = { path = "../libpage", features = ["scripts"] }
 librsproto = { path = "../../userspace/librsproto", features = ["io"] }
 libsurface = { path = "../../userspace/libsurface" }
 libui = { path = "../../userspace/libui" }
