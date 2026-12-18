@@ -11,7 +11,7 @@ use blitz_traits::events::{
 };
 use blitz_traits::net::Url;
 use blitz_traits::time::Timestamp;
-use blitz_vibey_script::{FetchError, ScriptDocument, ScriptFetcher};
+use blitz_vibey_script::{FetchError, Fetched, ScriptDocument, ScriptFetcher};
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 
 use crate::local;
@@ -44,9 +44,9 @@ pub fn in_turn<T>(doc: &mut ScriptDocument, turn: impl FnOnce(&mut ScriptDocumen
 pub struct FilesFetcher;
 
 impl ScriptFetcher for FilesFetcher {
-    fn fetch(&self, url: &Url) -> Result<String, FetchError> {
+    fn fetch(&self, url: &Url, _: Option<&url::Origin>) -> Result<Fetched, FetchError> {
         match local(url) {
-            Some(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Some(Ok(bytes)) => Ok(Fetched { url: url.clone(), text: String::from_utf8_lossy(&bytes).into_owned() }),
             Some(Err(why)) => Err(FetchError::InvalidData(why)),
             None => Err(FetchError::UnsupportedScheme(url.scheme().to_string())),
         }

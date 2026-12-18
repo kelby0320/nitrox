@@ -11,7 +11,7 @@ use boa_engine::{Context, JsError, JsNativeError, JsResult, Source};
 use url::Url;
 
 use super::{ScriptRuntime, events::report_js_error};
-use crate::fetch::{FetchError, ScriptFetcher, document_may_load};
+use crate::fetch::{ScriptFetcher, module_origin};
 
 /// A [`ModuleLoader`] which fetches ES module imports synchronously via the
 /// document's [`ScriptFetcher`], resolving specifiers as URLs (relative to the
@@ -74,17 +74,22 @@ impl ModuleLoader for BlitzModuleLoader {
         if let Some(module) = self.get(&url) {
             return Ok(module);
         }
-        let result = if document_may_load(self.base_url.as_ref(), &url) {
-            self.fetcher.borrow().fetch(&url)
-        } else {
-            Err(FetchError::Forbidden(url.clone()))
-        };
-        let code = result.map_err(|error| {
-            JsError::from(
-                JsNativeError::typ().with_message(format!("failed to fetch module {url}: {error}")),
-            )
-        })?;
-        let source = Source::from_reader(code.as_bytes(), Some(Path::new(url.as_str())));
+        // Nitrox: another origin's module is refused unsent, and so is one whose answer came from
+        // another; it is parsed under the URL it came from.
+        let document = self.base_url.as_ref();
+        let fetched = module_origin(document, &url)
+            .and_then(|origin| self.fetcher.borrow().fetch(&url, origin.as_ref()))
+            .and_then(|fetched| module_origin(document, &fetched.url).map(|_| fetched))
+            .map_err(|error| {
+                JsError::from(
+                    JsNativeError::typ()
+                        .with_message(format!("failed to fetch module {url}: {error}")),
+                )
+            })?;
+        let source = Source::from_reader(
+            fetched.text.as_bytes(),
+            Some(Path::new(fetched.url.as_str())),
+        );
         let module = Module::parse(source, None, &mut context.borrow_mut())?;
         self.insert(url, module.clone());
         Ok(module)

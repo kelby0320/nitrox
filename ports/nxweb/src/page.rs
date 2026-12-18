@@ -13,8 +13,9 @@ use libpage::blitz_traits::events::UiEvent;
 use libpage::blitz_traits::net::{Bytes, NetHandler, Url};
 use libpage::blitz_traits::time::Timestamp;
 use libpage::blitz_vibey_script::{
-    AREA_MAX, FetchAnswer, FetchError, ScriptDocument, ScriptFetcher, ScriptRequest, SharedArea,
+    AREA_MAX, FetchAnswer, FetchError, Fetched, ScriptDocument, ScriptFetcher, ScriptRequest, SharedArea,
 };
+use url::Origin;
 
 use crate::net::{Net, Provider};
 
@@ -143,12 +144,12 @@ pub struct PageFetcher {
 }
 
 impl ScriptFetcher for PageFetcher {
-    fn fetch(&self, url: &Url) -> Result<String, FetchError> {
+    fn fetch(&self, url: &Url, _: Option<&Origin>) -> Result<Fetched, FetchError> {
         // TODO(imports-ahead): a module's import, never fetched ahead, is fetched here while the
         // window waits.
         let ahead = self.scripts.lock().ok().and_then(|scripts| scripts.get(url.as_str()).cloned());
         let fetched = ahead.unwrap_or_else(|| self.net.fetch_now(url, self.deadline.get()));
-        fetched.map_err(FetchError::InvalidData)
+        fetched.map(|text| Fetched { url: url.clone(), text }).map_err(FetchError::InvalidData)
     }
 
     fn fetch_async(&self, request: ScriptRequest, answer: FetchAnswer) {

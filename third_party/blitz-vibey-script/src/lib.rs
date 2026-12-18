@@ -46,7 +46,7 @@ mod timers;
 pub use cookies::ScriptCookies;
 pub use document::ScriptDocument;
 pub use fetch::{
-    DefaultScriptFetcher, FetchAnswer, FetchError, ScriptFetcher, ScriptRequest, ScriptResponse,
-    document_may_load,
+    DefaultScriptFetcher, FetchAnswer, FetchError, Fetched, ScriptFetcher, ScriptRequest,
+    ScriptResponse, document_may_load,
 };
 pub use storage::{AREA_MAX, SharedArea, StorageArea};

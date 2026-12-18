@@ -877,14 +877,17 @@ fn cssom_font_face_and_keyframes() {
 
 #[test]
 fn fetch_via_script_fetcher() {
-    use blitz_vibey_script::{FetchError, ScriptFetcher};
+    use blitz_vibey_script::{FetchError, Fetched, ScriptFetcher};
     use url::Url;
 
     struct MapFetcher;
     impl ScriptFetcher for MapFetcher {
-        fn fetch(&self, url: &Url) -> Result<String, FetchError> {
+        fn fetch(&self, url: &Url, _: Option<&url::Origin>) -> Result<Fetched, FetchError> {
             match url.path() {
-                "/data.json" => Ok(r#"{"answer": 42}"#.to_string()),
+                "/data.json" => Ok(Fetched {
+                    url: url.clone(),
+                    text: r#"{"answer": 42}"#.to_string(),
+                }),
                 _ => Err(FetchError::Io(std::io::Error::from(
                     std::io::ErrorKind::NotFound,
                 ))),
@@ -1055,7 +1058,7 @@ fn remote_document_cannot_load_file_urls() {
             ..common::config()
         },
     );
-    assert_eq!(doc.external_script_urls(), Vec::<url::Url>::new());
+    assert_eq!(doc.external_script_urls(), Vec::new());
     doc.execute_scripts();
     let errors = doc.take_js_errors();
     assert_eq!(errors.len(), 2, "{errors:?}");

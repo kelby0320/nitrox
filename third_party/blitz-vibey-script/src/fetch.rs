@@ -29,12 +29,22 @@ impl fmt::Display for FetchError {
 
 impl std::error::Error for FetchError {}
 
+/// Nitrox: a script's text, and the URL its answer came from after any redirect, by whose origin
+/// its errors are muted or told.
+#[derive(Clone, Debug)]
+pub struct Fetched {
+    pub url: Url,
+    pub text: String,
+}
+
 /// Trait for synchronously fetching external script sources.
 ///
 /// Scripts are fetched synchronously because the HTML spec requires classic
 /// scripts to execute in document order, blocking parsing.
 pub trait ScriptFetcher: 'static {
-    fn fetch(&self, url: &Url) -> Result<String, FetchError>;
+    /// Nitrox: `url`'s script. With `origin`, a module's, every hop must keep it: one leaving it is
+    /// refused unsent, as a script's `fetch()` is.
+    fn fetch(&self, url: &Url, origin: Option<&url::Origin>) -> Result<Fetched, FetchError>;
 
     /// Nitrox: start `request`, a script's `fetch()`, and answer it through `answer` once it has
     /// come, from any thread. A redirect must be followed only to `request.origin`, where it
@@ -47,8 +57,8 @@ pub trait ScriptFetcher: 'static {
             headers: Vec::new(),
             text,
         };
-        answer.send(match self.fetch(&request.url) {
-            Ok(text) => Ok(response(200, text)),
+        answer.send(match self.fetch(&request.url, request.origin.as_ref()) {
+            Ok(fetched) => Ok(response(200, fetched.text)),
             // A missing resource is a 404, as an HTTP server would answer.
             Err(FetchError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 Ok(response(404, String::new()))
@@ -115,12 +125,30 @@ pub fn document_may_load(document_url: Option<&Url>, url: &Url) -> bool {
         || document_url.is_some_and(|document_url| document_url.scheme() == "file")
 }
 
+/// Nitrox: the origin each hop of a module's fetch must keep, the document's; `Ok(None)` for
+/// `data:`, and `file:` from a `file:` document. A module of another origin is refused unsent, as a
+/// script's `fetch()` of one is: modules are fetched in CORS mode, which the layer does not do.
+// TODO(cors): a module of another origin is refused, though its server would allow the page it.
+pub(crate) fn module_origin(
+    document_url: Option<&Url>,
+    url: &Url,
+) -> Result<Option<url::Origin>, FetchError> {
+    match url.scheme() {
+        "data" => Ok(None),
+        "file" if document_may_load(document_url, url) => Ok(None),
+        "http" | "https" if document_url.map(Url::origin) == Some(url.origin()) => {
+            Ok(Some(url.origin()))
+        }
+        _ => Err(FetchError::Forbidden(url.clone())),
+    }
+}
+
 /// The default [`ScriptFetcher`]: supports `file:` and `data:` URLs.
 pub struct DefaultScriptFetcher;
 
 impl ScriptFetcher for DefaultScriptFetcher {
-    fn fetch(&self, url: &Url) -> Result<String, FetchError> {
-        match url.scheme() {
+    fn fetch(&self, url: &Url, _: Option<&url::Origin>) -> Result<Fetched, FetchError> {
+        let text = match url.scheme() {
             "file" => {
                 #[cfg(any(unix, windows))]
                 let path = url
@@ -144,6 +172,10 @@ impl ScriptFetcher for DefaultScriptFetcher {
                 String::from_utf8(bytes).map_err(|err| FetchError::InvalidData(format!("{err:?}")))
             }
             scheme => Err(FetchError::UnsupportedScheme(scheme.to_string())),
-        }
+        }?;
+        Ok(Fetched {
+            url: url.clone(),
+            text,
+        })
     }
 }

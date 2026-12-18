@@ -510,7 +510,7 @@ impl Browser {
                     doc = doc.with_storage(local, session);
                 }
                 // TODO(script-inserted-scripts): a script a script inserts is not run.
-                let wanted: Vec<Url> = doc.external_script_urls();
+                let wanted: Vec<Url> = doc.external_script_urls().into_iter().map(|(url, _)| url).collect();
                 for url in &wanted {
                     fetch_ahead(&provider, url, &scripts);
                 }

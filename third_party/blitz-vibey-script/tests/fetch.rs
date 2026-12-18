@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use blitz_dom::{Document, DocumentConfig};
 use blitz_vibey_script::{
-    FetchAnswer, FetchError, ScriptDocument, ScriptFetcher, ScriptRequest, ScriptResponse,
+    FetchAnswer, FetchError, Fetched, ScriptDocument, ScriptFetcher, ScriptRequest, ScriptResponse,
 };
 use url::Url;
 
@@ -15,7 +15,7 @@ use url::Url;
 struct Held(Rc<RefCell<Vec<(ScriptRequest, FetchAnswer)>>>);
 
 impl ScriptFetcher for Held {
-    fn fetch(&self, url: &Url) -> Result<String, FetchError> {
+    fn fetch(&self, url: &Url, _: Option<&url::Origin>) -> Result<Fetched, FetchError> {
         Err(FetchError::InvalidData(format!(
             "{url} asked synchronously"
         )))

@@ -14,7 +14,9 @@ use url::Url;
 use web_time::Instant;
 
 use crate::event_handler::ScriptEventHandler;
-use crate::fetch::{DefaultScriptFetcher, FetchError, ScriptFetcher, document_may_load};
+use crate::fetch::{
+    DefaultScriptFetcher, FetchError, ScriptFetcher, document_may_load, module_origin,
+};
 use crate::runtime::ScriptRuntime;
 
 /// A `<script>` element found in the document
@@ -172,22 +174,23 @@ impl ScriptDocument {
                         self.record_error(format!("could not resolve script URL {src:?}"));
                         continue;
                     };
-                    if !document_may_load(self.base_url.as_ref(), &url) {
-                        self.record_error(format!(
-                            "failed to fetch script {url}: {}",
-                            FetchError::Forbidden(url.clone())
-                        ));
-                        continue;
-                    }
-                    let fetch_result = self.fetcher.borrow().fetch(&url);
-                    let code = match fetch_result {
-                        Ok(code) => code,
+                    // Nitrox: a script is known by where its answer came from; a module must
+                    // keep the document's origin at every hop.
+                    let fetched =
+                        self.may_load(&url, script.is_module)
+                            .and_then(|origin| self.fetcher.borrow().fetch(&url, origin.as_ref()))
+                            .and_then(|fetched| match script.is_module {
+                                true => module_origin(self.base_url.as_ref(), &fetched.url)
+                                    .map(|_| fetched),
+                                false => Ok(fetched),
+                            });
+                    match fetched {
+                        Ok(fetched) => (fetched.text, Some(fetched.url)),
                         Err(error) => {
                             self.record_error(format!("failed to fetch script {url}: {error}"));
                             continue;
                         }
-                    };
-                    (code, Some(url))
+                    }
                 }
                 None => (script.inline_text, None),
             };
@@ -219,19 +222,32 @@ impl ScriptDocument {
 
     /// The resolved URLs of the document's external (`<script src="...">`) scripts,
     /// in document order, omitting those the document may not load
-    /// (see [`document_may_load`]).
+    /// (see [`document_may_load`]). Nitrox: each with the origin a module's every hop must keep,
+    /// as [`ScriptFetcher::fetch`] is handed it; a module of another origin is omitted.
     ///
     /// The [`ScriptFetcher`] API is synchronous, so embedders with asynchronous
     /// networking can use this to prefetch script sources before calling
     /// [`execute_scripts`](Self::execute_scripts), and then serve them from memory
     /// via a custom fetcher (see [`with_fetcher`](Self::with_fetcher)).
-    pub fn external_script_urls(&self) -> Vec<Url> {
+    pub fn external_script_urls(&self) -> Vec<(Url, Option<url::Origin>)> {
         self.collect_scripts()
             .iter()
-            .filter_map(|script| script.src.as_deref())
-            .filter_map(|src| self.resolve_script_url(src))
-            .filter(|url| document_may_load(self.base_url.as_ref(), url))
+            .filter_map(|script| Some((self.resolve_script_url(script.src.as_deref()?)?, script)))
+            .filter_map(|(url, script)| {
+                let origin = self.may_load(&url, script.is_module).ok()?;
+                Some((url, origin))
+            })
             .collect()
+    }
+
+    /// Nitrox: whether the document may load `url`, a module's or not: for a module, the origin
+    /// every hop of its fetch must keep.
+    fn may_load(&self, url: &Url, module: bool) -> Result<Option<url::Origin>, FetchError> {
+        match module {
+            true => module_origin(self.base_url.as_ref(), url),
+            false if document_may_load(self.base_url.as_ref(), url) => Ok(None),
+            false => Err(FetchError::Forbidden(url.clone())),
+        }
     }
 
     /// Resolve a script `src` attribute against the document's base URL

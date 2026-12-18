@@ -1623,6 +1623,7 @@ dependencies = [
  "peniko",
  "percent-encoding",
  "png",
+ "url",
  "vello_cpu",
 ]
 
@@ -1873,6 +1874,7 @@ dependencies = [
  "libui",
  "log",
  "png",
+ "url",
 ]
 
 [[package]]

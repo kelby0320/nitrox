@@ -25,9 +25,10 @@ vello_cpu = "=0.5.0"
 # on the host renders a scripted page as `nxweb` shows it.
 blitz-vibey-script = { path = "../../third_party/blitz-vibey-script", optional = true }
 keyboard-types = { version = "=0.8.3", optional = true }
+url = { version = "=2.5.9", optional = true }
 
 [features]
-scripts = ["dep:blitz-vibey-script", "dep:keyboard-types"]
+scripts = ["dep:blitz-vibey-script", "dep:keyboard-types", "dep:url"]
 
 [dev-dependencies]
 png = "=0.18.1"
