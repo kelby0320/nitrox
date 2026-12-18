@@ -304,6 +304,18 @@ impl ScriptDocument {
         self
     }
 
+    /// Nitrox: the storage areas of the document's origin, `local`'s for `localStorage` and
+    /// `session`'s for `sessionStorage`, which the embedder keeps. Without them, as for a page of
+    /// no origin, each throws a `SecurityError`.
+    pub fn with_storage(
+        self,
+        local: crate::storage::SharedArea,
+        session: crate::storage::SharedArea,
+    ) -> Self {
+        self.runtime.ctx.state.borrow_mut().storage = Some((local, session));
+        self
+    }
+
     /// Nitrox: how many `fetch()` answers have come and wait for a poll to settle them: an
     /// embedder whose deadline passed with some waiting polls again.
     pub fn fetches_waiting(&self) -> usize {

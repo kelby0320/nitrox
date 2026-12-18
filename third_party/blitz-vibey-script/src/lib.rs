@@ -39,6 +39,8 @@ mod fetch;
 mod inner_text;
 mod runtime;
 mod state;
+// Nitrox: `localStorage` and `sessionStorage`.
+mod storage;
 mod timers;
 
 pub use cookies::ScriptCookies;
@@ -47,3 +49,4 @@ pub use fetch::{
     DefaultScriptFetcher, FetchAnswer, FetchError, ScriptFetcher, ScriptRequest, ScriptResponse,
     document_may_load,
 };
+pub use storage::{AREA_MAX, SharedArea, StorageArea};

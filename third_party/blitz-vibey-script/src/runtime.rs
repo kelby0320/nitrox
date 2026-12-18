@@ -23,6 +23,8 @@ mod css;
 mod events;
 mod fetch;
 mod modules;
+// Nitrox: `localStorage` and `sessionStorage`.
+mod storage;
 mod timers;
 mod window;
 

@@ -5,7 +5,7 @@ use boa_engine::property::Attribute;
 use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, js_string};
 use url::Url;
 
-use super::{css, events, fetch, timers, window};
+use super::{css, events, fetch, storage, timers, window};
 use crate::dom::node_wrapper;
 use crate::state::DomCtx;
 
@@ -22,6 +22,8 @@ pub(super) const BOOTSTRAP_JS: &str = concat!(
     include_str!("bootstrap/fetch.js"),
     "\n",
     include_str!("bootstrap/dom_exception.js"),
+    "\n",
+    include_str!("bootstrap/storage.js"),
     "\n",
     include_str!("bootstrap/style.js"),
     "\n",
@@ -105,6 +107,8 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
     // document's origin, and the bootstrap's handing over of its settling function.
     register_global_fn(context, "__blitz_fetch_start", 2, fetch::fetch_start);
     register_global_fn(context, "__blitz_fetch_register", 1, fetch::fetch_register);
+    // Nitrox: the embedder's storage areas, behind `localStorage` and `sessionStorage`.
+    register_global_fn(context, "__blitz_storage_op", 4, storage::storage_op);
 
     // CSS property support check, used by the style Proxy's `has` trap
     register_global_fn(
