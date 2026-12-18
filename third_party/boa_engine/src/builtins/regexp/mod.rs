@@ -1157,6 +1157,8 @@ impl RegExp {
 
         // 13.b. Let inputIndex be the index into input of the character that was obtained from element lastIndex of S.
         // 13.c. Let r be matcher(input, inputIndex).
+        // Nitrox: the match reads the host's deadline too, and gives up past it.
+        regress::set_deadline(context.runtime_limits().deadline());
         let r: Option<regress::Match> = match (full_unicode, input.as_str().variant()) {
             (true | false, JsStrVariant::Latin1(_)) => {
                 // TODO: Currently regress does not support latin1 encoding.
@@ -1172,6 +1174,9 @@ impl RegExp {
                 matcher.find_from_ucs2(input, last_index as usize).next()
             }
         };
+        if regress::gave_up() {
+            return Err(crate::error::RuntimeLimitError::Deadline.into());
+        }
 
         let Some(match_value) = r else {
             // d. If r is failure, then

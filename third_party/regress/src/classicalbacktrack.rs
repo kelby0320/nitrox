@@ -20,6 +20,14 @@ use crate::util::DebugCheckIndex;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+// Nitrox: a deadline its host sets, past which a match gives up.
+#[cfg(feature = "std")]
+use crate::deadline::out_of_time;
+#[cfg(not(feature = "std"))]
+fn out_of_time() -> bool {
+    false
+}
+
 #[derive(Clone, Debug)]
 enum BacktrackInsn<Input: InputIndexer> {
     /// Nothing more to backtrack.
@@ -499,6 +507,13 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         pos: &mut Input::Position,
         _dir: Dir,
     ) -> bool {
+        // Nitrox: past the host's deadline, the stack is let go and the attempt fails. The state
+        // its entries would have restored is left as it is, as what a match that gave up reports
+        // means nothing.
+        if out_of_time() {
+            self.bts.truncate(1);
+            return false;
+        }
         loop {
             // We always have a single Exhausted instruction backstopping our stack,
             // so we do not need to check for empty bts.

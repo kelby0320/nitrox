@@ -171,6 +171,11 @@ mod api;
 mod bytesearch;
 mod charclasses;
 mod classicalbacktrack;
+// Nitrox: a deadline its host sets.
+#[cfg(feature = "std")]
+mod deadline;
+#[cfg(feature = "std")]
+pub use deadline::{gave_up, set_deadline};
 mod codepointset;
 mod cursor;
 mod emit;

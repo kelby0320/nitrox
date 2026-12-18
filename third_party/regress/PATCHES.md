@@ -13,3 +13,4 @@ of 2026-12-17.
 
 | Change | The test |
 |---|---|
+| **A deadline its host sets**, in `src/deadline.rs`, `src/lib.rs` and `src/classicalbacktrack.rs`: `set_deadline` and `gave_up`, thread-local, with `std`. The backtracking loop reads the clock every 4,096 backtracks while one is set and, past it, lets its stack go and fails, and so does every attempt after on that thread until the next `set_deadline`. Backtracking is exponential in its input at worst, one call no script can interrupt: `/(a+)+$/` against forty `a`s and a `!` would take hours | The layer's `tests/runtime_limits.rs`: `a_deadline_passed_stops_a_backtracking_expression_uncaught`, which holds its thread without the loop's read, and `expressions_within_their_deadline_answer` |

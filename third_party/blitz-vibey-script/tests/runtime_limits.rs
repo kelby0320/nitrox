@@ -125,3 +125,33 @@ fn a_module_past_the_recursion_limit_before_its_await_is_a_script_error() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("recursive calls"), "{errors:?}");
 }
+
+// Nitrox: a regular expression reads the deadline too, as `regress` backtracks in one call
+// (`third_party/regress/PATCHES.md`).
+
+#[test]
+fn a_deadline_passed_stops_a_backtracking_expression_uncaught() {
+    let mut doc = doc_past_its_deadline();
+    doc.eval(
+        "var caught = false; \
+         try { /(a+)+$/.test('a'.repeat(40) + '!'); } catch (e) { caught = true; }",
+    );
+    assert!(stopped(&mut doc));
+    doc.runtime_limits_mut().set_deadline(None);
+    doc.eval("__blitz_send_message(String(caught))");
+    assert_eq!(doc.take_messages(), vec!["false".to_string()]);
+}
+
+#[test]
+fn expressions_within_their_deadline_answer() {
+    let mut doc = ScriptDocument::from_html("<p>limits</p>", DocumentConfig::default());
+    doc.runtime_limits_mut().set_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_secs(600),
+    ));
+    doc.eval(
+        "__blitz_send_message(/(a+)+$/.test('aaaa!') + ' ' + /a+/.exec('baaa')[0] + ' ' + \
+         'x1y22'.replace(/\\d+/g, '#'))",
+    );
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(doc.take_messages(), vec!["false aaa x#y#".to_string()]);
+}
