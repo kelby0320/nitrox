@@ -15,9 +15,10 @@ use crate::{Files, Level, Painter, fonts};
 pub const WIDTH: u32 = 1024;
 /// A picture's height, unless a page says another.
 pub const HEIGHT: u32 = 768;
-/// Fewer distinct colours than this is a page drawn blank: text and gradients make thousands. A page
-/// drawn without its faces still has its gradients, so [`fonts`] refuses that.
-const COLOURS_MIN: usize = 256;
+/// Fewer distinct colours than this is a page drawn blank: a blank page has one, and text and
+/// gradients make hundreds, a flat page of text alone as Preact's TodoMVC is 234. A page drawn
+/// without its faces still has its gradients, so [`fonts`] refuses that.
+pub(crate) const COLOURS_MIN: usize = 64;
 /// How many times a page is resolved for what its resources lead it to ask, before it is refused.
 const PASSES_MAX: usize = 16;
 
