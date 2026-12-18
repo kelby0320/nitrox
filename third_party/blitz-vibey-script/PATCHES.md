@@ -16,6 +16,10 @@ and the decision log's entries of 2026-12-17.
 
   `git log -p -- third_party/blitz-vibey-script` shows each change.
 - **Its manifest names Blitz's workspace**, which is not here, so nothing builds it as it is.
+- **Files of ours beside it**: this one, and `examples/preact/vendor/LICENSE`, Preact's licence at
+  10.29.4 from its repository, as the example ships the builds without it.
 
 | Change | The test |
 |---|---|
+| **Its manifest, written out**, in `Cargo.toml`: each field and dependency Blitz's workspace gave it, as `cargo package` would write them, with Blitz's crates pinned with `=`. Where it departs: Boa from crates.io, not Blitz's fork, and without Temporal, the third of its default features, which takes ICU's calendar at `~2.3`; `boa_runtime` without its `fetch()`, as this crate registers its own | The ports build it, for `x86_64-unknown-nitrox` and for the host |
+| **Its `file:` arm**, in `src/fetch.rs`: `Url::to_file_path`, which `url` offers Unix and Windows alone, is the URL's path percent-decoded elsewhere, and `percent-encoding` a dependency | The ports' build for `x86_64-unknown-nitrox`: without it, `to_file_path` is no method of `Url` there |

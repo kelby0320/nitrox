@@ -52,8 +52,16 @@ impl ScriptFetcher for DefaultScriptFetcher {
     fn fetch(&self, url: &Url) -> Result<String, FetchError> {
         match url.scheme() {
             "file" => {
+                #[cfg(any(unix, windows))]
                 let path = url
                     .to_file_path()
+                    .map_err(|_| FetchError::InvalidData(format!("invalid file URL: {url}")))?;
+                // Nitrox: `url` offers `to_file_path` on Unix and Windows alone; elsewhere the
+                // path is the URL's, percent-decoded.
+                #[cfg(not(any(unix, windows)))]
+                let path = percent_encoding::percent_decode_str(url.path())
+                    .decode_utf8()
+                    .map(|path| std::path::PathBuf::from(path.as_ref()))
                     .map_err(|_| FetchError::InvalidData(format!("invalid file URL: {url}")))?;
                 std::fs::read_to_string(path).map_err(FetchError::Io)
             }
