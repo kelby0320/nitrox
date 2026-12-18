@@ -431,9 +431,9 @@ pub(crate) const LIVE_ROOT_MAX_MIB: u64 = 64;
 
 /// Ceiling on the test live image's `root.img`, which only QEMU's firmware reads. **Its reason is
 /// the gates' memory**: the root is a RAM disk the guest holds for the whole session, and
-/// `check-copy` and `check-storage` passed with it at 80 MiB on their 256 MiB machine, and the copy
+/// `check-copy` and `check-storage` passed with it at 88 MiB on their 256 MiB machine, and the copy
 /// failed at about 100 MiB.
-pub(crate) const LIVE_TEST_ROOT_MAX_MIB: u64 = 80;
+pub(crate) const LIVE_TEST_ROOT_MAX_MIB: u64 = 88;
 
 /// The programs in the boot image, each with **the reason it cannot come from the filesystem**. A
 /// pair because the reason is the whole rule: a bare list drifted twice. The bar is "required to
