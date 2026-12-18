@@ -16,7 +16,7 @@ pub mod trust;
 mod tests;
 
 pub use address::with_scheme;
-pub use client::{Answer, Choices, Client, Failure, Request, join};
+pub use client::{Answer, Choices, Client, Failure, Origin, Request, join};
 pub use jar::date;
 pub use ureq;
 

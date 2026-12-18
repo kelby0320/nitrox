@@ -37,6 +37,7 @@ fn post(url: &str, body: &str) -> Request {
         url: url.to_string(),
         headers: Vec::new(),
         body: Some((String::from("application/x-www-form-urlencoded"), body.as_bytes().to_vec())),
+        origin: None,
     }
 }
 
@@ -222,4 +223,39 @@ fn an_answers_url_keeps_its_fragment_through_redirects() {
     assert_eq!(url("/hop#kept"), format!("{base}/end#kept"));
     assert_eq!(url("/named#old"), format!("{base}/end#named"));
     assert_eq!(url("/hop"), format!("{base}/end"));
+}
+
+/// **A request held to an origin keeps it at every hop**: a redirect within it is followed, and
+/// one away from it, or a first URL of another, fails unasked, so a page's script cannot be led
+/// to another site with that site's cookies.
+#[test]
+fn a_request_held_to_an_origin_follows_no_redirect_away_from_it() {
+    let (port, heard) = servers::hearing(3, |asked: &Heard| match asked.path.as_str() {
+        "/same" => answered("302 Found", "Location: /landed\r\n", b""),
+        "/away" => {
+            let elsewhere = asked.header("host").unwrap_or_default().replace("127.0.0.1", "localhost");
+            answered("302 Found", &format!("Location: http://{elsewhere}/taken\r\n"), b"")
+        }
+        _ => answered("200 OK", "", b"ok"),
+    });
+    let client = client(choices());
+    let held = |path: &str| Request {
+        origin: crate::Origin::of(&format!("http://127.0.0.1:{port}/")),
+        ..Request::get(&format!("http://127.0.0.1:{port}{path}"))
+    };
+    let same = client.send(held("/same"), None, &|| false).unwrap();
+    assert_eq!((same.url, same.status), (format!("http://127.0.0.1:{port}/landed"), 200));
+    let away = client.send(held("/away"), None, &|| false).err().unwrap();
+    let to = format!("http://localhost:{port}/taken");
+    assert!(matches!(&away, Failure::Origin(url) if *url == to), "{away:?}");
+    assert_eq!(
+        said::failure(&away, &trust::read(Path::new("/nowhere"))),
+        format!("{to}, of another origin than the page's")
+    );
+    let first = Request { url: format!("http://localhost:{port}/first"), ..held("/") };
+    assert!(matches!(client.send(first, None, &|| false), Err(Failure::Origin(_))));
+    let heard: Vec<String> = heard.lock().unwrap().iter().map(|h| h.path.clone()).collect();
+    assert_eq!(heard, ["/same", "/landed", "/away"], "nothing asked away from the origin");
+    let default_port = crate::Origin::of("https://a.example/").unwrap();
+    assert_eq!(Some(default_port), crate::Origin::of("HTTPS://A.example:443/x"));
 }

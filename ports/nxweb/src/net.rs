@@ -276,8 +276,13 @@ impl Shared {
             return Err(format!("this CPU lacks {}, which TLS here needs", self.missing.join(", ")));
         }
         headers.push((String::from("accept-language"), String::from("en")));
-        let request =
-            libhttps::Request { method: asked.method.clone(), url: asked.url.clone(), headers, body: asked.body };
+        let request = libhttps::Request {
+            method: asked.method.clone(),
+            url: asked.url.clone(),
+            headers,
+            body: asked.body,
+            origin: None,
+        };
         let said = |failure: Failure| said::failure(&failure, &self.trust);
         let answer: Answer = self.client.send(request, Some(&self.jar), stopped).map_err(said)?;
         let header = |name: &str| answer.headers.get(name).and_then(|v| v.to_str().ok()).map(String::from);
