@@ -67,17 +67,7 @@ fn thrown_in_another_origin(ctx: &DomCtx, error: &JsError) -> bool {
 /// exception. Exceptions thrown by the handlers themselves are recorded (via
 /// [`report_js_error`]) but do not fire further `error` events.
 fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError, muted: bool) {
-    let listeners: Vec<Listener> = {
-        let mut state = ctx.state.borrow_mut();
-        match state.window_listeners.get_mut("error") {
-            Some(listeners) => {
-                let cloned = listeners.clone();
-                listeners.retain(|l| !l.once);
-                cloned
-            }
-            None => Vec::new(),
-        }
-    };
+    let listeners = window_listeners(ctx, "error");
     let onerror = context
         .global_object()
         .get(js_string!("onerror"), context)
@@ -115,6 +105,10 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError, mu
         if super::past_deadline(context) {
             return;
         }
+        let_go_once(
+            ctx.state.borrow_mut().window_listeners.get_mut("error"),
+            &listener,
+        );
         if let Err(error) = listener
             .callback
             .call(&global, &[event_obj.clone().into()], context)
@@ -134,6 +128,30 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError, mu
         if let Err(error) = handler.call(&global, &args, context) {
             report_js_error(ctx, context, "error event listener", &error);
         }
+    }
+}
+
+/// The window's listeners for `name`, as they are when its dispatch begins.
+fn window_listeners(ctx: &DomCtx, name: &str) -> Vec<Listener> {
+    let state = ctx.state.borrow();
+    state
+        .window_listeners
+        .get(name)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Nitrox: `listener`, if a `once` one, let go from `listeners` as it is called rather than as its
+/// dispatch begins, so that one a deadline skips is kept for the next event.
+fn let_go_once(listeners: Option<&mut Vec<Listener>>, listener: &Listener) {
+    let same = |l: &Listener| {
+        JsObject::equals(&l.callback, &listener.callback) && l.capture == listener.capture
+    };
+    if listener.once
+        && let Some(listeners) = listeners
+        && let Some(at) = listeners.iter().position(same)
+    {
+        listeners.remove(at);
     }
 }
 
@@ -302,17 +320,15 @@ impl ScriptRuntime {
         'chain: for &node_id in chain {
             // Gather listeners for this node: `addEventListener` listeners plus
             // an `on<event>` property handler (if any)
-            let mut callbacks: Vec<JsObject> = Vec::new();
+            let mut callbacks: Vec<Listener> = Vec::new();
             {
-                let mut state = ctx.state.borrow_mut();
+                let state = ctx.state.borrow();
                 if let Some(listeners) = state
                     .node_listeners
-                    .get_mut(&node_id)
-                    .and_then(|map| map.get_mut(name))
+                    .get(&node_id)
+                    .and_then(|map| map.get(name))
                 {
-                    callbacks.extend(listeners.iter().map(|l| l.callback.clone()));
-                    // `once` listeners are removed at dispatch time
-                    listeners.retain(|l| !l.once);
+                    callbacks.extend(listeners.iter().cloned());
                 }
             }
             let wrapper = ctx.state.borrow().node_wrappers.get(&node_id).cloned();
@@ -320,7 +336,11 @@ impl ScriptRuntime {
                 if let Ok(handler) = wrapper.get(on_name.clone(), context) {
                     if let Some(handler) = handler.as_object() {
                         if handler.is_callable() {
-                            callbacks.push(handler);
+                            callbacks.push(Listener {
+                                callback: handler,
+                                capture: false,
+                                once: false,
+                            });
                         }
                     }
                 }
@@ -336,14 +356,24 @@ impl ScriptRuntime {
             let current_target: JsValue = node_wrapper(&ctx, node_id, context).into();
             crate::dom::define_value(&event_obj, "currentTarget", current_target.clone(), context);
 
-            for callback in callbacks {
+            for listener in callbacks {
                 // Nitrox: past the deadline no listener starts.
                 if super::past_deadline(context) {
                     break 'chain;
                 }
+                let_go_once(
+                    ctx.state
+                        .borrow_mut()
+                        .node_listeners
+                        .get_mut(&node_id)
+                        .and_then(|map| map.get_mut(name)),
+                    &listener,
+                );
                 any_called = true;
                 if let Err(error) =
-                    callback.call(&current_target, &[event_obj.clone().into()], context)
+                    listener
+                        .callback
+                        .call(&current_target, &[event_obj.clone().into()], context)
                 {
                     report_js_error(&ctx, context, "event listener", &error);
                 }
@@ -364,17 +394,7 @@ impl ScriptRuntime {
 
         // Window-level listeners
         if bubbles && !event_ref(&event_obj, &|event| event.stopped.get()) {
-            let listeners: Vec<Listener> = {
-                let mut state = ctx.state.borrow_mut();
-                match state.window_listeners.get_mut(name) {
-                    Some(listeners) => {
-                        let cloned = listeners.clone();
-                        listeners.retain(|l| !l.once);
-                        cloned
-                    }
-                    None => Vec::new(),
-                }
-            };
+            let listeners = window_listeners(&ctx, name);
             if !listeners.is_empty() {
                 let global: JsValue = context.global_object().into();
                 crate::dom::define_value(&event_obj, "currentTarget", global.clone(), context);
@@ -383,6 +403,10 @@ impl ScriptRuntime {
                     if super::past_deadline(context) {
                         break;
                     }
+                    let_go_once(
+                        ctx.state.borrow_mut().window_listeners.get_mut(name),
+                        &listener,
+                    );
                     any_called = true;
                     if let Err(error) =
                         listener
@@ -437,17 +461,7 @@ impl ScriptRuntime {
         let ctx = self.ctx.clone();
         let context = &mut self.context;
 
-        let listeners: Vec<Listener> = {
-            let mut state = ctx.state.borrow_mut();
-            match state.window_listeners.get_mut(name) {
-                Some(listeners) => {
-                    let cloned = listeners.clone();
-                    listeners.retain(|l| !l.once);
-                    cloned
-                }
-                None => Vec::new(),
-            }
-        };
+        let listeners = window_listeners(&ctx, name);
 
         let global: JsValue = context.global_object().into();
         let event_obj = create_event(&ctx, name, false, false, &global, context);
@@ -459,6 +473,10 @@ impl ScriptRuntime {
             if super::past_deadline(context) {
                 return any_called;
             }
+            let_go_once(
+                ctx.state.borrow_mut().window_listeners.get_mut(name),
+                &listener,
+            );
             any_called = true;
             if let Err(error) =
                 listener

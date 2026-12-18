@@ -348,3 +348,36 @@ fn past_the_deadline_an_expression_tries_no_later_start() {
         started.elapsed()
     );
 }
+
+/// A click on `#b`, as the user agent dispatches one.
+fn click(doc: &ScriptDocument) -> DomEvent {
+    let inner = doc.inner();
+    let b = inner.query_selector("#b").unwrap().unwrap();
+    DomEvent::new(
+        b,
+        inner
+            .get_node(b)
+            .unwrap()
+            .synthetic_click_event(Modifiers::empty()),
+        EventDispatchSource::UserAgent,
+        doc.clock_now(),
+    )
+}
+
+#[test]
+fn a_once_listener_the_deadline_skips_is_kept_for_the_next_event() {
+    let mut doc = ScriptDocument::from_html(
+        "<button id=b>b</button><script>
+            b.addEventListener('click', () => { if (!window.looped) { window.looped = true; for (;;) {} } });
+            b.addEventListener('click', () => __blitz_send_message('once'), { once: true });
+         </script>",
+        DocumentConfig::default(),
+    );
+    doc.execute_scripts();
+    for told in [&[][..], &["once"], &[]] {
+        soon(&mut doc);
+        doc.dispatch_dom_event(click(&doc));
+        doc.take_js_errors();
+        assert_eq!(doc.take_messages(), told);
+    }
+}
