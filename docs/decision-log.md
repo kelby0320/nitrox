@@ -41306,3 +41306,4 @@ published, then each change of ours a commit with its tests.
 - **Deferred**, each with a trigger: a script a script inserts, `XMLHttpRequest`, `fetch()`'s other
   methods and bodies, navigation by script, CORS, a module's imports fetched ahead, and a long
   built-in under the limit.
+- **On the laptop**, the maintainer tried the image from this branch: scripts work.

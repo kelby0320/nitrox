@@ -1738,7 +1738,7 @@ step. Where it departs:
   crates.
 - **The live roots are 62 MiB for the release and 82 MiB for the test image**, under their 64 and
   88, as estimated; `check-copy` and `check-storage` pass at the test root's size.
-- **On the laptop**, a lightly scripted real page, is the maintainer's, as Part F's was.
+- **On the laptop**, the maintainer tried pages' scripts on the image from this branch: they work.
 
 ---
 
