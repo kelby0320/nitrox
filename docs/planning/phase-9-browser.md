@@ -2,12 +2,14 @@
 
 Part of the [Nitrox Implementation Plan index](implementation-plan.md), which holds the
 current status, the full phase list, and the cross-cutting workstreams. This phase is
-**planned, not built** — nothing below describes current behaviour.
+**complete**; as a plan, nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-12-14, on `main` at #506's merge (`6940a3a8`): eight
 parts, A–H, a PR each, G a stretch; Part A detailed 2026-12-14, built 2026-12-14; Part B detailed
 2026-12-15, built 2026-12-15; Part C detailed 2026-12-15, built 2026-12-15; Part D detailed
-2026-12-16, built 2026-12-16; Part E detailed 2026-12-16, built 2026-12-16.**
+2026-12-16, built 2026-12-16; Part E detailed 2026-12-16, built 2026-12-16; Part F done
+2026-12-17; Part G detailed 2026-12-17, built 2026-12-17; Part H's Miri run triaged 2026-12-18;
+the Definition of Done checked 2026-12-18 — Phase 9 complete.**
 
 ---
 
@@ -1747,6 +1749,38 @@ step. Where it departs:
 As Phase 8's Part G: the kernel and the job's targets the phase changed, under both models,
 triaged. The ports, `nxweb` among them, are not in the job: their `unsafe` is their crates'.
 
+**Run 2026-12-18, at `9596b7dd`**, #520's merge: the kernel and all thirty-four of the job's
+userspace targets under Stacked Borrows through `cargo xtask miri`, side by side, the kernel in 125
+minutes and the thirty-four in 127; and beside them under Tree Borrows the whole kernel, in 215,
+and the three userspace targets the phase changed, in 14.
+- **The targets the phase changed**, measured from #506's merge, `6940a3a8`: the kernel and three
+  of the job's userspace targets, `libkern`, `libheap` and `libos`, each in code. Of those the job
+  leaves out, the phase changed `netstack` and `libnet`, and the ports are its own.
+- **No undefined behaviour in either model.** Under Stacked Borrows 3,773 tests pass, the kernel's
+  1,495 and userspace's 2,278; under Tree Borrows the kernel's 1,495, and `libheap`'s 18,
+  `libos`'s 163 and `libkern`'s 36. 25 are ignored with their reasons: the 24 of Phase 8's run, and
+  the test its Part G ignored. None was added in the phase.
+- **The kernel's integer-to-pointer casts are at 41 sites, as at Phase 8's end**, the same 41 in
+  both models, and the phase wrote none of their lines. `libos`'s are Phase 8's, on lines the phase
+  did not change.
+- **The phase's `unsafe` that a host test reaches ran under both models**: `libheap`'s engine,
+  its size classes to 64 KiB, a zeroed allocation left unwritten where its memory is fresh, and a
+  large one grown in place or moved, over the tests' lazy source; the kernel's unmap, taking back
+  each page's frame in batches and as an address space is dropped; a handle table's `Closed`,
+  carrying its object out; and a watch's `Ready` posted to its queue. The rest is the target's:
+  `libheap`'s anonymous source and its registration as the global allocator, `libos`'s watch call,
+  and the `std` patch.
+- **`libnet`, run by name under both models**: its 31 tests pass, and the three `unsafe` blocks the
+  phase added, in its tests, are each a mock's handle wrapped, a number and no memory. The job
+  leaves it out still, its reason now saying so; it had said `libnet` has no `unsafe`.
+- **Not run**, as the job leaves them out: `netstack`, whose library has none; the ports, whose
+  tests run Blitz, Stylo, vello, Boa and TLS whole, and whose `unsafe` is their crates', `nxweb`'s
+  one borrowing `std`'s namespace; and `test-harness`, a boot's.
+- **CI's nightly Miri job passed each of its five runs in the phase**, on `main` from 2026-12-14 to
+  2026-12-18.
+
+Part H's condition is met: what Miri reports at the phase's end is triaged.
+
 ---
 
 ### The parallel track: package management and system administration
@@ -1807,6 +1841,21 @@ on the laptop is a thing somebody wants to do twice.
 - **The browser renders and navigates a real page, over the network, on real hardware** (F).
 - **The same in a gate**, against a site on the host, so CI holds everything but the laptop (E).
 - **Miri at the phase's end** triaged (H).
+
+### Checked 2026-12-18
+
+On `phase-9/h-miri`, whose code is `main`'s at #520's merge (`9596b7dd`) but for the reason the Miri
+job gives for leaving `libnet` out, each item by what holds it: all met.
+- **A real page on real hardware**: met 2026-12-17, by the maintainer's hand (F). The live stick on
+  the laptop, over its Realtek: Wikipedia's and Hacker News's pages over HTTPS, a link followed,
+  Back and Forward, reload, scrolling, Stop, a typed address, the window resized and the clipboard
+  both ways; and after Part G, pages' scripts. No gate can hold it.
+- **The same in a gate**: met. `check-web` passed under KVM in CI's run on `main` at `9596b7dd`,
+  and locally at the same code: `nxweb` over HTTPS from a site on the host, each page the host's
+  render by hash and on the screen, a link through a redirect, the wheel and End, Back and Forward,
+  a form posted once with its cookies, and Part G's scripted pages, the time limit and Preact's
+  TodoMVC.
+- **Miri**: triaged, Part H above.
 
 ### What Phase 9 does not do
 

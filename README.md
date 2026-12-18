@@ -23,7 +23,7 @@ BSDs. aarch64 is designed in through the kernel's architecture layer, and not ye
 
 ## Where it stands
 
-**Pre-v0.1.** Phases 0–8 are built:
+**Pre-v0.1.** Phases 0–9 are built:
 - the kernel and its capability substrate;
 - the services;
 - a windowed desktop, with a graphical greeter, a compositor, a terminal, a file manager and an
@@ -33,10 +33,12 @@ BSDs. aarch64 is designed in through the kernel's architecture layer, and not ye
 - USB keyboards, mice and sticks;
 - Rust's `std`, on which programs built from their published source run: ripgrep is `/bin/rg`;
 - networking: QEMU's e1000e and the laptop's Realtek, a TCP/IP server, sockets that are
-  capabilities, `std::net`, and `fetch`, over HTTPS.
+  capabilities, `std::net`, and `fetch`, over HTTPS;
+- a browser, `nxweb`, on Blitz: real pages over HTTPS, with their scripts.
 
 The system call ABI, the wire formats and the kernel's internals are not yet stable. The plan is in
-[`implementation-plan.md`](docs/planning/implementation-plan.md): a browser next.
+[`implementation-plan.md`](docs/planning/implementation-plan.md): every phase it sets out is built,
+the browser last.
 
 ## Building it
 

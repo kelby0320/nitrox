@@ -41333,3 +41333,45 @@ reproduced first, the two the review left unverified probed):
   `browser.md` say, the maintainer's call.
 - **Tests for what the review found unheld**, and two older tests made deterministic, one load-bound
   since a page builds its scripts' context. `nxweb` is 15,974,256 bytes.
+
+## 2026-12-18 — Phase 9 Part H: Miri at the phase's end
+
+**Part H is done**: what Miri reports at Phase 9's end is triaged
+([`phase-9-browser.md`](planning/phase-9-browser.md) § Part H), on `phase-9/h-miri` from `main` at
+#520's merge, `9596b7dd`.
+
+- **The kernel and all thirty-four of the job's userspace targets** ran under Stacked Borrows, and
+  under Tree Borrows the whole kernel and the three userspace targets the phase changed, `libheap`,
+  `libos` and `libkern`. **No undefined behaviour in either model**: 3,773 tests pass under Stacked
+  Borrows, and the 25 ignored are Phase 8's.
+- **The kernel's integer-to-pointer casts are at 41 sites, as at Phase 8's end**, and the phase
+  wrote none of their lines.
+- **The phase's `unsafe` that a host test reaches ran under both models**: `libheap`'s engine, its
+  classes, zeroed allocations and growth in place; the kernel's unmap in batches, a handle table's
+  `Closed` and a watch's `Ready`. The rest runs only on the target.
+- **`libnet`'s tests took three `unsafe` blocks in the phase**, each a mock's handle wrapped, a
+  number and no memory: run by name under both models, 31 tests passing. The job leaves
+  it out still, and its reason, which said `libnet` has no `unsafe`, now says what it has.
+- **CI's nightly Miri job passed each of its five runs in the phase.**
+
+## 2026-12-18 — Phase 9 complete: the Definition of Done checked
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § Definition of Done, checked on
+`phase-9/h-miri`, whose code is `main`'s at #520's merge (`9596b7dd`) but for the Miri job's reason
+for leaving `libnet` out (§ Checked 2026-12-18): all met.
+
+- **A real page over the network on real hardware**: Part F, by the maintainer's hand: Wikipedia's
+  and Hacker News's pages over HTTPS on the laptop's Realtek, links, Back and Forward, and after
+  Part G pages' scripts.
+- **The same in a gate**: `check-web`, under KVM in CI on `main` at `9596b7dd`: `nxweb` against a
+  site on the host, each page the host's render, navigation, a form, and scripted pages.
+- **Miri**: triaged, the entry above.
+
+**Phase 9 — the browser — is complete**: eight parts, A–H, G the stretch and built. `nxweb`, a port
+on Blitz and Stylo with scripts on Boa, renders and navigates real pages over HTTPS, under QEMU and
+on the laptop. Beneath it the phase built programs and heaps past their old limits, a readiness
+watch for any waitable and a window for a `std` program, and patched `blitz-dom`'s tables and late
+images here. Left for later, as decided, each with its trigger: lazy memory objects and the 16 MiB
+cap, per-process memory limits, tabs, history and cookies kept across sessions, HTTP/2, CORS, and
+the rest of the plan's list. It is the last phase the plan sets out: the docs that spoke of the
+browser as to come now describe it as built, the overview, the README and the root `CLAUDE.md`.

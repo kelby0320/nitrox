@@ -1,12 +1,12 @@
 # Nitrox — Architecture Overview
 
-**Status:** Phases 0–8 complete (Phase 8 closed 2026-12-14) — the kernel, capability
+**Status:** Phases 0–9 complete (Phase 9 closed 2026-12-18) — the kernel, capability
 substrate, boot to userspace, the service ecosystem, **a usable windowed desktop**, bare metal,
-USB, Rust's `std` and networking are all built and running. A release image boots to a graphical
-greeter, under QEMU and on the target laptop from its own disk; a login starts a session with a
-compositor, a shared toolkit, and four applications (`nxterm`, `nxfiles`, `nxedit`, and since Phase 9
-Part E the browser, `nxweb`, a port: [`browser.md`](browser.md)). The typed shell is built through
-Milestone 5 and the display arm through Milestone 15.
+USB, Rust's `std`, networking and a browser are all built and running. A release image boots to a
+graphical greeter, under QEMU and on the target laptop from its own disk; a login starts a session
+with a compositor, a shared toolkit, and four applications (`nxterm`, `nxfiles`, `nxedit`, and the
+browser, `nxweb`, a port: [`browser.md`](browser.md)). The typed shell is built through Milestone 5
+and the display arm through Milestone 15.
 
 The sections below describing the display server, compositor and windowing **are no longer
 forward-looking** — an earlier version of this line said they were, and it stayed that way for
@@ -33,7 +33,11 @@ bytes to and from its typed stages. See [`toolchain.md`](toolchain.md).
 **Phase 8 — networking — is complete** (2026-12-14): a Nitrox program fetches a page over HTTPS,
 under QEMU on the e1000e and on the laptop on its Realtek, through `netstack`, a userspace server
 on smoltcp, sockets that are capabilities, and `std::net`. See [`networking.md`](networking.md).
-The browser is next ([`phase-9-browser.md`](../planning/phase-9-browser.md)).
+
+**Phase 9 — the browser — is complete** (2026-12-18): `nxweb`, a port on Blitz, renders and
+navigates real pages over HTTPS, with their scripts on Boa, under QEMU and on the laptop. See
+[`browser.md`](browser.md) and [`phase-9-browser.md`](../planning/phase-9-browser.md). It is the
+last phase the plan sets out.
 
 **Re-checked 2026-09-10: the Status line, the division-of-the-system diagram, the runtime-library
 list, and the phase pointers.** Named rather than left as an unqualified "Verified", because an
