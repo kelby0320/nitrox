@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use blitz_dom::{Document, DocumentConfig, UserAgentStylesheet};
-use blitz_html::HtmlDocument;
+use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{
     BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton, MouseEventButtons, PointerCoords,
     UiEvent, UiEventData,
@@ -28,10 +28,12 @@ pub const LIMIT: Duration = Duration::from_secs(2);
 /// what the scripts built.
 const NOSCRIPT_HIDDEN: &str = "noscript { display: none !important; }";
 
-/// `html`'s document under `config`, its scripts to run: `<noscript>` hidden, and Blitz's timer
-/// thread left off, a loop driving its timers. Its scripts run at its first poll.
+/// `html`'s document under `config`, its scripts to run: `<noscript>` hidden, Blitz's HTML parser
+/// for `innerHTML` unless `config` names one, and Blitz's timer thread left off, a loop driving its
+/// timers. Its scripts run at its first poll.
 pub fn scripted(html: &str, mut config: DocumentConfig) -> ScriptDocument {
     config.ua_stylesheets.push(UserAgentStylesheet::parse(NOSCRIPT_HIDDEN));
+    config.html_parser_provider.get_or_insert_with(|| Arc::new(HtmlProvider));
     ScriptDocument::from_base_document(HtmlDocument::from_html(html, config).into_inner()).without_timer_thread()
 }
 

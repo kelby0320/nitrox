@@ -40,6 +40,13 @@ fn a_pages_scripts_build_it_and_its_timers_run() {
     assert!(found(html, true, &[], None, "#later").is_some(), "the timer ran");
 }
 
+/// **`innerHTML` is parsed**, the document given Blitz's HTML parser as `nxweb`'s is.
+#[test]
+fn inner_html_is_parsed() {
+    let html = "<ul id=u></ul><script>u.innerHTML = '<li id=made>made</li>';</script>";
+    assert!(found(html, true, &[], None, "#made").is_some());
+}
+
 /// **A page of an origin has storage, and one of none is denied it**, as `nxweb` gives it.
 #[test]
 fn a_page_of_an_origin_has_storage() {
