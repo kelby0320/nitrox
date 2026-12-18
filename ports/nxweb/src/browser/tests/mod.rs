@@ -47,6 +47,9 @@ fn site(dir: &Path) {
     fs::write(dir.join("dot.png"), png).unwrap();
 }
 
+/// Whether `/held.png` may be answered: a test lets it go once it has what it needs before.
+static HELD_GOES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The site at `dir`, served: its files, a redirect setting a cookie, and the form's answer.
 fn serve(dir: PathBuf) -> servers::Serving {
     servers::serving(move |heard: &Heard| {
@@ -75,6 +78,12 @@ fn serve(dir: PathBuf) -> servers::Serving {
             ("GET", "/hop") => reply("302 Found", "Location: /dot.png\r\n", b""),
             ("GET", "/tofrag") => reply("302 Found", "Location: /frag.html#deep\r\n", b""),
             ("GET", "/hopfrag") => reply("302 Found", "Location: /frag.html\r\n", b""),
+            ("GET", "/held.png") => {
+                while !HELD_GOES.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                reply("200 OK", "", &fs::read(dir.join("dot.png")).unwrap_or_default())
+            }
             ("GET", "/slow.png") => {
                 std::thread::sleep(Duration::from_millis(600));
                 reply("200 OK", "", &fs::read(dir.join("dot.png")).unwrap_or_default())
@@ -301,6 +310,9 @@ fn end_and_home_scroll_the_page_to_its_ends() {
     assert_eq!(browser.scrolled().0, 0.0, "Home");
 }
 
+mod fetches;
 mod loads;
+mod origins;
 mod pages;
 mod scripts;
+mod switch;

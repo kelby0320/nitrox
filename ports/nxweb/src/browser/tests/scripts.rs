@@ -25,7 +25,7 @@ fn shows(browser: &mut Browser, expected: &[u8]) {
 }
 
 /// Turn the loop until `find` matches in the page shown, failing past ten seconds.
-fn found(browser: &mut Browser, find: &str) {
+pub(super) fn found(browser: &mut Browser, find: &str) {
     let start = Instant::now();
     loop {
         browser.take();
@@ -40,7 +40,7 @@ fn found(browser: &mut Browser, find: &str) {
 }
 
 /// Turn the loop until a page waits for its scripts.
-fn waits(browser: &mut Browser) {
+pub(super) fn waits(browser: &mut Browser) {
     let start = Instant::now();
     while browser.waiting.is_none() {
         browser.take();
@@ -50,12 +50,12 @@ fn waits(browser: &mut Browser) {
 }
 
 /// Whether `find` matches in the page shown.
-fn has(browser: &Browser, find: &str) -> bool {
+pub(super) fn has(browser: &Browser, find: &str) -> bool {
     browser.shown.as_ref().is_some_and(|s| s.doc.base().query_selector(find).unwrap().is_some())
 }
 
 /// A script that adds an element named `id` holding `text`.
-fn adds(id: &str, text: &str) -> String {
+pub(super) fn adds(id: &str, text: &str) -> String {
     format!("const e = document.createElement('p'); e.id = '{id}'; e.textContent = {text}; document.body.append(e);")
 }
 
@@ -174,14 +174,17 @@ fn fetch_reaches_the_pages_origin_alone() {
     assert_eq!((asked(&served, "/data.txt"), asked(&served, "/taken")), (1, 0), "nothing asked of another origin");
 }
 
-/// **A script reads no `HttpOnly` cookie, and a cookie it sets goes with the page's requests**,
-/// under the path the page's cookies were set for.
+/// **A script reads no `HttpOnly` cookie, nor replaces or sets one, and a cookie it sets goes with
+/// the page's requests**, under the path the page's cookies were set for.
 #[test]
 fn a_script_reads_no_http_only_cookie_and_its_own_go_out() {
     let dir = scratch("cookies");
     fs::write(dir.join("data.txt"), "data").unwrap();
-    let script =
-        format!("document.cookie = 'script=1'; {} fetch('/httponly/data.txt');", adds("read", "document.cookie"));
+    let script = format!(
+        "document.cookie = 'script=1'; document.cookie = 'secret=stolen'; document.cookie = 'made=1; HttpOnly'; \
+         {} fetch('/httponly/data.txt');",
+        adds("read", "document.cookie")
+    );
     page(&dir, "page.html", &format!("<script>{script}</script>"));
     let served = serve(dir.clone());
     let mut browser = browser(false);
@@ -224,15 +227,39 @@ fn storage_is_the_origins_across_its_pages() {
 #[test]
 fn a_pages_timers_wake_the_loop() {
     let dir = scratch("timers");
-    page(&dir, "page.html", &format!("<script>setTimeout(() => {{ {} }}, 300);</script>", adds("later", "'later'")));
+    let listens = format!(
+        "document.body.addEventListener('click', () => setTimeout(() => {{ {} }}, 300));",
+        adds("later", "'later'")
+    );
+    page(&dir, "page.html", &format!("<div style='height:300px'></div><script>{listens}</script>"));
     let served = serve(dir.clone());
     let mut browser = browser(false);
     browser.open(&format!("http://127.0.0.1:{}/page.html", served.port));
     settled(&mut browser);
+    browser.take();
+    click(&mut browser, 100, 100);
     let wake = browser.wake_at().expect("the timer is a time to wake at");
     assert!(wake > browser.now() && wake <= browser.now() + Duration::from_millis(300));
     assert!(!has(&browser, "#later"));
     found(&mut browser, "#later");
+}
+
+/// **A turn's time runs from when its page is built**: building a page is no script's.
+#[test]
+fn a_turns_time_runs_from_when_its_page_is_built() {
+    let dir = scratch("built-turn");
+    let long: String = (0..20_000).map(|n| format!("<p>{n}</p>")).collect();
+    page(&dir, "page.html", &format!("{long}<script>{}</script>", adds("ran", "'ran'")));
+    let served = serve(dir.clone());
+    let mut browser = browser(false);
+    browser.open(&format!("http://127.0.0.1:{}/page.html", served.port));
+    let start = Instant::now();
+    while !browser.take() {
+        assert!(start.elapsed() < Duration::from_secs(10), "no page built");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let built = Instant::now();
+    assert!(browser.turn() + Duration::from_millis(20) >= built + libpage::LIMIT, "the build took the turn's time");
 }
 
 /// **A script that never ends is stopped at the limit**, and a module so before a top-level
@@ -313,27 +340,105 @@ fn an_answer_kept_from_another_origin_is_not_a_scripts() {
     assert_eq!(asked(&served, "/kept-elsewhere"), 1, "the cache answered the script");
 }
 
-/// **A window's storage holds 16 MiB at most**: past it, the origin handed its areas longest ago
-/// is let go.
+/// **A window's storage holds 16 MiB at most**: past it, the other origin handed its areas
+/// longest ago is let go, never the one handed them, though it was handed them before the rest.
 #[test]
 fn a_windows_storage_lets_go_the_origin_used_longest_ago() {
     let dir = scratch("stores");
-    let fill = "const big = 'x'.repeat(2621000); localStorage.big = big; sessionStorage.big = big;";
+    let fill = "const big = 'x'.repeat(1310500); localStorage.big = big; sessionStorage.big = big;";
     page(&dir, "fill.html", &format!("<script>{fill}</script>"));
     page(&dir, "get.html", &format!("<script>{}</script>", adds("got", "String(localStorage.big?.length)")));
     let (first, second) = (serve(dir.clone()), serve(dir.clone()));
     let mut browser = browser(false);
-    let at = |served: &servers::Serving, file: &str| format!("http://127.0.0.1:{}/{file}", served.port);
-    let mut open = |url: String| {
+    let mut open = |served: &servers::Serving, host: &str, file: &str| {
+        let url = format!("http://{host}:{}/{file}", served.port);
         browser.open(&url);
         settled(&mut browser);
         assert_eq!(browser.url(), url);
+        let base = browser.shown.as_ref().unwrap().doc.base();
+        let got = base.query_selector("#got").unwrap();
+        got.map(|at| base.get_node(at).unwrap().text_content()).unwrap_or_default()
     };
-    open(at(&first, "fill.html"));
-    open(at(&second, "fill.html"));
-    open(at(&second, "get.html"));
-    open(at(&first, "get.html"));
-    let base = browser.shown.as_ref().unwrap().doc.base();
-    let got = base.get_node(base.query_selector("#got").unwrap().unwrap()).unwrap().text_content();
-    assert_eq!(got, "undefined", "the first origin's areas, handed out longest ago, let go");
+    let (a, b, c, d) = ((&first, "127.0.0.1"), (&first, "localhost"), (&second, "127.0.0.1"), (&second, "localhost"));
+    for (served, host) in [a, b, c] {
+        open(served, host, "fill.html");
+    }
+    assert_eq!(open(a.0, a.1, "get.html"), "1310500", "three origins' areas fit");
+    open(d.0, d.1, "fill.html");
+    assert_eq!(open(b.0, b.1, "get.html"), "1310500", "the origin handed its areas kept");
+    assert_eq!(open(a.0, a.1, "get.html"), "1310500", "the origin handed its areas since kept");
+    assert_eq!(open(c.0, c.1, "get.html"), "undefined", "the origin handed its areas longest ago let go");
+}
+
+/// **A module's import from a listener is held to the turn it runs in**, not to the last frame's: a
+/// click after the page has drawn nothing for longer than the limit imports.
+#[test]
+fn an_import_from_a_listener_is_held_to_its_own_turn() {
+    let dir = scratch("import-later");
+    fs::write(dir.join("value.js"), "export const value = 'imported';").unwrap();
+    let listens = format!(
+        "document.body.addEventListener('click', () => import('./value.js').then((m) => {{ {} }}));",
+        adds("imported", "m.value")
+    );
+    page(&dir, "page.html", &format!("<div style='height:300px'></div><script>{listens}</script>"));
+    let served = serve(dir.clone());
+    let mut browser = browser(false);
+    browser.open(&format!("http://127.0.0.1:{}/page.html", served.port));
+    settled(&mut browser);
+    std::thread::sleep(libpage::LIMIT + Duration::from_millis(200));
+    browser.take();
+    click(&mut browser, 100, 100);
+    found(&mut browser, "#imported");
+}
+
+/// **A module's import holds the window no longer than the turn's limit**, however long its server
+/// takes to answer.
+#[test]
+fn an_import_holds_the_window_no_longer_than_the_limit() {
+    let dir = scratch("import-slow");
+    page(&dir, "page.html", "<script type=module>import '/wait6000';</script>");
+    let served = serve(dir.clone());
+    let mut browser = browser(false);
+    browser.open(&format!("http://127.0.0.1:{}/page.html", served.port));
+    let (start, mut longest) = (Instant::now(), Duration::ZERO);
+    while browser.loading() || browser.shown.is_none() {
+        browser.take();
+        let turn = Instant::now();
+        browser.frame();
+        longest = longest.max(turn.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(20), "not settled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(longest < libpage::LIMIT + Duration::from_millis(500), "a frame took {longest:?}");
+}
+
+/// **A turn whose scripts ran out of time wakes the loop at once**, for the work it left; a turn
+/// that ran long for anything else does not.
+#[test]
+fn a_turn_that_ran_out_wakes_the_loop_at_once_and_a_slow_one_does_not() {
+    let dir = scratch("left-over");
+    let later = format!("Promise.resolve().then(() => {{ {} }});", adds("later", "'later'"));
+    page(&dir, "loops.html", &format!("<script>setTimeout(() => {{ {later} for (;;) {{}} }}, 50);</script>"));
+    page(&dir, "quiet.html", "<p>Quiet.</p>");
+    let served = serve(dir.clone());
+    let mut browser = browser(false);
+    browser.open(&format!("http://127.0.0.1:{}/loops.html", served.port));
+    let start = Instant::now();
+    while !browser.due() || !browser.shown.as_ref().is_some_and(|s| s.doc.left_over()) {
+        browser.take();
+        browser.frame();
+        assert!(start.elapsed() < Duration::from_secs(10), "no turn ran out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!has(&browser, "#later"), "the job waits for the next turn");
+    browser.take();
+    browser.frame();
+    assert!(has(&browser, "#later"));
+
+    browser.open(&format!("http://127.0.0.1:{}/quiet.html", served.port));
+    settled(&mut browser);
+    browser.take();
+    browser.frame();
+    std::thread::sleep(libpage::LIMIT + Duration::from_millis(100));
+    assert_eq!((browser.wake_at(), browser.due()), (None, false), "a turn past its time with no script left");
 }

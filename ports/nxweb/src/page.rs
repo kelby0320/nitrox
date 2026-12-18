@@ -10,7 +10,7 @@ use std::time::Instant;
 use libpage::blitz_dom::{DocGuard, DocGuardMut, Document};
 use libpage::blitz_html::HtmlDocument;
 use libpage::blitz_traits::events::UiEvent;
-use libpage::blitz_traits::net::{Bytes, NetHandler, Url};
+use libpage::blitz_traits::net::Url;
 use libpage::blitz_traits::time::Timestamp;
 use libpage::blitz_vibey_script::{
     AREA_MAX, FetchAnswer, FetchError, Fetched, ScriptDocument, ScriptFetcher, ScriptRequest, SharedArea,
@@ -84,9 +84,10 @@ impl Doc {
         }
     }
 
-    /// Whether its scripts have work a deadline left for the next turn.
-    pub fn left_over(&self, deadline: Instant) -> bool {
-        matches!(self, Doc::Scripted(doc) if doc.fetches_waiting() > 0 || Instant::now() >= deadline)
+    /// Whether its scripts have work a deadline left for the next turn: the last call into them
+    /// ran out of time. An answer come since rings the window itself.
+    pub fn left_over(&self) -> bool {
+        matches!(self, Doc::Scripted(doc) if doc.ran_out())
     }
 
     /// Its scripts' errors since the last call, each cut for the log.
@@ -98,35 +99,19 @@ impl Doc {
     }
 }
 
-/// The external scripts a page names, by URL, as they come: their text, or why there is none.
-pub type Scripts = Arc<Mutex<HashMap<String, Result<String, String>>>>;
+/// The external scripts a page names, by URL, as they come: their text and the URL each came from,
+/// or why there is none.
+pub type Scripts = Arc<Mutex<HashMap<String, Result<(String, String), String>>>>;
 
-/// Fetch `url`, a script the page names, through the page's provider, as its other resources
-/// are, into `scripts`.
-pub fn fetch_ahead(provider: &Provider, url: &Url, scripts: &Scripts) {
-    use libpage::blitz_traits::net::{NetProvider, Request};
-    let handler = Box::new(Ahead { url: url.to_string(), scripts: scripts.clone() });
-    provider.fetch(0, Request::get(url.clone()), handler);
-}
-
-/// Where a script fetched ahead goes.
-struct Ahead {
-    url: String,
-    scripts: Scripts,
-}
-
-impl NetHandler for Ahead {
-    fn bytes(self: Box<Self>, _: String, bytes: Bytes) {
-        if let Ok(mut scripts) = self.scripts.lock() {
-            scripts.insert(self.url, Ok(String::from_utf8_lossy(&bytes).into_owned()));
+/// Fetch `url`, a script the page names, through the page's provider, into `scripts`; a module's
+/// held to `origin` at every hop.
+pub fn fetch_ahead(provider: &Provider, url: &Url, origin: Option<&Origin>, scripts: &Scripts) {
+    let (key, scripts) = (url.to_string(), scripts.clone());
+    provider.script_ahead(url, origin, move |fetched| {
+        if let Ok(mut scripts) = scripts.lock() {
+            scripts.insert(key, fetched);
         }
-    }
-
-    fn error(self: Box<Self>, _: String, why: String) {
-        if let Ok(mut scripts) = self.scripts.lock() {
-            scripts.insert(self.url, Err(why));
-        }
-    }
+    });
 }
 
 /// A page's scripts' way to the network: its scripts fetched ahead, a module's import fetched
@@ -139,17 +124,20 @@ pub struct PageFetcher {
     pub provider: Arc<Provider>,
     /// Its scripts fetched ahead.
     pub scripts: Scripts,
-    /// The turn's deadline.
+    /// The deadline of the window's turn, the browser's.
     pub deadline: Rc<Cell<Instant>>,
 }
 
 impl ScriptFetcher for PageFetcher {
-    fn fetch(&self, url: &Url, _: Option<&Origin>) -> Result<Fetched, FetchError> {
+    fn fetch(&self, url: &Url, origin: Option<&Origin>) -> Result<Fetched, FetchError> {
         // TODO(imports-ahead): a module's import, never fetched ahead, is fetched here while the
         // window waits.
         let ahead = self.scripts.lock().ok().and_then(|scripts| scripts.get(url.as_str()).cloned());
-        let fetched = ahead.unwrap_or_else(|| self.net.fetch_now(url, self.deadline.get()));
-        fetched.map(|text| Fetched { url: url.clone(), text }).map_err(FetchError::InvalidData)
+        let (from, text) = ahead
+            .unwrap_or_else(|| self.net.fetch_now(url, origin, self.deadline.get()))
+            .map_err(FetchError::InvalidData)?;
+        let url = Url::parse(&from).map_err(|_| FetchError::InvalidData(format!("an answer from {from}")))?;
+        Ok(Fetched { url, text })
     }
 
     fn fetch_async(&self, request: ScriptRequest, answer: FetchAnswer) {
@@ -168,29 +156,25 @@ pub struct Stores {
 
 impl Stores {
     /// The areas of `url`'s origin, made if new; `None` for a page of no origin, `data:` or
-    /// `about:`. `file:` pages share one. Past [`STORAGE_MAX`] in all, the origins handed out
-    /// longest ago are let go, never this one.
+    /// `about:`. `file:` pages share one. Past [`STORAGE_MAX`] in all, the other origins handed
+    /// out longest ago are let go; this one is marked handed out after.
     pub fn areas(&mut self, url: &Url) -> Option<(SharedArea, SharedArea)> {
         let origin = match url.scheme() {
             "http" | "https" => url.origin().ascii_serialization(),
             "file" => String::from("file:"),
             _ => return None,
         };
-        self.handed += 1;
-        let at = match self.origins.iter().position(|(o, ..)| *o == origin) {
-            Some(at) => at,
-            None => {
-                self.origins.push((origin.clone(), SharedArea::default(), SharedArea::default(), 0));
-                self.origins.len() - 1
-            }
-        };
-        self.origins[at].3 = self.handed;
+        if !self.origins.iter().any(|(o, ..)| *o == origin) {
+            self.origins.push((origin.clone(), SharedArea::default(), SharedArea::default(), 0));
+        }
         while self.bytes() > STORAGE_MAX {
             let oldest = self.origins.iter().enumerate().filter(|(_, (o, ..))| *o != origin).min_by_key(|(_, e)| e.3);
             let Some((oldest, _)) = oldest else { break };
             self.origins.remove(oldest);
         }
-        let (_, local, session, _) = self.origins.iter().find(|(o, ..)| *o == origin)?;
+        self.handed += 1;
+        let (_, local, session, handed) = self.origins.iter_mut().find(|(o, ..)| *o == origin)?;
+        *handed = self.handed;
         Some((local.clone(), session.clone()))
     }
 
@@ -227,3 +211,6 @@ pub fn cut(line: &str) -> String {
         None => first.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests;

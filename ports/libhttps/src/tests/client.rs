@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::io::Write;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ureq::http::Method;
 
@@ -38,6 +38,7 @@ fn post(url: &str, body: &str) -> Request {
         headers: Vec::new(),
         body: Some((String::from("application/x-www-form-urlencoded"), body.as_bytes().to_vec())),
         origin: None,
+        deadline: None,
     }
 }
 
@@ -206,6 +207,35 @@ fn a_body_past_its_limit_is_refused_and_one_stopped_ends_between_pieces() {
     };
     assert!(matches!(get(dripping).unwrap().read(100, &stop), Err(Failure::Stopped)));
     assert_eq!(asked.get(), 4, "stopped at the fourth piece, not at the body's end");
+}
+
+/// **A request's deadline ends it however far it has come**: an answer that does not come, and a
+/// body that comes too slowly, each well within the timeout of a step.
+#[test]
+fn a_requests_deadline_ends_it_however_far_it_has_come() {
+    let silent = servers::plain(1, |s, _| {
+        thread::sleep(Duration::from_secs(3));
+        drop(s);
+    });
+    let dripping = servers::plain(1, |mut s, _| {
+        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n");
+        for _ in 0..20 {
+            let _ = s.write_all(b"d").and_then(|()| s.flush());
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let within = |port: u16| {
+        let deadline = Some(Instant::now() + Duration::from_millis(300));
+        let request = Request { deadline, ..Request::get(&format!("http://127.0.0.1:{port}/")) };
+        let started = Instant::now();
+        let read = client(choices()).send(request, None, &|| false).and_then(|answer| answer.read(100, &|| false));
+        (read, started.elapsed())
+    };
+    let (read, took) = within(silent);
+    assert!(matches!(read, Err(Failure::Asked(ureq::Error::Timeout(_)))), "{read:?}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    let (read, took) = within(dripping);
+    assert!(read.is_err() && took < Duration::from_millis(800), "{read:?} in {took:?}");
 }
 
 /// **An answer's URL keeps the fragment asked for**, or the one a redirect names in its place.

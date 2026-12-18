@@ -2,7 +2,7 @@
 
 use std::io::{self, Read};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ureq::config::AutoHeaderValue;
 use ureq::http::{self, HeaderMap, Method, StatusCode, Uri};
@@ -62,12 +62,22 @@ pub struct Request {
     /// The origin it and each of its redirects must keep, if any: a page's script fetches its own
     /// alone, so that a redirect cannot carry it to another site with that site's cookies.
     pub origin: Option<Origin>,
+    /// The time past which it fails, however far it has come, its body's read among it: a fetch
+    /// the window waits on, where a stall would hold it for the timeout of each step.
+    pub deadline: Option<Instant>,
 }
 
 impl Request {
     /// A `GET` of `url`, with no headers of its own, following redirects anywhere.
     pub fn get(url: &str) -> Request {
-        Request { method: Method::GET, url: url.to_string(), headers: Vec::new(), body: None, origin: None }
+        Request {
+            method: Method::GET,
+            url: url.to_string(),
+            headers: Vec::new(),
+            body: None,
+            origin: None,
+            deadline: None,
+        }
     }
 }
 
@@ -179,7 +189,7 @@ impl Client {
     /// redirect's own body is dropped unread, with its connection, so a body cut short cannot fail
     /// the hop it leads on.
     pub fn send(&self, request: Request, jar: Option<&Jar>, stop: &dyn Fn() -> bool) -> Result<Answer, Failure> {
-        let Request { mut method, url, headers, mut body, origin } = request;
+        let Request { mut method, url, headers, mut body, origin, deadline } = request;
         let (target, mut fragment) = without_fragment(&url);
         let mut uri: Uri = target.parse().map_err(|_| Failure::Asked(ureq::Error::BadUri(url.clone())))?;
         for hop in 0..=self.choices.redirects {
@@ -196,12 +206,13 @@ impl Client {
             if let Some(cookies) = jar.and_then(|jar| jar.header(&uri)) {
                 asked = asked.header(http::header::COOKIE, cookies);
             }
+            let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
             let answered = match &body {
                 Some((kind, bytes)) => {
                     let asked = asked.header(http::header::CONTENT_TYPE, kind).body(bytes.as_slice());
-                    self.agent.run(asked.map_err(|e| Failure::Asked(ureq::Error::Http(e)))?)
+                    self.run(asked.map_err(|e| Failure::Asked(ureq::Error::Http(e)))?, left)
                 }
-                None => self.agent.run(asked.body(()).map_err(|e| Failure::Asked(ureq::Error::Http(e)))?),
+                None => self.run(asked.body(()).map_err(|e| Failure::Asked(ureq::Error::Http(e)))?, left),
             };
             let answer = answered.map_err(Failure::Asked)?;
             if let Some(jar) = jar {
@@ -230,6 +241,18 @@ impl Client {
             }
         }
         Err(Failure::Redirects(self.choices.redirects))
+    }
+
+    /// One hop of a request, within `left`, if it has a deadline.
+    fn run<S: ureq::AsSendBody>(
+        &self,
+        asked: http::Request<S>,
+        left: Option<Duration>,
+    ) -> Result<http::Response<ureq::Body>, ureq::Error> {
+        match left {
+            Some(left) => self.agent.run(self.agent.configure_request(asked).timeout_global(Some(left)).build()),
+            None => self.agent.run(asked),
+        }
     }
 }
 

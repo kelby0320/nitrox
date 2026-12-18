@@ -89,8 +89,8 @@ pub(crate) struct Shown {
     settled: bool,
     restore: f64,
     reported: Option<u64>,
-    /// The turn's deadline, as its scripts' imports are held to it.
-    deadline: Rc<Cell<Instant>>,
+    /// The HTML it was built from, which the switch builds it from again.
+    html: String,
 }
 
 /// What a navigation's answer enters in the history once its page is shown.
@@ -133,8 +133,9 @@ pub struct Browser {
     scripts: bool,
     waiting: Option<Waiting>,
     stores: Stores,
-    /// The deadline of the loop's turn, which every entry into a page's scripts in it shares.
-    turn: Instant,
+    /// The deadline of the loop's turn, which every entry into a page's scripts in it shares, and
+    /// every fetch they wait on.
+    turn: Rc<Cell<Instant>>,
 }
 
 impl Browser {
@@ -175,13 +176,13 @@ impl Browser {
             scripts: true,
             waiting: None,
             stores: Stores::default(),
-            turn: Instant::now() + libpage::LIMIT,
+            turn: Rc::new(Cell::new(Instant::now() + libpage::LIMIT)),
         }
     }
 
     /// The deadline of the loop's turn.
     pub(crate) fn turn(&self) -> Instant {
-        self.turn
+        self.turn.get()
     }
 
     /// Whether pages' scripts run.
@@ -194,12 +195,40 @@ impl Browser {
         self.scripts = on;
     }
 
-    /// Switch scripts for the window, and build the page shown again, sending nothing.
+    /// Switch scripts for the window, and build again, from the answer it has, the page coming:
+    /// a page waiting for its scripts, or the page shown when nothing comes. A navigation under
+    /// way builds its page as the switch says when it arrives.
     pub fn switch_scripts(&mut self) {
         self.scripts = !self.scripts;
-        let Some(entry) = self.history.current().cloned() else { return };
+        if let Some(waiting) = self.waiting.take() {
+            waiting.page.stop.abort();
+            waiting.page.provider.stop();
+            if let Some(pending) = self.pending.take() {
+                self.place(pending, waiting.entering);
+            }
+            return;
+        }
+        if self.pending.is_some() {
+            return;
+        }
+        let (Some(shown), Some(entry)) = (&self.shown, self.history.current()) else { return };
+        let page = Kept { url: shown.url.clone(), kind: None, body: Arc::new(shown.html.clone().into_bytes()) };
+        let entering = Entering {
+            kind: Kind::Reload,
+            asked: entry.asked.clone(),
+            outcome: Ok((200, page)),
+            html: shown.html.clone(),
+            url: shown.url.clone(),
+        };
         self.leave();
-        self.go_entry(entry, Kind::Reload);
+        self.generation += 1;
+        let pending = Pending {
+            generation: self.generation,
+            kind: Kind::Reload,
+            stop: AbortController::default(),
+            started: Instant::now(),
+        };
+        self.place(pending, entering);
     }
 
     /// The time on the browser's clock, as Blitz takes it.
@@ -312,15 +341,16 @@ impl Browser {
             return;
         }
         self.size = size;
-        if let Some(shown) = &mut self.shown {
-            shown.doc.base_mut().set_viewport(Viewport::new(size.0, size.1, 1.0, ColorScheme::Light));
+        let waiting = self.waiting.as_mut().map(|w| &mut w.page);
+        for page in [self.shown.as_mut(), waiting].into_iter().flatten() {
+            page.doc.base_mut().set_viewport(Viewport::new(size.0, size.1, 1.0, ColorScheme::Light));
         }
     }
 
     /// Begin a turn, taking what has come: a page's navigation, an answer, and scripts a page
-    /// waits for. `true` if a page was built or shown.
+    /// waits for. `true` if a page was built or shown. The turn's time runs from when the page
+    /// is built, as a build is no script's.
     pub fn take(&mut self) -> bool {
-        self.turn = Instant::now() + libpage::LIMIT;
         let asked = self.navigations.asked.lock().ok().and_then(|mut a| a.take());
         if let Some(options) = asked {
             self.asked_by_page(options);
@@ -339,6 +369,7 @@ impl Browser {
             self.pending = None;
             self.show(waiting.page, waiting.entering);
         }
+        self.turn.set(Instant::now() + libpage::LIMIT);
         built || come
     }
 
@@ -438,8 +469,14 @@ impl Browser {
             Err(why) if why.is_empty() => (pages::gone(&asked.url), asked.url.clone()),
             Err(why) => (pages::failed(&asked.url, why), asked.url.clone()),
         };
-        let (page, ahead) = self.build(&html, &url, pending.started);
-        let entering = Entering { kind: pending.kind, asked, outcome, html, url };
+        let kind = pending.kind;
+        self.place(pending, Entering { kind, asked, outcome, html, url });
+    }
+
+    /// Build the page `entering` makes: with scripts, it waits for those it names, its navigation
+    /// `pending`; else it is shown at once.
+    fn place(&mut self, pending: Pending, entering: Entering) {
+        let (page, ahead) = self.build(&entering.html, &entering.url, pending.started);
         match ahead {
             Some((wanted, scripts)) if !wanted.is_empty() => {
                 self.waiting = Some(Waiting { page, wanted, scripts, entering });
@@ -495,7 +532,6 @@ impl Browser {
             time_origin: self.now(),
             ..Default::default()
         };
-        let deadline = Rc::new(Cell::new(self.turn));
         let (doc, ahead) = match self.scripts {
             true => {
                 let scripts: Scripts = Arc::default();
@@ -503,18 +539,18 @@ impl Browser {
                     net: self.net.clone(),
                     provider: provider.clone(),
                     scripts: scripts.clone(),
-                    deadline: deadline.clone(),
+                    deadline: self.turn.clone(),
                 };
                 let mut doc = libpage::scripted(html, config).with_fetcher(fetcher).with_cookies(self.net.cookies());
                 if let Some((local, session)) = Url::parse(url).ok().and_then(|u| self.stores.areas(&u)) {
                     doc = doc.with_storage(local, session);
                 }
                 // TODO(script-inserted-scripts): a script a script inserts is not run.
-                let wanted: Vec<Url> = doc.external_script_urls().into_iter().map(|(url, _)| url).collect();
-                for url in &wanted {
-                    fetch_ahead(&provider, url, &scripts);
+                let wanted = doc.external_script_urls();
+                for (url, origin) in &wanted {
+                    fetch_ahead(&provider, url, origin.as_ref(), &scripts);
                 }
-                (Doc::Scripted(doc), Some((wanted.iter().map(Url::to_string).collect(), scripts)))
+                (Doc::Scripted(doc), Some((wanted.iter().map(|(url, _)| url.to_string()).collect(), scripts)))
             }
             false => {
                 let mut doc = HtmlDocument::from_html(html, config);
@@ -522,8 +558,8 @@ impl Browser {
                 (Doc::Plain(doc), None)
             }
         };
-        let url = url.to_string();
-        let page = Shown { doc, provider, stop, url, started, settled: false, restore: 0.0, reported: None, deadline };
+        let (url, html) = (url.to_string(), html.to_string());
+        let page = Shown { doc, provider, stop, url, started, settled: false, restore: 0.0, reported: None, html };
         (page, ahead)
     }
 
@@ -536,8 +572,7 @@ impl Browser {
         let (width, height) = self.size;
         let shown = self.shown.as_mut()?;
         let quiet = shown.provider.running() == 0;
-        shown.deadline.set(self.turn);
-        shown.doc.poll(self.turn);
+        shown.doc.poll(self.turn.get());
         let errors = shown.doc.take_errors();
         let mut base = shown.doc.base_mut();
         base.resolve_and_settle(now, None);
@@ -585,7 +620,7 @@ impl Browser {
     /// or its next timer; now, if the deadline left its scripts work.
     pub fn wake_at(&self) -> Option<Timestamp> {
         let shown = self.shown.as_ref()?;
-        if shown.doc.left_over(self.turn) {
+        if shown.doc.left_over() {
             return Some(self.now());
         }
         let base = shown.doc.base();
