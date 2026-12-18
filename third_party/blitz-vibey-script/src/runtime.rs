@@ -139,13 +139,31 @@ impl ScriptRuntime {
 
     /// Run pending promise jobs (microtasks)
     pub fn run_jobs(&mut self, description: &str) {
-        if let Err(error) = self.context.run_jobs() {
+        // Nitrox: Boa's executor lets a failing job go alone and leaves the rest queued, so the
+        // drain goes on after each failure, until it is done or the deadline has passed.
+        while let Err(error) = self.context.run_jobs() {
             report_js_error(&self.ctx, &mut self.context, description, &error);
+            if self.past_deadline() {
+                break;
+            }
         }
+    }
+
+    /// Nitrox: whether the deadline the embedder set has passed, past which nothing more starts.
+    pub fn past_deadline(&self) -> bool {
+        past_deadline(&self.context)
     }
 
     /// Set the value exposed as `document.readyState`
     pub fn set_ready_state(&mut self, ready_state: ReadyState) {
         self.ctx.state.borrow_mut().ready_state = ready_state;
     }
+}
+
+/// Nitrox: whether the deadline the embedder set has passed.
+pub(crate) fn past_deadline(context: &Context) -> bool {
+    context
+        .runtime_limits()
+        .deadline()
+        .is_some_and(|deadline| std::time::Instant::now() >= deadline)
 }

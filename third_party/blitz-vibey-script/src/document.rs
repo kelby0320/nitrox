@@ -155,6 +155,12 @@ impl ScriptDocument {
         self.scripts_executed = true;
 
         for script in self.collect_scripts() {
+            // Nitrox: past the deadline no script starts; each not run is a script error.
+            if self.runtime.past_deadline() {
+                let name = script.src.as_deref().unwrap_or("<inline script>");
+                self.record_error(format!("{name} not run: the page's time ran out"));
+                continue;
+            }
             // HTML named element access: elements with ids are exposed as globals
             self.runtime.sync_named_element_globals();
             let (code, url) = match script.src {
@@ -281,6 +287,17 @@ impl ScriptDocument {
     /// [`take_js_errors`](Self::take_js_errors).
     pub fn runtime_limits_mut(&mut self) -> &mut boa_engine::vm::RuntimeLimits {
         self.runtime.context.runtime_limits_mut()
+    }
+
+    /// Nitrox: the time past which the page's JavaScript is stopped, and no more of it starts: a
+    /// script, a listener, a timer or a queued job, until it is set again. An embedder sets one
+    /// at each turn of its loop, so a turn holds so much script at most, however many entries
+    /// into the page it makes; `None` for no limit.
+    pub fn set_deadline(&mut self, deadline: Option<std::time::Instant>) {
+        self.runtime
+            .context
+            .runtime_limits_mut()
+            .set_deadline(deadline);
     }
 
     /// The deadline of the soonest pending JS timer (if any).
@@ -457,6 +474,8 @@ impl Document for ScriptDocument {
             ran = true;
         }
 
+        // Nitrox: jobs left queued at an earlier deadline run first.
+        self.runtime.run_jobs("queued jobs");
         ran |= self.runtime.run_due_timers();
 
         // Dispatch events queued on the document by scripts (e.g. focus events from

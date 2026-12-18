@@ -24,7 +24,14 @@ impl ScriptRuntime {
         if due.is_empty() {
             return false;
         }
-        for timer in due {
+        let mut due = due.into_iter();
+        while let Some(timer) = due.next() {
+            // Nitrox: past the deadline no timer starts; those due wait for the next poll.
+            if super::past_deadline(&self.context) {
+                let mut state = self.ctx.state.borrow_mut();
+                state.timers.put_back(std::iter::once(timer).chain(due));
+                break;
+            }
             if let Err(error) =
                 timer
                     .callback

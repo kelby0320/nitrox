@@ -1,5 +1,7 @@
-use blitz_dom::DocumentConfig;
+use blitz_dom::{Document, DocumentConfig};
+use blitz_traits::events::{DomEvent, EventDispatchSource};
 use blitz_vibey_script::ScriptDocument;
+use keyboard_types::Modifiers;
 
 fn doc_with_loop_limit(limit: u64) -> ScriptDocument {
     let mut doc = ScriptDocument::from_html("<p>limits</p>", DocumentConfig::default());
@@ -79,7 +81,7 @@ fn a_deadline_passed_stops_a_loop_of_calls_to_a_loop() {
 #[test]
 fn a_deadline_passed_stops_calls_with_no_loop() {
     let mut doc = doc_past_its_deadline();
-    doc.eval("function f() { Promise.resolve().then(f); } f();");
+    doc.eval("function f(n) { if (n) { f(n - 1); f(n - 1); } } f(40);");
     assert!(stopped(&mut doc));
 }
 
@@ -105,8 +107,7 @@ fn a_module_stopped_before_its_await_is_a_script_error() {
         "<script type=module>for (;;) {} await 0;</script>",
         DocumentConfig::default(),
     );
-    doc.runtime_limits_mut()
-        .set_deadline(Some(std::time::Instant::now()));
+    soon(&mut doc);
     doc.execute_scripts();
     assert!(stopped(&mut doc));
     doc.runtime_limits_mut().set_deadline(None);
@@ -154,4 +155,128 @@ fn expressions_within_their_deadline_answer() {
     );
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(doc.take_messages(), vec!["false aaa x#y#".to_string()]);
+}
+
+// Nitrox: one deadline for each turn of the embedder's loop. Past it, nothing more starts in that
+// turn, and what did not start waits for the next. Each test gives a looping callback a deadline
+// 200 ms away, and reads nothing of the time but that it passes.
+
+fn soon(doc: &mut ScriptDocument) {
+    doc.set_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(200),
+    ));
+}
+
+#[test]
+fn past_the_deadline_no_queued_job_starts_and_the_others_wait() {
+    let mut doc = ScriptDocument::from_html("<p>limits</p>", DocumentConfig::default());
+    soon(&mut doc);
+    doc.eval(
+        "Promise.resolve().then(() => { for (;;) {} }); \
+         (async () => { await null; __blitz_send_message('resumed'); })(); \
+         Promise.resolve().then(() => __blitz_send_message('later'));",
+    );
+    assert!(stopped(&mut doc));
+    assert_eq!(
+        doc.take_messages(),
+        Vec::<String>::new(),
+        "nothing started past the deadline"
+    );
+    // A turn whose deadline has passed before any job starts starts none.
+    doc.set_deadline(Some(std::time::Instant::now()));
+    doc.poll(None);
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(doc.take_messages(), Vec::<String>::new());
+    doc.set_deadline(None);
+    doc.poll(None);
+    assert_eq!(
+        doc.take_messages(),
+        vec!["resumed".to_string(), "later".to_string()]
+    );
+}
+
+#[test]
+fn past_the_deadline_no_due_timer_starts_and_the_others_wait() {
+    let mut doc = ScriptDocument::from_html(
+        "<script>setTimeout(() => { for (;;) {} }, 0); \
+         setTimeout(() => __blitz_send_message('two'), 0); \
+         setTimeout(() => __blitz_send_message('three'), 0);</script>",
+        DocumentConfig::default(),
+    )
+    .with_virtual_time();
+    doc.execute_scripts();
+    doc.advance_clock_to(doc.clock_now() + std::time::Duration::from_millis(1));
+    soon(&mut doc);
+    doc.poll(None);
+    assert!(stopped(&mut doc));
+    assert_eq!(
+        doc.take_messages(),
+        Vec::<String>::new(),
+        "nothing started past the deadline"
+    );
+    doc.set_deadline(None);
+    doc.poll(None);
+    assert_eq!(
+        doc.take_messages(),
+        vec!["two".to_string(), "three".to_string()]
+    );
+}
+
+#[test]
+fn past_the_deadline_no_script_of_the_load_starts() {
+    let mut doc = ScriptDocument::from_html(
+        "<script>for (;;) {}</script><script>__blitz_send_message('two')</script>",
+        DocumentConfig::default(),
+    );
+    soon(&mut doc);
+    doc.execute_scripts();
+    let errors = doc.take_js_errors();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].contains("ran past its time limit"), "{errors:?}");
+    assert!(
+        errors[1].contains("not run: the page's time ran out"),
+        "{errors:?}"
+    );
+    assert_eq!(doc.take_messages(), Vec::<String>::new());
+}
+
+#[test]
+fn past_the_deadline_no_listener_starts() {
+    let mut doc = ScriptDocument::from_html(
+        "<button id=b>b</button><script>
+            b.addEventListener('click', () => { for (;;) {} });
+            b.addEventListener('click', () => __blitz_send_message('second'));
+         </script>",
+        DocumentConfig::default(),
+    );
+    doc.execute_scripts();
+    let click = {
+        let inner = doc.inner();
+        let b = inner.query_selector("#b").unwrap().unwrap();
+        DomEvent::new(
+            b,
+            inner
+                .get_node(b)
+                .unwrap()
+                .synthetic_click_event(Modifiers::empty()),
+            EventDispatchSource::UserAgent,
+            doc.clock_now(),
+        )
+    };
+    soon(&mut doc);
+    doc.dispatch_dom_event(click);
+    assert!(stopped(&mut doc));
+    assert_eq!(doc.take_messages(), Vec::<String>::new());
+}
+
+#[test]
+fn a_job_past_the_recursion_limit_lets_the_others_run() {
+    let mut doc = ScriptDocument::from_html("<p>limits</p>", DocumentConfig::default());
+    doc.eval(
+        "Promise.resolve().then(() => { function f() { f(); } f(); }); \
+         Promise.resolve().then(() => __blitz_send_message('later'));",
+    );
+    let errors = doc.take_js_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(doc.take_messages(), vec!["later".to_string()]);
 }

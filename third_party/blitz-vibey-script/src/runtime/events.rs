@@ -74,6 +74,10 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError) {
     crate::dom::define_value(&event_obj, "error", error_value.clone(), context);
 
     for listener in listeners {
+        // Nitrox: past the deadline no listener starts.
+        if super::past_deadline(context) {
+            return;
+        }
         if let Err(error) = listener
             .callback
             .call(&global, &[event_obj.clone().into()], context)
@@ -82,7 +86,7 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError) {
         }
     }
     // `window.onerror(message, source, lineno, colno, error)`
-    if let Some(handler) = onerror {
+    if let Some(handler) = onerror.filter(|_| !super::past_deadline(context)) {
         let args = [
             message,
             js_str(""),
@@ -296,6 +300,10 @@ impl ScriptRuntime {
             crate::dom::define_value(&event_obj, "currentTarget", current_target.clone(), context);
 
             for callback in callbacks {
+                // Nitrox: past the deadline no listener starts.
+                if super::past_deadline(context) {
+                    break 'chain;
+                }
                 any_called = true;
                 if let Err(error) =
                     callback.call(&current_target, &[event_obj.clone().into()], context)
@@ -334,6 +342,10 @@ impl ScriptRuntime {
                 let global: JsValue = context.global_object().into();
                 crate::dom::define_value(&event_obj, "currentTarget", global.clone(), context);
                 for listener in listeners {
+                    // Nitrox: past the deadline no listener starts.
+                    if super::past_deadline(context) {
+                        break;
+                    }
                     any_called = true;
                     if let Err(error) =
                         listener
@@ -406,6 +418,10 @@ impl ScriptRuntime {
 
         let mut any_called = false;
         for listener in listeners {
+            // Nitrox: past the deadline no listener starts.
+            if super::past_deadline(context) {
+                return any_called;
+            }
             any_called = true;
             if let Err(error) =
                 listener
@@ -420,7 +436,7 @@ impl ScriptRuntime {
         let on_name = JsString::from(format!("on{name}"));
         if let Ok(handler) = context.global_object().get(on_name, context) {
             if let Some(handler) = handler.as_object() {
-                if handler.is_callable() {
+                if handler.is_callable() && !super::past_deadline(context) {
                     any_called = true;
                     if let Err(error) = handler.call(&global, &[event_obj.into()], context) {
                         report_js_error(&ctx, context, "event listener", &error);

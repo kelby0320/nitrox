@@ -885,6 +885,23 @@ impl SimpleJobExecutor {
     }
 }
 
+/// Nitrox: whether the deadline the host set has passed.
+fn past_deadline(context: &RefCell<&mut Context>) -> bool {
+    context
+        .borrow()
+        .runtime_limits()
+        .deadline()
+        .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+}
+
+/// Nitrox: `rest` put back at the front of `queue`, in its order.
+fn requeue<T>(queue: &RefCell<VecDeque<T>>, rest: VecDeque<T>) {
+    let mut queue = queue.borrow_mut();
+    for job in rest.into_iter().rev() {
+        queue.push_front(job);
+    }
+}
+
 impl Debug for SimpleJobExecutor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SimpleJobExecutor").finish_non_exhaustive()
@@ -1025,10 +1042,18 @@ impl JobExecutor for SimpleJobExecutor {
                 return Err(err);
             }
 
-            let jobs = mem::take(&mut *self.promise_jobs.borrow_mut());
-            for job in jobs {
+            // Nitrox: past the host's deadline no job starts, and a failing job is let go alone:
+            // the rest wait at the front of their queue for the next drain. Every queue cleared at
+            // one job's error threw away the reactions and `await`s queued beside it.
+            let mut jobs = mem::take(&mut *self.promise_jobs.borrow_mut());
+            while let Some(job) = jobs.pop_front() {
+                if past_deadline(context) {
+                    jobs.push_front(job);
+                    requeue(&self.promise_jobs, jobs);
+                    return Ok(());
+                }
                 if let Err(err) = job.call(&mut context.borrow_mut()) {
-                    self.clear();
+                    requeue(&self.promise_jobs, jobs);
                     return Err(err);
                 }
             }

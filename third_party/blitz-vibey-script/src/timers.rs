@@ -50,6 +50,13 @@ impl TimerQueue {
         self.timers.iter().map(|timer| timer.deadline).min()
     }
 
+    /// Nitrox: timers taken due and not run, back in the queue as they were. An interval's is
+    /// already rescheduled by [`take_due`](Self::take_due), and that firing is let go.
+    pub fn put_back(&mut self, timers: impl Iterator<Item = Timer>) {
+        self.timers
+            .extend(timers.filter(|timer| timer.interval.is_none()));
+    }
+
     /// Remove and return all timers that are due at `now`, soonest first.
     /// Interval timers are rescheduled.
     pub fn take_due(&mut self, now: Timestamp) -> Vec<Timer> {
