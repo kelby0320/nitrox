@@ -280,3 +280,52 @@ fn a_job_past_the_recursion_limit_lets_the_others_run() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(doc.take_messages(), vec!["later".to_string()]);
 }
+
+// Nitrox: a stop at any step of the layer's own construction leaves nothing set. A fresh document
+// counts steps from its first deadline, so one already passed stops the script at its 1,024th:
+// the loop's length moves that stop through building a `DOMRect`.
+#[test]
+fn a_stop_anywhere_in_building_a_rect_leaves_rects_whole() {
+    let mut stops = 0;
+    for turns in 1004..1024 {
+        let mut doc = ScriptDocument::from_html("<p id=p>limits</p>", DocumentConfig::default());
+        doc.set_deadline(Some(std::time::Instant::now()));
+        doc.eval(&format!(
+            "for (let i = 0; i < {turns}; i++) {{}} p.getBoundingClientRect();"
+        ));
+        stops += usize::from(stopped(&mut doc));
+        doc.set_deadline(None);
+        doc.eval("__blitz_send_message(String(new DOMRect(1, 2, 3, 4).width))");
+        assert_eq!(doc.take_messages(), vec!["3".to_string()], "{turns} turns");
+    }
+    // Some turns stop and some do not, so the stop moved through the whole call.
+    assert!((1..20).contains(&stops), "{stops} stopped");
+}
+
+// Nitrox: the same for the stylesheets' construction, whose classes a page may not construct.
+#[test]
+fn a_stop_anywhere_in_listing_style_sheets_leaves_their_constructors_closed() {
+    let mut stops = 0;
+    for turns in 996..1024 {
+        let mut doc = ScriptDocument::from_html(
+            "<style>p { color: red }</style><p>limits</p>",
+            DocumentConfig::default(),
+        );
+        doc.set_deadline(Some(std::time::Instant::now()));
+        doc.eval(&format!(
+            "for (let i = 0; i < {turns}; i++) {{}} document.styleSheets;"
+        ));
+        stops += usize::from(stopped(&mut doc));
+        doc.set_deadline(None);
+        doc.eval(
+            "try { new StyleSheetList(); __blitz_send_message('constructed'); } \
+             catch (e) { __blitz_send_message(e.message); }",
+        );
+        assert_eq!(
+            doc.take_messages(),
+            vec!["Illegal constructor".to_string()],
+            "{turns} turns"
+        );
+    }
+    assert!((1..28).contains(&stops), "{stops} stopped");
+}

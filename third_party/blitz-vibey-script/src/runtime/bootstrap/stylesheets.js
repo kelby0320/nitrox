@@ -6,17 +6,14 @@
         const illegal = () => {
             throw new TypeError("Illegal constructor");
         };
-        // Internal (constructor-bypassing) construction flag
-        let constructing = false;
+        // Internal (constructor-bypassing) construction.
+        // Nitrox: by a token handed to the constructor, which no script holds, in place of a
+        // flag reset in a `finally`, which a script stopped by a time limit skips.
+        const CONSTRUCT = Object.freeze({});
         const construct = (cls, init) => {
-            constructing = true;
-            try {
-                const obj = new cls();
-                init(obj);
-                return obj;
-            } finally {
-                constructing = false;
-            }
+            const obj = new cls(CONSTRUCT);
+            init(obj);
+            return obj;
         };
         const internals = new WeakMap();
         const data = (obj) => {
@@ -70,8 +67,8 @@
         };
 
         class MediaList {
-            constructor() {
-                if (!constructing) illegal();
+            constructor(token) {
+                if (token !== CONSTRUCT) illegal();
             }
             get mediaText() {
                 return data(this).text;
@@ -92,8 +89,8 @@
             indexedProxy(construct(MediaList, (m) => internals.set(m, { text })));
 
         class StyleSheet {
-            constructor() {
-                if (!constructing) illegal();
+            constructor(token) {
+                if (token !== CONSTRUCT) illegal();
             }
             get type() {
                 return "text/css";
@@ -127,8 +124,8 @@
 
         // `CSSStyleDeclaration` for the declarations of a rule (`CSSStyleRule.style`, ...)
         class RuleStyleDeclaration {
-            constructor() {
-                if (!constructing) illegal();
+            constructor(token) {
+                if (token !== CONSTRUCT) illegal();
             }
             get cssText() {
                 const d = data(this);
@@ -181,8 +178,8 @@
             );
 
         class CSSRuleList {
-            constructor() {
-                if (!constructing) illegal();
+            constructor(token) {
+                if (token !== CONSTRUCT) illegal();
             }
             get length() {
                 const d = data(this);
@@ -221,8 +218,8 @@
         };
 
         class CSSRule {
-            constructor() {
-                if (!constructing) illegal();
+            constructor(token) {
+                if (token !== CONSTRUCT) illegal();
             }
             get type() {
                 return data(this).info().type;
@@ -288,8 +285,8 @@
         const ruleClasses = {};
         const defineRuleClass = (name, base, mixins, attrs) => {
             const cls = class extends base {
-                constructor() {
-                    super();
+                constructor(token) {
+                    super(token);
                 }
             };
             Object.defineProperty(cls, "name", { value: name, configurable: true });
@@ -474,8 +471,8 @@
         };
 
         class CSSStyleSheet extends StyleSheet {
-            constructor() {
-                super();
+            constructor(token) {
+                super(token);
             }
             get cssRules() {
                 const d = data(this);
@@ -507,8 +504,8 @@
         }
 
         class StyleSheetList {
-            constructor() {
-                if (!constructing) illegal();
+            constructor(token) {
+                if (token !== CONSTRUCT) illegal();
             }
             get length() {
                 return data(this).sheets.length;

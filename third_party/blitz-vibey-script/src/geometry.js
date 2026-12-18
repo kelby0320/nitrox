@@ -14,15 +14,11 @@
     // Internal (constructor-bypassing) construction: `allocate(Cls)` creates an
     // instance of `Cls` with its constructor's argument handling skipped so that
     // internal algorithms can populate the internal slots directly.
-    let allocating = false;
-    const allocate = (Cls) => {
-        allocating = true;
-        try {
-            return new Cls();
-        } finally {
-            allocating = false;
-        }
-    };
+    // Nitrox: by a token handed to the constructor, which no script holds, in place
+    // of a flag reset in a `finally`: a script stopped by a time limit skips its
+    // `finally`, and the flag left set made every `DOMRect` after read 0.
+    const ALLOCATE = Object.freeze({});
+    const allocate = (Cls) => new Cls(ALLOCATE);
 
     // WebIDL `unrestricted double` conversion
     const toNumber = (value) => {
@@ -84,7 +80,7 @@
 
     class DOMPointReadOnly {
         constructor(x = 0, y = 0, z = 0, w = 1) {
-            if (allocating) {
+            if (x === ALLOCATE) {
                 internals.set(this, { x: 0, y: 0, z: 0, w: 1 });
                 return;
             }
@@ -207,7 +203,7 @@
 
     class DOMRectReadOnly {
         constructor(x = 0, y = 0, width = 0, height = 0) {
-            if (allocating) {
+            if (x === ALLOCATE) {
                 internals.set(this, { x: 0, y: 0, width: 0, height: 0 });
                 return;
             }
@@ -334,8 +330,8 @@
     // === DOMRectList ===
 
     class DOMRectList {
-        constructor() {
-            if (!allocating) throw new TypeError("Illegal constructor");
+        constructor(token) {
+            if (token !== ALLOCATE) throw new TypeError("Illegal constructor");
             internals.set(this, { rects: [] });
         }
         get length() {
@@ -401,7 +397,7 @@
 
     class DOMQuad {
         constructor(p1 = {}, p2 = {}, p3 = {}, p4 = {}) {
-            if (allocating) {
+            if (p1 === ALLOCATE) {
                 internals.set(this, { p1: null, p2: null, p3: null, p4: null });
                 return;
             }
@@ -780,7 +776,7 @@
 
     class DOMMatrixReadOnly {
         constructor(init = undefined) {
-            if (allocating) {
+            if (init === ALLOCATE) {
                 internals.set(this, { m: IDENTITY.slice(), is2D: true });
                 return;
             }
@@ -1252,8 +1248,8 @@
     // and delivered asynchronously (as a task) to the entangled port.
 
     class MessagePort {
-        constructor() {
-            if (!allocating) throw new TypeError("Illegal constructor");
+        constructor(token) {
+            if (token !== ALLOCATE) throw new TypeError("Illegal constructor");
             internals.set(this, { other: null, onmessage: null, listeners: [], closed: false });
         }
         get onmessage() {
