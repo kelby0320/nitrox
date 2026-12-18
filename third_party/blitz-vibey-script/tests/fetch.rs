@@ -29,11 +29,21 @@ impl ScriptFetcher for Held {
 impl Held {
     /// The request numbered `n` in the order asked, answered with `text`.
     fn answer(&self, n: usize, text: &str) {
+        self.answer_with(
+            n,
+            200,
+            vec![("Content-Type".into(), "text/plain".into())],
+            text,
+        );
+    }
+
+    /// The request numbered `n` in the order asked, answered with `status`, `headers` and `text`.
+    fn answer_with(&self, n: usize, status: u16, headers: Vec<(String, String)>, text: &str) {
         let (request, answer) = self.0.borrow_mut().remove(n);
         answer.send(Ok(ScriptResponse {
-            status: 200,
+            status,
             url: request.url.to_string(),
-            headers: vec![("Content-Type".into(), "text/plain".into())],
+            headers,
             text: text.into(),
         }));
     }
@@ -177,4 +187,49 @@ fn a_fetch_made_once_the_page_has_loaded_says_so() {
         said,
         [("/dir/before".into(), true), ("/dir/at-load".into(), false)]
     );
+}
+
+#[test]
+fn an_answer_whose_status_no_response_holds_is_a_network_error() {
+    let held = Held::default();
+    let mut doc = page(
+        "for (const n of [1, 2, 3, 4]) fetch('s' + n).then((r) => __blitz_send_message(n + ' ' + r.status), \
+         (e) => __blitz_send_message(n + ' ' + e.name));",
+        &held,
+    );
+    for status in [600, 199, 999, 200] {
+        held.answer_with(0, status, Vec::new(), "");
+    }
+    doc.poll(None);
+    assert_eq!(
+        doc.take_messages(),
+        ["1 TypeError", "2 TypeError", "3 TypeError", "4 200"]
+    );
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+}
+
+#[test]
+fn an_answer_a_stop_cuts_short_is_settled_at_the_next_poll() {
+    let held = Held::default();
+    let mut doc = page(
+        "fetch('many').then((r) => __blitz_send_message(r.headers.get('h0')));",
+        &held,
+    );
+    let headers = (0..50_000)
+        .map(|n| (format!("h{n}"), n.to_string()))
+        .collect();
+    held.answer_with(0, 200, headers, "");
+    doc.set_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(5),
+    ));
+    doc.poll(None);
+    let errors = doc.take_js_errors();
+    assert!(
+        errors.iter().any(|e| e.contains("ran past its time limit")),
+        "{errors:?}"
+    );
+    assert_eq!(doc.take_messages(), Vec::<String>::new());
+    doc.set_deadline(None);
+    doc.poll(None);
+    assert_eq!(doc.take_messages(), ["0"]);
 }

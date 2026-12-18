@@ -72,20 +72,22 @@
         globalThis.Headers = Headers;
         globalThis.Response = Response;
         const pending = new Map();
+        // Nitrox: an answer no `Response` can hold is a network error. Its entry goes once it is
+        // settled, as a stop before then leaves it for the next poll to settle again.
         __blitz_fetch_register((id, status, url, text, headers) => {
             const waiting = pending.get(id);
             if (!waiting) return;
-            pending.delete(id);
-            if (status === null) {
-                waiting.reject(new TypeError(text));
-                return;
+            if (status === null || status < 200 || status > 599) {
+                waiting.reject(new TypeError(status === null ? text : "Failed to fetch " + url + ": status " + status));
+            } else {
+                waiting.resolve(new Response(waiting.method === "HEAD" ? "" : text, {
+                    status,
+                    statusText: status === 200 ? "OK" : status === 404 ? "Not Found" : "",
+                    headers,
+                    url,
+                }));
             }
-            waiting.resolve(new Response(waiting.method === "HEAD" ? "" : text, {
-                status,
-                statusText: status === 200 ? "OK" : status === 404 ? "Not Found" : "",
-                headers,
-                url,
-            }));
+            pending.delete(id);
         });
         delete globalThis.__blitz_fetch_register;
         globalThis.fetch = function fetch(input, init) {

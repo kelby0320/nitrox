@@ -123,11 +123,11 @@ impl ScriptRuntime {
         let Some(settle) = settle else { return false };
         let mut settled = false;
         while !self.past_deadline() {
-            let Some((id, result)) = answers.lock().ok().and_then(|mut a| a.pop_front()) else {
+            let Some((number, result)) = answers.lock().ok().and_then(|mut a| a.pop_front()) else {
                 break;
             };
-            let id = JsValue::from(id as f64);
-            let args = match result {
+            let id = JsValue::from(number as f64);
+            let args = match result.clone() {
                 Ok(response) => {
                     let headers = response.headers.into_iter().map(|(name, value)| {
                         JsArray::from_iter(
@@ -155,6 +155,13 @@ impl ScriptRuntime {
                 ],
             };
             if let Err(error) = settle.call(&JsValue::undefined(), &args, &mut self.context) {
+                // Nitrox: an answer a stop cut short is settled again at the next poll; settling
+                // one already settled does nothing.
+                if self.past_deadline()
+                    && let Ok(mut answers) = answers.lock()
+                {
+                    answers.push_front((number, result));
+                }
                 report_js_error(&self.ctx, &mut self.context, "fetch", &error);
             }
             settled = true;
