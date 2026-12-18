@@ -1,5 +1,6 @@
 //! `cargo xtask licences`, the licence texts the image ships, and the rule for MPL-2.0 crates.
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -43,7 +44,7 @@ pub(crate) fn cmd_licences() -> R<()> {
         for (_, version) in shipped.iter().filter(|(n, _)| n == name) {
             sets.push((version.clone(), licence_files(&source_of(name, version)?)?));
         }
-        let texts = one_set(name, &sets)?;
+        let texts = shipped_texts(&sets)?;
         if texts.is_empty() {
             none.push(name.to_string());
         } else if !same_texts(&dir.join(name), &texts)? {
@@ -88,20 +89,33 @@ pub(crate) fn locked_versions(lock: &str) -> Vec<(String, String)> {
     found
 }
 
-/// **The licence texts of a crate shipped at each version in `sets`**, which must be the same at
-/// every one: the crate has one directory, so texts that differ by version are a person's to settle.
-fn one_set(name: &str, sets: &[(String, Vec<PathBuf>)]) -> R<Vec<PathBuf>> {
-    let Some((first, texts)) = sets.first() else { return Ok(Vec::new()) };
-    let read = |files: &[PathBuf]| -> R<Vec<(Option<std::ffi::OsString>, Vec<u8>)>> {
+/// A licence text: the file it is read from, and the name it ships under.
+type Text = (PathBuf, OsString);
+
+/// **The licence texts of a crate shipped at each version in `sets`**, under their own names when
+/// every version's are the same. Where they differ, each version's ship, each file named with its
+/// version after it: a text left out could be a notice the licence asks be kept, as `rand_core`
+/// 0.6.4's second copyright line, which 0.10.1's lacks.
+fn shipped_texts(sets: &[(String, Vec<PathBuf>)]) -> R<Vec<Text>> {
+    let read = |files: &[PathBuf]| -> R<Vec<(Option<OsString>, Vec<u8>)>> {
         files.iter().map(|f| Ok((f.file_name().map(|n| n.to_os_string()), fs::read(f)?))).collect()
     };
-    let want = read(texts)?;
-    for (version, other) in &sets[1..] {
-        if read(other)? != want {
-            return Err(format!("{name} ships at {first} and {version}, whose licence texts differ").into());
+    let Some((_, first)) = sets.first() else { return Ok(Vec::new()) };
+    let want = read(first)?;
+    let mut alike = true;
+    for (_, other) in &sets[1..] {
+        alike &= read(other)? == want;
+    }
+    let mut texts = Vec::new();
+    for (version, files) in if alike { &sets[..1] } else { sets } {
+        for file in files {
+            let name = file.file_name().ok_or("a licence with no name")?.to_os_string();
+            let name = if alike { name } else { format!("{}-{version}", name.to_string_lossy()).into() };
+            texts.push((file.clone(), name));
         }
     }
-    Ok(texts.clone())
+    texts.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(texts)
 }
 
 /// Where the crate `name` at `version` is: `third_party/<name>` if vendored at that version, else
@@ -145,8 +159,9 @@ pub(crate) fn licence_files(dir: &Path) -> R<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Whether `dir` holds exactly `texts`, byte for byte, beside a [`SOURCE`] note of ours.
-fn same_texts(dir: &Path, texts: &[PathBuf]) -> R<bool> {
+/// Whether `dir` holds exactly `texts`, each under its name, byte for byte, beside a [`SOURCE`] note
+/// of ours.
+fn same_texts(dir: &Path, texts: &[Text]) -> R<bool> {
     let Ok(entries) = fs::read_dir(dir) else { return Ok(false) };
     let mut held = Vec::new();
     for entry in entries {
@@ -156,12 +171,11 @@ fn same_texts(dir: &Path, texts: &[PathBuf]) -> R<bool> {
         }
     }
     held.sort();
-    let wanted: Vec<_> = texts.iter().filter_map(|t| t.file_name().map(|n| n.to_os_string())).collect();
+    let wanted: Vec<_> = texts.iter().map(|(_, name)| name.clone()).collect();
     if held != wanted {
         return Ok(false);
     }
-    for text in texts {
-        let name = text.file_name().ok_or("a licence with no name")?;
+    for (text, name) in texts {
         if fs::read(text)? != fs::read(dir.join(name))? {
             return Ok(false);
         }
@@ -170,7 +184,7 @@ fn same_texts(dir: &Path, texts: &[PathBuf]) -> R<bool> {
 }
 
 /// Make `dir` hold `texts`, keeping its [`SOURCE`] note: built beside it, then renamed into place.
-fn replace_whole(dir: &Path, texts: &[PathBuf]) -> R<()> {
+fn replace_whole(dir: &Path, texts: &[Text]) -> R<()> {
     let name = dir.file_name().and_then(|n| n.to_str()).ok_or("a licence directory with no name")?;
     let (fresh, old) = (dir.with_file_name(format!(".{name}.new")), dir.with_file_name(format!(".{name}.old")));
     // An interrupted run may have left the note in either copy beside the directory, or there alone.
@@ -182,8 +196,8 @@ fn replace_whole(dir: &Path, texts: &[PathBuf]) -> R<()> {
         }
     }
     fs::create_dir_all(&fresh)?;
-    for text in texts {
-        fs::copy(text, fresh.join(text.file_name().ok_or("a licence with no name")?))?;
+    for (text, name) in texts {
+        fs::copy(text, fresh.join(name))?;
     }
     if let Some(note) = note {
         fs::write(fresh.join(SOURCE), note)?;
@@ -286,7 +300,7 @@ mod tests {
         fs::write(from.join("LICENSE-MIT"), "MIT, new\n").unwrap();
         fs::write(from.join("LICENSE-APACHE"), "Apache\n").unwrap();
         fs::write(from.join("README.md"), "not a licence\n").unwrap();
-        let texts = licence_files(&from).unwrap();
+        let texts = shipped_texts(&[("1.0.0".to_string(), licence_files(&from).unwrap())]).unwrap();
         assert_eq!(texts.len(), 2, "README is no licence: {texts:?}");
         write(&dir, "c", "LICENSE-MIT", "MIT, old\n");
         write(&dir, "c", SOURCE, "c 1.0.0 is MPL-2.0.\n");
@@ -300,20 +314,28 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// **A crate shipped at two versions takes their texts only if they are the same**, and a
-    /// vendored copy only at its own version.
+    /// **A crate shipped at two versions ships their texts once if they are the same, and each
+    /// version's, named by it, where they differ**, so no notice of either is left out; and a
+    /// vendored copy is taken only at its own version.
     #[test]
-    fn two_versions_must_agree_and_a_vendored_copy_holds_its_own() {
-        let (a, b) = (scratch("v1"), scratch("v2"));
+    fn two_versions_ship_one_set_or_each_by_name_and_a_vendored_copy_holds_its_own() {
+        let (a, b, dir) = (scratch("v1"), scratch("v2"), scratch("to-v"));
         fs::write(a.join("LICENSE-MIT"), "MIT\n").unwrap();
         fs::write(b.join("LICENSE-MIT"), "MIT\n").unwrap();
         let sets = |a: &Path, b: &Path| {
             vec![("1.0.0".to_string(), licence_files(a).unwrap()), ("2.0.0".to_string(), licence_files(b).unwrap())]
         };
-        assert_eq!(one_set("c", &sets(&a, &b)).unwrap().len(), 1);
+        let names = |texts: &[Text]| -> Vec<String> { texts.iter().map(|(_, n)| n.to_string_lossy().into()).collect() };
+        assert_eq!(names(&shipped_texts(&sets(&a, &b)).unwrap()), ["LICENSE-MIT"]);
+        fs::write(b.join("LICENSE-MIT"), "MIT, and a second holder\n").unwrap();
         fs::write(b.join("NOTICE"), "a notice\n").unwrap();
-        let why = one_set("c", &sets(&a, &b)).unwrap_err().to_string();
-        assert!(why.contains("c ships at 1.0.0 and 2.0.0"), "{why}");
+        let texts = shipped_texts(&sets(&a, &b)).unwrap();
+        assert_eq!(names(&texts), ["LICENSE-MIT-1.0.0", "LICENSE-MIT-2.0.0", "NOTICE-2.0.0"]);
+        replace_whole(&dir.join("c"), &texts).unwrap();
+        assert!(same_texts(&dir.join("c"), &texts).unwrap());
+        assert_eq!(fs::read_to_string(dir.join("c").join("LICENSE-MIT-1.0.0")).unwrap(), "MIT\n");
+        assert_eq!(fs::read_to_string(dir.join("c").join("LICENSE-MIT-2.0.0")).unwrap(), "MIT, and a second holder\n");
+        let _ = fs::remove_dir_all(&dir);
         let manifest = "[package]\nname = \"c\"\nversion = \"0.25.0\"\n\n[dependencies.d]\nversion = \"1.0.0\"\n";
         assert_eq!(package_version(manifest), Some("0.25.0"));
         let _ = fs::remove_dir_all(&a);
@@ -326,7 +348,7 @@ mod tests {
     fn an_interrupted_replacement_keeps_its_note() {
         let (from, dir) = (scratch("from-i"), scratch("to-i"));
         fs::write(from.join("LICENSE"), "MPL\n").unwrap();
-        let texts = licence_files(&from).unwrap();
+        let texts = shipped_texts(&[("1.0.0".to_string(), licence_files(&from).unwrap())]).unwrap();
         for left in [".c.new", ".c.old"] {
             write(&dir, left, "LICENSE", "MPL\n");
             write(&dir, left, SOURCE, "c 1.0.0 is MPL-2.0.\n");
