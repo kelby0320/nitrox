@@ -95,3 +95,33 @@ fn a_deadline_to_come_stops_nothing() {
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(doc.take_messages(), vec!["4999950000".to_string()]);
 }
+
+// Nitrox: a module stopped by a limit before its top-level `await` is a script error, where Boa's
+// `execute_async` ended the program at an `.expect` (`third_party/boa_engine/PATCHES.md`).
+
+#[test]
+fn a_module_stopped_before_its_await_is_a_script_error() {
+    let mut doc = ScriptDocument::from_html(
+        "<script type=module>for (;;) {} await 0;</script>",
+        DocumentConfig::default(),
+    );
+    doc.runtime_limits_mut()
+        .set_deadline(Some(std::time::Instant::now()));
+    doc.execute_scripts();
+    assert!(stopped(&mut doc));
+    doc.runtime_limits_mut().set_deadline(None);
+    doc.eval("__blitz_send_message('on')");
+    assert_eq!(doc.take_messages(), vec!["on".to_string()]);
+}
+
+#[test]
+fn a_module_past_the_recursion_limit_before_its_await_is_a_script_error() {
+    let mut doc = ScriptDocument::from_html(
+        "<script type=module>function f() { f(); } f(); await 0;</script>",
+        DocumentConfig::default(),
+    );
+    doc.execute_scripts();
+    let errors = doc.take_js_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("recursive calls"), "{errors:?}");
+}
