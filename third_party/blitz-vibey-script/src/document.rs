@@ -298,6 +298,12 @@ impl ScriptDocument {
             .set_deadline(deadline);
     }
 
+    /// Nitrox: the embedder's cookies, which `document.cookie` reads and writes.
+    pub fn with_cookies(self, cookies: impl crate::cookies::ScriptCookies) -> Self {
+        self.runtime.ctx.state.borrow_mut().cookies = Some(std::rc::Rc::new(cookies));
+        self
+    }
+
     /// Nitrox: how many `fetch()` answers have come and wait for a poll to settle them: an
     /// embedder whose deadline passed with some waiting polls again.
     pub fn fetches_waiting(&self) -> usize {

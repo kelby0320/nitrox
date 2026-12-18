@@ -39,6 +39,8 @@ pub(crate) fn init_document_proto(proto: &JsObject, context: &mut Context) {
     define_accessor(proto, "defaultView", Some(default_view), None, context);
     define_accessor(proto, "title", Some(title), None, context);
     define_accessor(proto, "readyState", Some(ready_state), None, context);
+    // Nitrox: the embedder's cookies.
+    define_accessor(proto, "cookie", Some(cookie), Some(set_cookie), context);
     define_accessor(proto, "styleSheets", Some(style_sheets), None, context);
     define_accessor(
         proto,
@@ -175,6 +177,38 @@ fn ready_state(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult
     let _ = this_node_id(this)?;
     let ready_state = ctx.state.borrow().ready_state;
     Ok(super::js_str(ready_state.as_str()))
+}
+
+/// Nitrox: the document's URL and the embedder's cookies, if it has both and the URL is
+/// `http:` or `https:`.
+fn cookie_jar(
+    context: &mut Context,
+) -> JsResult<Option<(url::Url, std::rc::Rc<dyn crate::cookies::ScriptCookies>)>> {
+    let ctx = dom_ctx(context)?;
+    let state = ctx.state.borrow();
+    let url = state
+        .base_url
+        .clone()
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
+    Ok(url.zip(state.cookies.clone()))
+}
+
+/// Nitrox: `document.cookie`, the cookies a script may read for the document's URL.
+fn cookie(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let _ = this_node_id(this)?;
+    let read = cookie_jar(context)?.map(|(url, jar)| jar.read(&url));
+    Ok(super::js_str(&read.unwrap_or_default()))
+}
+
+/// Nitrox: `document.cookie = line`, a cookie set as a `Set-Cookie` line from the document's
+/// URL would set it.
+fn set_cookie(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let _ = this_node_id(this)?;
+    let line = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
+    if let Some((url, jar)) = cookie_jar(context)? {
+        jar.write(&url, &line);
+    }
+    Ok(JsValue::undefined())
 }
 
 // === Node creation ===

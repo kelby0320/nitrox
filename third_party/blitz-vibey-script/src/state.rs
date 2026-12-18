@@ -98,6 +98,8 @@ pub(crate) struct RuntimeState {
     pub base_url: Option<Url>,
     /// Fetcher backing `fetch()` (shared with `<script src>` and module loading)
     pub fetcher: Option<Rc<RefCell<Box<dyn ScriptFetcher>>>>,
+    /// Nitrox: the embedder's cookies, which `document.cookie` reads and writes.
+    pub cookies: Option<Rc<dyn crate::cookies::ScriptCookies>>,
     /// Nitrox: the answers of `fetch()`es come, waiting for the next poll.
     pub fetch_answers: crate::fetch::Answers,
     /// Nitrox: the number the next `fetch()` takes.

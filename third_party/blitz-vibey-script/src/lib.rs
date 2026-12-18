@@ -30,6 +30,8 @@
 #![allow(clippy::collapsible_if)]
 
 mod clock;
+// Nitrox: `document.cookie`, through the embedder.
+mod cookies;
 mod document;
 mod dom;
 mod event_handler;
@@ -39,6 +41,7 @@ mod runtime;
 mod state;
 mod timers;
 
+pub use cookies::ScriptCookies;
 pub use document::ScriptDocument;
 pub use fetch::{
     DefaultScriptFetcher, FetchAnswer, FetchError, ScriptFetcher, ScriptRequest, ScriptResponse,
