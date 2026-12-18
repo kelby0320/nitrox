@@ -40,6 +40,15 @@ fn a_pages_scripts_build_it_and_its_timers_run() {
     assert!(found(html, true, &[], None, "#later").is_some(), "the timer ran");
 }
 
+/// **A page of an origin has storage, and one of none is denied it**, as `nxweb` gives it.
+#[test]
+fn a_page_of_an_origin_has_storage() {
+    let html = "<script>localStorage.setItem('k', 'stored'); const p = document.createElement('p');
+        p.id = localStorage.getItem('k'); document.body.append(p);</script>";
+    assert!(found(html, true, &[], Some("file:///nowhere/page.html"), "#stored").is_some());
+    assert!(found(html, true, &[], None, "#stored").is_none(), "storage for a page of no origin");
+}
+
 /// **A click and typed text reach the page as `nxweb` gives them**: the field takes the keyboard,
 /// its text, and Enter.
 #[test]

@@ -147,7 +147,8 @@ fn picture(
 }
 
 /// `page` rendered with its scripts run: each poll and each input a turn of [`crate::LIMIT`], its
-/// timers on virtual time, its scripts and `fetch()`es read beside it.
+/// timers on virtual time, its scripts and `fetch()`es read beside it. A page of an origin, a file
+/// or a site, has storage of its own, empty, as `nxweb` gives it; one of none is denied it.
 #[cfg(feature = "scripts")]
 fn scripted(
     page: &Page,
@@ -158,7 +159,12 @@ fn scripted(
 ) -> Result<Picture, String> {
     use crate::scripts::{FilesFetcher, click, in_turn, scripted, typed};
 
-    let mut doc = scripted(page.html, config).with_fetcher(FilesFetcher).with_virtual_time();
+    let doc = scripted(page.html, config).with_fetcher(FilesFetcher).with_virtual_time();
+    let origin = page.url.and_then(|url| blitz_traits::net::Url::parse(url).ok());
+    let mut doc = match origin.is_some_and(|url| matches!(url.scheme(), "file" | "http" | "https")) {
+        true => doc.with_storage(Default::default(), Default::default()),
+        false => doc,
+    };
     let parsed = Instant::now();
     let settle = |doc: &mut blitz_vibey_script::ScriptDocument| -> Result<(), String> {
         use blitz_dom::Document;
