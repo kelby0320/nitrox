@@ -41217,3 +41217,39 @@ around them right on the laptop.
   for the rule. That one is written down and deferred.
 - **Tests for what the review found unheld**: captions on both sides, a caption's border, padding,
   overflow and baseline, each branch of the walk, and the attributes' ratio.
+
+## 2026-12-17 — Phase 9 Part G detailed: JavaScript
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part G*, on `main` at #518's merge
+(`71201f67`). It was read from `blitz-vibey-script` at the commit Blitz 0.3.0-beta.7 was published
+from, Boa 0.22.0, `nxweb`, `libhttps`'s jar, `libpage` and `check-web`, and measured in the
+scratchpad. One PR:
+
+- **The maintainer's calls**:
+  - **a time limit**, Boa patched to read the clock every 1,024 calls and loop turns past a
+    deadline the host sets, over Boa's own loop limit, which counts one call's turns: a loop
+    calling a looping function multiplies it, and a built-in calling back is not counted;
+  - **`fetch()` asynchronous and held to the page's own origin**: the layer's is synchronous, and
+    checks no origin, so a page's script could read another site with the window's cookies;
+  - **scripts on by default**, the two sites read on the laptop rendering the same either way;
+  - **`document.cookie`, `localStorage` and `sessionStorage` added**, the cookies a script sees
+    leaving out `HttpOnly`, which the jar learns.
+- **The script layer from the commit beta.7 names, `ac3527439a63`**: Blitz tagged no beta.7.
+  Vendored whole with Preact's TodoMVC, then our changes.
+- **Boa's engine and parser vendored**, each pinning ICU at `~2.3` where Parley takes 2.4. Blitz's
+  workspace takes an unpublished fork of Boa for this; ours moves the two pins.
+- **77 more crates and 4.78 MB**: `nxweb` 15.58 MB with the runtime linked, of the 16 MiB a spawn
+  takes. `blitz-render` runs scripts on the host alone, for the gate's expected pictures.
+- **The test live image's ceiling raised to 88 MiB**, the maintainer's call: its root grows from 75
+  MiB to about 82 with `nxweb` and the new crates' licences. Boa built for size saves 782,328
+  bytes, runs scripts about a third slower, and leaves the root past 80 still. `check-copy` failed
+  at about 100.
+- **What the sites showed**: Wikipedia's *Operating system* and Hacker News's front page render the
+  same with scripts as without, to the pixel. MediaWiki's startup script finds the browser short
+  and keeps its look for a browser without scripts.
+- **`<noscript>` is hidden by a rule of `libpage`'s while scripts run**: Blitz hides it under
+  `@media (scripting)`, which Stylo's Servo build does not evaluate, so it was laid out beside what
+  the scripts built.
+- **The gate is `check-web`'s**: a page its scripts build, fetching, storing and on a timer, held
+  to the host's render with scripts and without; a script that never ends, stopped at 2 s, the
+  window answering after; and Preact's TodoMVC, a todo typed and listed.

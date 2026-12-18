@@ -1450,6 +1450,193 @@ The phase is complete without it (call 2). If it is not built, it is deferred wi
   looping script holds the window.
 - **On the laptop**: a lightly scripted real page.
 
+**Detailed 2026-12-17**, on `main` at #518's merge (`71201f67`). It was read from:
+- `blitz-vibey-script` at the commit Blitz 0.3.0-beta.7 was published from, and at beta.6's tag,
+  which the spike took: its document, runtime, fetcher, clock, timers and module loader;
+- Boa 0.22.0's runtime limits, error kinds, call checks and loop opcodes, and its manifests;
+- `nxweb`'s browser, input and network, `libhttps`'s jar, `libpage`, and `check-web`.
+
+It was measured in the scratchpad:
+- **the script layer from beta.7 builds against Boa 0.22 from crates.io**, once two of Boa's crates
+  take ICU 2.4, and runs its own suite there: 60 of 61 tests pass once the three that lay text out
+  are given DejaVu, and the last needs ICU's case mapping for Greek, which the ports leave off
+  (§ *G.2*). Its Preact TodoMVC tests add, toggle, filter and clear todos;
+- **`nxweb` with the runtime linked is 15,576,880 bytes**, 4,776,264 more, at `release-small`, for
+  `x86_64-unknown-nitrox`;
+- **Wikipedia's *Operating system* and Hacker News's front page render the same with scripts as
+  without**, to the pixel, their stylesheets, images and scripts fetched over HTTPS. Hacker News's
+  one script runs and changes nothing seen. Wikipedia's first inline script stops at
+  `document.cookie`, which the layer lacks; with it, MediaWiki's startup script finds the browser
+  short of what it needs and puts back the class it shows a browser without scripts;
+- **a deadline in Boa** stops `while (true) {}`, the same in a `try`, a loop calling a looping
+  function, `sort` calling back, and a chain of promise jobs, each at the 300 ms it was given, and
+  `forEach` calling back at 589 ms, its array's fill first; a loop of a million turns finishes.
+  One built-in running long without calling back is not stopped: `new Array(5e7).fill(0)` took
+  14 s.
+
+One PR, its sub-parts in the order below. Where it departs from the outline:
+- **There is no beta.7 tag.** Blitz's four published crates name the commit they were published
+  from, `ac3527439a63` (`.cargo_vcs_info.json`), and the script layer comes from it.
+- **Boa's two crates vendored, `boa_engine` and `boa_parser`**, as crates.io published them:
+  - **each pins ICU at `~2.3`**, where Parley 0.14 takes 2.4 and Cargo holds one 2.x of a crate.
+    Blitz's own workspace takes a fork of Boa at beta.7 for this. Ours moves the two pins, the
+    fork being unpublished and a second download;
+  - **the engine takes a deadline**, the maintainer's call (2026-12-17), over Boa's own loop
+    limit: that one counts a call's loop turns, so a loop calling a looping function multiplies it,
+    and a built-in calling back is not counted at all;
+  - **Temporal and `boa_runtime`'s own `fetch()` are left out**: Temporal takes ICU's calendar at
+    `~2.3`, and the layer registers its own `fetch()`.
+- **77 more crates, not 81**, and 4.78 MB, not 5.5: `nxweb` is 15.58 MB of the 16 MiB a spawn
+  takes.
+- **`fetch()` is asynchronous and reaches the page's own origin alone**, the maintainer's call. The
+  layer's is synchronous, which would hold the window for the network, and checks no origin: with
+  the window's cookie jar, a page's script could read another site as the person signed in to it.
+- **`document.cookie`, `localStorage` and `sessionStorage` are added**, the maintainer's call:
+  Wikipedia's first script stops at the first.
+- **Scripts are on by default**, the maintainer's call, as the two sites read on the laptop render
+  the same either way.
+- **The test live image's ceiling is raised to 88 MiB**, the maintainer's call: its root grows from
+  75 MiB to about 82, `nxweb`'s 4.78 MB and the new crates' licences, about 1.35 MB at the 17.6 KB
+  each of the 257 shipped. Boa built for size would save 782,328 bytes and run scripts about a
+  third slower, 762 ms for 577 on a benchmark, and the root would still pass 80. The release root
+  fits, about 62 MiB of its 64.
+- **`blitz-render` runs scripts on the host alone**, for the gate's expected pictures: the guest's
+  renders `test-qemu`'s page, which has none, and 4.78 MB more would take the test root to 87.
+
+### G.1 The crates
+
+- **`third_party/blitz-vibey-script`**: Blitz's `packages/blitz-vibey-script` at `ac3527439a63`,
+  whole, with Blitz's two licence files from the repository's root, and `examples/preact` beside
+  it, which its tests and the gate read. Then our changes, each a commit (§ *G.2*), the first of
+  them its manifest:
+  - **the workspace's fields written out**, as `cargo package` writes them, the crate being
+    unpublished: Blitz's crates pinned with `=`, Boa's without its default features, which are
+    Temporal's, and `boa_runtime`'s `url` extension alone;
+  - **its `file:` arm**: `Url::to_file_path`, which `url` offers Unix and Windows alone, is the
+    URL's path decoded elsewhere, as `libpage`'s `file:` reader takes it.
+- **`third_party/boa_engine` and `third_party/boa_parser`**, 0.22.0 as crates.io published them,
+  each one's SHA-256 checked against `ports/Cargo.lock`, in a `[patch.crates-io]` beside
+  `blitz-dom`'s:
+  - **`icu_normalizer` and `icu_properties` at `~2.4`**, a line each;
+  - **a deadline in `RuntimeLimits`**, `set_deadline(Option<Instant>)`, and a new
+    `RuntimeLimitError::Deadline`, which no script can catch, as Boa's other limits.
+    `check_runtime_limits`, which every call runs, and the loop opcode read the clock every
+    1,024 steps while a deadline is set: about 40 lines. A `finally` does not run, as with Boa's
+    other limits.
+- **77 crates for the target**, all MIT, Apache-2.0, Unlicense, BSD-3-Clause or BSL-1.0 among their
+  choices: Boa's nine, `regress`, `futures`' nine, `time` and its own, `serde_json` and the rest.
+  `ports::CRATES` gains them, and `cargo xtask licences` writes their texts.
+- **Preact's own licence beside its UMD builds**, 10.29.4 unmodified, which Blitz's example ships
+  without one: a small download from Preact's repository at that version, asked for at the build.
+
+### G.2 The script layer, ours
+
+Each a commit on `third_party/blitz-vibey-script`, held by its own test and by `nxweb`'s, and
+listed in its patches file, as each vendored crate's are.
+- **A time limit**: `with_time_limit(Duration)`. The deadline is set as the layer enters the page's
+  JavaScript from outside, at each script, each event dispatched, each timer and each drain of
+  promise jobs, and not again for an entry inside one, such as `click()` called by a script.
+  `libpage`'s limit is **2 s**. A stopped script is a script error, as any other; the page goes on.
+- **`fetch()` through a hook of the embedder's**: `ScriptFetcher` gains `fetch_async`, given the
+  request and a completion that queues the answer, status, URL, headers and text, on the document
+  and rings the embedder. Its default answers at once from `fetch`, as the layer does today.
+  - **The page's own origin alone**, scheme, host and port: another is refused as a network error,
+    a `TypeError`, as a refused CORS request is. `data:` is served; `file:` from a `file:` page
+    alone, as the layer's rule has it.
+  - **`GET` and `HEAD`**, bodies as text, as the layer's `fetch()` has them.
+  - **`poll` settles what has come**, in the order it came, then drains the promise jobs.
+- **`document.cookie` through a hook**: `ScriptCookies`, read and written for the document's URL.
+  Without one it reads `""` and drops what is set.
+- **`localStorage` and `sessionStorage`**: `Storage` in the bootstrap's JavaScript over two maps the
+  embedder hands the document, `with_storage(local, session)`; at most 5 MiB of keys and values a
+  map, counted in UTF-16 units, past which a `QuotaExceededError`. A page with no origin, `data:` or
+  `about:`, throws a `SecurityError` at either; `file:` pages share one origin.
+- **Its tests read `examples/preact` beside the crate, and DejaVu from `assets/fonts`**, where
+  they would take the system's fonts, which the ports leave off. Its suite runs on the host in CI,
+  in the step that runs `libpage`'s. `removed_combining_marks_do_not_consume_the_next_character` is
+  skipped by name: it upper-cases Greek by ICU's case mapping, which the ports leave off.
+- **Not added**, each a deferral: a script inserted by a script, `XMLHttpRequest`, `fetch()`'s other
+  methods and bodies, navigation by `location`, and the history API.
+
+### G.3 Scripts in a page: `libpage` and `blitz-render`
+
+- **`libpage`'s feature `scripts`**: a page built as the layer's document, its timer thread left
+  off, its time limit `libpage`'s; its classic scripts fetched before they run. `nxweb` turns it on.
+- **`<noscript>` hidden while scripts run**, by a user-agent rule of `libpage`'s given in the
+  document's configuration. Blitz hides it under `@media (scripting)`, which Stylo's Servo build
+  does not evaluate, so it was laid out beside what the scripts built: measured, 16 pixels tall.
+- **`blitz-render --scripts`**, its feature turned on by xtask's host build alone:
+  - **the page's scripts run**, served from files as its other resources are, a `fetch()` among
+    them. Its timers run on the layer's virtual time, each as it comes due, until none is left
+    within a second or a hundred have run;
+  - **`--click X,Y` and `--type TEXT`**, `\n` typed as Enter, given to the page as `nxweb` gives
+    them, before the picture;
+  - **`--where SELECTOR`** says the box of the first element it matches, for the gate's click.
+- **The guest's `blitz-render` is built without it**: `test-qemu`'s page has no script.
+
+### G.4 In the browser
+
+- **A page's external scripts are fetched after its HTML**, through the pool and the jar, as its
+  other resources are, and the page replaces the one shown once they have come. Its scripts then
+  run in order, and it is shown. **Stop** gives up those not come, each a script error, and the
+  page runs without them.
+- **A module's import is fetched while the window waits**, no longer than the time its script has
+  left: the layer's module loader is synchronous. A module script named by `src` is fetched first,
+  as a classic one is.
+- **Timers by the window's loop**: the document is polled each turn, which runs those due; the
+  loop's deadline takes the next timer's, beside Blitz's own and an animation's.
+- **Events through the document**: a press, a key or a wheel reaches the page's listeners before
+  Blitz's own handling, which a listener may prevent.
+- **`fetch()` on the pool**, with the jar, a fetch under way counted among the page's: a page
+  settles once they have come. Stop ends them, and a page left drops what comes for it.
+- **`document.cookie` from the jar**, which learns `HttpOnly`: it ignores it today. A script reads
+  the cookies for the page's URL that are not `HttpOnly`, and sets one as a `Set-Cookie` from that
+  URL would, refused if `HttpOnly`, and never replacing one that is: RFC 6265 § 5.3 step 10 and
+  § 5.4.
+- **Storage by origin**, two maps for each, held for the window's life as the jar is: at most 32
+  origins, the one used longest ago let go past them.
+- **The log**: the console's lines and each script error, with its script's URL, on `nxweb`'s
+  standard error, as `nxweb: console: …` and `nxweb: script: …`, each line cut at 200
+  characters.
+- **The switch**: a toolbar button, `JS`, drawn pressed while scripts are on. A press switches them
+  for the window and loads the page shown again; `--no-scripts` starts with them off.
+
+### The gate
+
+`check-web`, its site grown:
+- **`scripted.html`**, its content built by an inline script and by `scripted.js` beside it: a
+  `fetch()` of `data.txt`, a stored value read back, and a timer's line 200 ms later.
+  - **The picture is the host's render with scripts**, by hash and on the screen, once the timer's
+    line is in it.
+  - **Its script sets a cookie saying what it read**, `saw=ok` if `document.cookie` holds `gate`
+    and not `secret`, an `HttpOnly` cookie the page sets. The form's `POST` carries it, which
+    xtask's server records.
+  - **`JS` pressed**, the page is the host's render without scripts; pressed again, with them.
+- **`looping.html`**, a line and then `while (true) {}`: the page is shown with its line about 2 s
+  later, `nxweb` says the script ran past its time limit, and Back shows the index.
+- **The TodoMVC**, `todo/`, opened by its address: the host's render with scripts; then `nitrox`
+  typed into its field, which `blitz-render --where` placed, and Enter, and the page is the host's
+  render of the same, a todo listed.
+- **Controls**, each run once: scripts never run, and `scripted.html` is not the host's render; no
+  deadline, and `looping.html` holds the window until the gate gives up; the next timer left out of
+  the loop's deadline, and the timer's line never comes; `HttpOnly` read, and the `POST` carries
+  `saw=httponly`; `fetch()` let past the origin, and `libpage`'s host test fails.
+- **Host tests**: the deadline at each entry; `fetch()`'s origin rule and its answers' order; the
+  jar's script view; storage's quota and its origins; `<noscript>` hidden with scripts and shown
+  without, which no picture can hold, the host's render taking the same rule; the switch; Stop with
+  a script not come.
+- **The test live root at 88 MiB**: `LIVE_TEST_ROOT_MAX_MIB` and its comment, and `check-copy` and
+  `check-storage`, the gates its memory reaches first, booted at the root's new size.
+
+### What changes in the docs
+
+- [`browser.md`](../architecture/browser.md): scripts, their fetches, the limit, the switch, the
+  jar's view and storage.
+- [`toolchain.md`](../architecture/toolchain.md): the three vendored crates.
+- The manual: `nxweb`'s page, its *Here, for now* rewritten, `--no-scripts`.
+- [`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md): `check-web`'s paragraph.
+- `deferred-decisions.md`: what the layer lacks, each with its trigger.
+
 ---
 
 ## Part H — Miri at the phase's end
