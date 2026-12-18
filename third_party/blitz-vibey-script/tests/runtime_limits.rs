@@ -329,3 +329,22 @@ fn a_stop_anywhere_in_listing_style_sheets_leaves_their_constructors_closed() {
     }
     assert!((1..28).contains(&stops), "{stops} stopped");
 }
+
+// Nitrox: past the deadline a regular expression tries no later start: each would scan forward
+// before its first backtrack gave up, which is quadratic in its input.
+
+#[test]
+fn past_the_deadline_an_expression_tries_no_later_start() {
+    let mut doc = ScriptDocument::from_html("<p>limits</p>", DocumentConfig::default());
+    doc.set_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(50),
+    ));
+    let started = std::time::Instant::now();
+    doc.eval("/a+$/.test('a'.repeat(16000) + '!')");
+    assert!(stopped(&mut doc));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}

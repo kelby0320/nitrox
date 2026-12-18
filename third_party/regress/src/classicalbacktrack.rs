@@ -1101,6 +1101,11 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
                 }
                 return Some(self.successful_match(pos, end));
             }
+            // Nitrox: past the host's deadline no later position is tried, as each would scan
+            // forward before its first backtrack gave up; a position counts as a step.
+            if out_of_time() {
+                return None;
+            }
             // Didn't find it at this position, try the next one.
             pos = inp.next_right_pos(pos)?;
         }
