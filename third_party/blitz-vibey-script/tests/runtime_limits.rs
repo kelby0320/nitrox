@@ -381,3 +381,32 @@ fn a_once_listener_the_deadline_skips_is_kept_for_the_next_event() {
         assert_eq!(doc.take_messages(), told);
     }
 }
+
+#[test]
+fn a_call_says_whether_it_ended_past_its_deadline() {
+    let mut doc = ScriptDocument::from_html(
+        "<button id=b>b</button><script>b.addEventListener('click', () => { for (;;) {} });</script>",
+        DocumentConfig::default(),
+    );
+    doc.execute_scripts();
+    soon(&mut doc);
+    doc.eval("for (;;) {}");
+    assert!(doc.ran_out(), "a call stopped at its deadline");
+    doc.set_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(50),
+    ));
+    doc.eval("1");
+    assert!(!doc.ran_out(), "a call that ended within it");
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    assert!(!doc.ran_out(), "the deadline passed after the call ended");
+    doc.poll(None);
+    assert!(doc.ran_out(), "a poll begun past it");
+    doc.set_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(50),
+    ));
+    doc.poll(None);
+    assert!(!doc.ran_out(), "a poll that ended within it");
+    soon(&mut doc);
+    doc.dispatch_dom_event(click(&doc));
+    assert!(doc.ran_out(), "an event whose listener was stopped");
+}

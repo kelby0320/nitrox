@@ -45,6 +45,8 @@ pub struct ScriptDocument {
     waker: Arc<Mutex<Option<Waker>>>,
     timer_thread: Option<Sender<Instant>>,
     timer_thread_enabled: bool,
+    /// Nitrox: whether the deadline had passed when the last call into the scripts ended.
+    ran_out: bool,
 }
 
 impl ScriptDocument {
@@ -94,6 +96,7 @@ impl ScriptDocument {
             waker: Arc::new(Mutex::new(None)),
             timer_thread: None,
             timer_thread_enabled: true,
+            ran_out: false,
         }
     }
 
@@ -208,6 +211,7 @@ impl ScriptDocument {
             .set_ready_state(crate::state::ReadyState::Complete);
         self.runtime.install_body_onload_attribute();
         self.runtime.dispatch_window_event("load");
+        self.ran_out = self.runtime.past_deadline();
 
         self.request_redraw();
         self.arm_timer_thread();
@@ -242,6 +246,7 @@ impl ScriptDocument {
     pub fn eval(&mut self, code: &str) {
         self.runtime.sync_named_element_globals();
         self.runtime.eval(code, "<eval>");
+        self.ran_out = self.runtime.past_deadline();
         self.request_redraw();
         self.arm_timer_thread();
     }
@@ -316,6 +321,13 @@ impl ScriptDocument {
         self
     }
 
+    /// Nitrox: whether the deadline had passed when the last call into the page's scripts ended,
+    /// as work may be left for the next poll: a queued job, a due timer, a `fetch()` answer. Ended
+    /// within it, a poll left none.
+    pub fn ran_out(&self) -> bool {
+        self.ran_out
+    }
+
     /// Nitrox: how many `fetch()` answers have come and wait for a poll to settle them: an
     /// embedder whose deadline passed with some waiting polls again.
     pub fn fetches_waiting(&self) -> usize {
@@ -342,6 +354,7 @@ impl ScriptDocument {
         };
         let mut driver = EventDriver::new(&mut self.inner, handler);
         driver.handle_dom_event(event);
+        self.ran_out = self.runtime.past_deadline();
 
         self.request_redraw();
         self.arm_timer_thread();
@@ -471,6 +484,7 @@ impl Document for ScriptDocument {
         };
         let mut driver = EventDriver::new(&mut self.inner, handler);
         driver.handle_ui_event(event);
+        self.ran_out = self.runtime.past_deadline();
 
         // JS may have mutated the DOM or scheduled timers
         self.request_redraw();
@@ -512,6 +526,7 @@ impl Document for ScriptDocument {
             EventDriver::new(&mut self.inner, handler).flush_pending_events();
             ran = true;
         }
+        self.ran_out = self.runtime.past_deadline();
 
         self.arm_timer_thread();
         ran
