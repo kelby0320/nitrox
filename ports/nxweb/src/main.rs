@@ -1,7 +1,7 @@
 //! **`nxweb`, the browser**: a `libui` window around Blitz's document, with our network, input,
 //! clipboard and navigation (`docs/architecture/browser.md`).
 //!
-//! `nxweb [--simd avx2|sse4.2] [--report] [URL]`.
+//! `nxweb [--simd avx2|sse4.2] [--report] [--no-scripts] [URL]`.
 
 #![cfg_attr(not(target_os = "nitrox"), allow(dead_code, reason = "the window, which uses it all, is Nitrox's alone"))]
 
@@ -12,6 +12,7 @@ mod history;
 mod input;
 mod keys;
 mod net;
+mod page;
 mod pages;
 mod pool;
 #[cfg(target_os = "nitrox")]
@@ -28,9 +29,11 @@ pub struct Args {
     pub report: bool,
     /// What to open first.
     pub url: Option<String>,
+    /// Whether pages' scripts start off, which the toolbar's switch turns on.
+    pub no_scripts: bool,
 }
 
-const USAGE: &str = "usage: nxweb [--simd avx2|sse4.2] [--report] [URL]";
+const USAGE: &str = "usage: nxweb [--simd avx2|sse4.2] [--report] [--no-scripts] [URL]";
 
 /// The command line `args`, or what is wrong with it.
 pub fn parse(mut args: Vec<String>) -> Result<Args, String> {
@@ -39,6 +42,7 @@ pub fn parse(mut args: Vec<String>) -> Result<Args, String> {
         args.remove(0);
         match flag.as_str() {
             "--report" => asked.report = true,
+            "--no-scripts" => asked.no_scripts = true,
             "--simd" if !args.is_empty() => asked.simd = Some(args.remove(0)),
             _ => return Err(USAGE.to_string()),
         }
@@ -52,6 +56,9 @@ pub fn parse(mut args: Vec<String>) -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    if log::set_logger(&page::ConsoleLog).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
     let asked = match parse(std::env::args().skip(1).collect()) {
         Ok(asked) => asked,
         Err(why) => {

@@ -17,6 +17,7 @@ pub fn failure(failure: &Failure, trust: &Trust) -> String {
         Failure::Location(to) => format!("a redirect to {to:?}, which is no URL"),
         Failure::TooLarge(limit) => format!("a body of more than {limit} bytes"),
         Failure::Stopped => String::from("stopped"),
+        Failure::Origin(to) => format!("{to}, of another origin than the page's"),
     }
 }
 

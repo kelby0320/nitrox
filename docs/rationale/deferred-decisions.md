@@ -2506,6 +2506,33 @@ interface takes `127/8` alone: a connection from the machine to the address its 
 interface's own. Taking it would mean the loopback answering for every interface's address, kept
 as leases change. Trigger: a program that must reach its machine by its leased address.
 
+**What a page's scripts reach is Blitz's script layer's, a thin one.** Phase 9 Part G runs pages'
+scripts in `nxweb` through `blitz-vibey-script` on Boa, vendored with changes of ours
+([`browser.md`](../architecture/browser.md) § *Scripts*). What it leaves out, each deferred:
+
+- **A script a script inserts — `TODO(script-inserted-scripts)`.** The layer runs the `<script>`
+  elements the HTML holds, once; one a script appends is not run. MediaWiki loads its modules so.
+  Trigger: a page a person reads whose content a script so loaded builds.
+- **`XMLHttpRequest` — `TODO(xhr)`.** The layer has `fetch()` alone. Trigger: a page a person reads
+  whose script stops at it.
+- **`fetch()`'s other methods and bodies — `TODO(fetch-bodies)`.** `GET` and `HEAD` alone, bodies
+  as text. Trigger: a page whose script posts.
+- **Navigation by `location` and the history API — `TODO(script-navigation)`.** Assigning
+  `location.href` goes nowhere; the layer's `history` is in memory, its `pushState` changing
+  `location` alone, never the address shown or the window's history, and no `popstate` comes.
+  Trigger: a page whose links are a script's.
+- **Another origin's answer a server allows — `TODO(cors)`.** A script's `fetch()`, and a module,
+  by `src` or an import, reach the page's origin alone, every hop, with no CORS: a site that allows
+  another to read it is refused as one that does not, a library's module on a CDN among them.
+  Trigger: a page whose script reads a server that allows it, or runs a module from one.
+- **A module's imports fetched ahead — `TODO(imports-ahead)`.** The layer's module loader asks
+  for an import as it runs, synchronously, so `nxweb` fetches it while the window waits, no longer
+  than the turn's time limit. Trigger: a page of modules measured slow to open.
+- **A long built-in under the time limit — `TODO(builtin-time-limit)`.** The deadline is read at
+  each call and loop turn, and in `regress`'s backtracking; a built-in that runs long without
+  calling back, as `new Array(5e7).fill(0)` (14 s on the host), is not stopped, though memory bounds
+  it. Trigger: a page that holds the window so.
+
 ### Runtime libraries
 
 **TypedRecord support for enums.** The `#[derive(TypedRecord)]` macro initially supports primitive scalars, `String`, `Vec<T>` of TypedRecord, nested structs, `Option<T>`, and `RawHandle`. Enums (tagged unions) are deferred; they require wire-format extensions and more complex derive code. Trigger: a concrete need; not foreseen as urgent.

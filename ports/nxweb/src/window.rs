@@ -44,6 +44,7 @@ const RELOAD_KEY: u64 = 4;
 const ADDRESS_KEY: u64 = 5;
 const PAGE_KEY: u64 = 6;
 const BAR_KEY: u64 = 7;
+const SCRIPTS_KEY: u64 = 8;
 
 /// What the window's widgets send.
 #[derive(Clone, PartialEq)]
@@ -52,6 +53,7 @@ enum Act {
     Forward,
     Reload,
     Stop,
+    Scripts,
     Address,
     Bar(PointerEvent),
     Drag,
@@ -114,6 +116,9 @@ impl Chrome {
                 button("\u{2192}", Act::Forward, state(FORWARD_KEY), theme).key(FORWARD_KEY),
                 button(label, reload, state(RELOAD_KEY), theme).key(RELOAD_KEY),
                 text_field(&self.field, false, field, theme).on_press(Act::Address).key(ADDRESS_KEY).flex(1),
+                // Held down while pages' scripts run.
+                button("JS", Act::Scripts, WidgetState { pressed: browser.scripts(), ..state(SCRIPTS_KEY) }, theme)
+                    .key(SCRIPTS_KEY),
             ]),
             6,
         );
@@ -198,6 +203,7 @@ impl Chrome {
             Act::Back => browser.back(),
             Act::Forward => browser.forward(),
             Act::Reload => browser.reload(),
+            Act::Scripts => browser.switch_scripts(),
             Act::Stop => browser.stop(),
             Act::Address => {
                 if self.owner != Owner::Address {
@@ -349,6 +355,7 @@ pub fn run(asked: Args) -> Result<(), String> {
         said: String::new(),
     };
     let mut browser = Browser::new(net, fonts, level, page_size(SIZE), ring, asked.report);
+    browser.set_scripts(!asked.no_scripts);
     browser.open(asked.url.as_deref().unwrap_or("about:blank"));
     let first = chrome.view(&browser, None);
     let mut top = Child::open_sized(&mut session, Role::Normal, (0, 0), SIZE, &first, &font, &chrome.theme, BUFFERS)
@@ -412,11 +419,15 @@ pub fn run(asked: Args) -> Result<(), String> {
         if !drawn {
             return Err(String::from("a frame not drawn"));
         }
-        for line in browser.said.drain(..) {
-            println!("{line}");
-        }
         if asked.report {
             say_where(&mut chrome, &mut session, &top, &ui, &l);
+        }
+        // The window's place is said before any page's line, as a reader takes them in order: a
+        // page can settle before the compositor has configured the window.
+        if !asked.report || !chrome.said.is_empty() {
+            for line in browser.said.drain(..) {
+                println!("{line}");
+            }
         }
         let deadline = browser
             .wake_at()
@@ -461,13 +472,19 @@ fn say_where(
     let centre = |key| {
         locate(ui, l, key).map(|r| (at.x + r.origin.x + r.size.w as i32 / 2, at.y + r.origin.y + r.size.h as i32 / 2))
     };
-    let (Some(page), Some(back), Some(forward), Some(reload), Some(address)) =
-        (locate(ui, l, PAGE_KEY), centre(BACK_KEY), centre(FORWARD_KEY), centre(RELOAD_KEY), centre(ADDRESS_KEY))
-    else {
+    let (Some(page), Some(back), Some(forward), Some(reload), Some(address), Some(scripts)) = (
+        locate(ui, l, PAGE_KEY),
+        centre(BACK_KEY),
+        centre(FORWARD_KEY),
+        centre(RELOAD_KEY),
+        centre(ADDRESS_KEY),
+        centre(SCRIPTS_KEY),
+    ) else {
         return;
     };
     let line = format!(
-        "nxweb: page at {},{} {}x{}; back at {},{}; forward at {},{}; reload at {},{}; address at {},{}",
+        "nxweb: page at {},{} {}x{}; back at {},{}; forward at {},{}; reload at {},{}; address at {},{}; \
+         scripts at {},{}",
         at.x + page.origin.x,
         at.y + page.origin.y,
         page.size.w,
@@ -479,7 +496,9 @@ fn say_where(
         reload.0,
         reload.1,
         address.0,
-        address.1
+        address.1,
+        scripts.0,
+        scripts.1
     );
     if line != chrome.said {
         println!("{line}");

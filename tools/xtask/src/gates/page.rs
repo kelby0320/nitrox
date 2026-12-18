@@ -13,12 +13,14 @@ pub(crate) struct Rendered {
 
 const BAND_ROWS: usize = 64;
 
-/// Build `blitz-render` for the host at the guest's profile, with our toolchain: its path.
+/// Build `blitz-render` for the host at the guest's profile, with our toolchain, scripts run for a
+/// page that has them: its path.
 pub(crate) fn host_blitz_render() -> R<PathBuf> {
     let ports = repo_root().join("ports");
     let mut cargo = userspace_cargo();
     cargo.arg(format!("+{}", build_cache().join("toolchain").display()));
-    run(cargo.args(["build", "--locked", "-p", "blitz-render", "--profile", "release-small"]).current_dir(&ports))?;
+    let build = ["build", "--locked", "-p", "blitz-render", "--features", "scripts", "--profile", "release-small"];
+    run(cargo.args(build).current_dir(&ports))?;
     Ok(ports.join("target/release-small/blitz-render"))
 }
 
@@ -45,6 +47,25 @@ pub(crate) fn render(program: &Path, flags: &[String], page: &std::ffi::OsStr, o
         return Err(format!("the host's blitz-render failed ({}): {}", out.status, stderr.trim()).into());
     }
     parse(&stdout, "blitz-render").ok_or_else(|| format!("the host's blitz-render printed no picture: {stdout}").into())
+}
+
+/// The box `blitz-render` at `program` says the first element `selector` matches has in `page`,
+/// rendered with `flags`: its left, top, width and height.
+pub(crate) fn found(program: &Path, flags: &[String], selector: &str, page: &std::ffi::OsStr) -> R<[f64; 4]> {
+    let out = Command::new(program)
+        .args(["--simd", "avx2"])
+        .args(flags)
+        .args(["--where", selector])
+        .arg(repo_root().join("assets/fonts"))
+        .args([page, "-".as_ref()])
+        .output()
+        .map_err(|e| format!("run the host's blitz-render: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = stdout.lines().find_map(|l| l.strip_prefix(&format!("blitz-render: {selector} at ")));
+    let unread = || format!("the host's blitz-render found no {selector}: {stdout}");
+    let (at, size) = line.and_then(|l| l.split_once(' ')).ok_or_else(unread)?;
+    let ((x, y), (w, h)) = (at.split_once(',').ok_or_else(unread)?, size.split_once('x').ok_or_else(unread)?);
+    Ok([x.parse()?, y.parse()?, w.parse()?, h.parse()?])
 }
 
 /// The picture `text` says a `prefix` run drew, its lines wherever they sit in a longer one.

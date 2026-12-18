@@ -3,16 +3,20 @@
 //! pixels' hash, a hash for each band of rows, and its times and peak; `test-qemu` compares the
 //! guest's lines with the same program's on the host.
 //!
-//! `blitz-render [--simd avx2|sse4.2] [--size WxH] [--scroll Y] FONTS PAGE OUT`: `PAGE` `-` is its
-//! own page, else a file whose resources are read beside it; `OUT` `-` is none.
+//! `blitz-render [--simd avx2|sse4.2] [--size WxH] [--scroll Y] [--scripts [--click X,Y] [--type
+//! TEXT]...] [--where SELECTOR] FONTS PAGE OUT`: `PAGE` `-` is its own page, else a file whose
+//! resources are read beside it; `OUT` `-` is none. With `--scripts`, built with its feature, the
+//! page's scripts run, then each click and text in order, `\n` typed as Enter; `--where` says the
+//! box of the first element a selector matches.
 
 use std::fs;
 use std::process::ExitCode;
 
-use libpage::{HEIGHT, Page, WIDTH, bands, fnv1a, level, render};
+use libpage::{HEIGHT, Input, Page, WIDTH, bands, fnv1a, level, render};
 
 const PAGE: &str = include_str!("page.html");
-const USAGE: &str = "usage: blitz-render [--simd avx2|sse4.2] [--size WxH] [--scroll Y] FONTS PAGE OUT";
+const USAGE: &str = "usage: blitz-render [--simd avx2|sse4.2] [--size WxH] [--scroll Y] [--scripts [--click X,Y] \
+                     [--type TEXT]...] [--where SELECTOR] FONTS PAGE OUT";
 
 /// What the command line asks.
 #[derive(Debug, PartialEq)]
@@ -20,6 +24,10 @@ struct Asked {
     simd: Option<String>,
     size: (u32, u32),
     scroll: f64,
+    scripts: bool,
+    /// Each click, or text typed, as `Some` text.
+    input: Vec<((f32, f32), Option<String>)>,
+    find: Option<String>,
     fonts: String,
     page: String,
     out: String,
@@ -48,8 +56,23 @@ fn run() -> Result<(), String> {
             )
         }
     };
-    let page = Page { html: &html, url: url.as_deref(), size: asked.size, scroll: asked.scroll };
+    let input: Vec<Input> =
+        asked.input.iter().map(|(at, text)| text.as_deref().map_or(Input::Click(at.0, at.1), Input::Type)).collect();
+    let page = Page {
+        url: url.as_deref(),
+        size: asked.size,
+        scroll: asked.scroll,
+        scripts: asked.scripts,
+        input: &input,
+        find: asked.find.as_deref(),
+        ..Page::new(&html)
+    };
     let picture = render(&page, &asked.fonts, level)?;
+    if let (Some(selector), Some([x, y, w, h])) = (&asked.find, picture.found) {
+        println!("blitz-render: {selector} at {x},{y} {w}x{h}");
+    } else if let Some(selector) = &asked.find {
+        return Err(format!("no element is {selector}"));
+    }
     let bands: Vec<String> = bands(&picture.pixels, asked.size.0).iter().map(|b| format!("{b:04x}")).collect();
     println!("blitz-render: pixels {:016x}; {} colours", fnv1a(&picture.pixels), picture.colours);
     println!("blitz-render: bands {}", bands.join(" "));
@@ -68,8 +91,13 @@ fn run() -> Result<(), String> {
 /// The command line `args`, its flags before the three it must end with.
 fn parse(mut args: Vec<String>) -> Result<Asked, String> {
     let (mut simd, mut size, mut scroll) = (None, (WIDTH, HEIGHT), 0.0);
+    let (mut scripts, mut input, mut find) = (false, Vec::new(), None);
     while args.first().is_some_and(|a| a.starts_with("--")) {
         let flag = args.remove(0);
+        if flag == "--scripts" {
+            scripts = true;
+            continue;
+        }
         let value = (!args.is_empty()).then(|| args.remove(0)).ok_or(USAGE)?;
         match flag.as_str() {
             "--simd" => simd = Some(value),
@@ -81,11 +109,20 @@ fn parse(mut args: Vec<String>) -> Result<Asked, String> {
                 }
             }
             "--scroll" => scroll = value.parse::<u32>().map_err(|_| USAGE)?.into(),
+            "--click" => {
+                let (x, y) = value.split_once(',').ok_or(USAGE)?;
+                input.push(((x.parse().map_err(|_| USAGE)?, y.parse().map_err(|_| USAGE)?), None));
+            }
+            "--type" => input.push(((0.0, 0.0), Some(value.replace("\\n", "\n")))),
+            "--where" => find = Some(value),
             _ => return Err(USAGE.into()),
         }
     }
+    if !input.is_empty() && !scripts {
+        return Err(USAGE.into());
+    }
     let [fonts, page, out] = <[String; 3]>::try_from(args).map_err(|_| USAGE)?;
-    Ok(Asked { simd, size, scroll, fonts, page, out })
+    Ok(Asked { simd, size, scroll, scripts, input, find, fonts, page, out })
 }
 
 /// The process's peak, in bytes, where `/proc/self/status` says it, as Nitrox's does.
@@ -116,6 +153,12 @@ mod tests {
         let args = |v: &[&str]| parse(v.iter().map(|s| s.to_string()).collect());
         let asked = args(&["--size", "640x480", "--scroll", "96", "--simd", "avx2", "f", "p", "-"]).unwrap();
         assert_eq!((asked.size, asked.scroll, asked.simd.as_deref()), ((640, 480), 96.0, Some("avx2")));
+        assert!(!asked.scripts && asked.input.is_empty() && asked.find.is_none());
+        let asked =
+            args(&["--scripts", "--click", "10,20.5", "--type", "a\\nb", "--where", ".new", "f", "p", "-"]).unwrap();
+        assert!(asked.scripts);
+        assert_eq!(asked.input, [((10.0, 20.5), None), ((0.0, 0.0), Some(String::from("a\nb")))]);
+        assert_eq!(asked.find.as_deref(), Some(".new"));
         assert_eq!(args(&["f", "-", "-"]).unwrap().size, (WIDTH, HEIGHT));
         for wrong in [
             &["f", "p"][..],
@@ -124,6 +167,8 @@ mod tests {
             &["--scroll", "-1", "f", "p", "-"],
             &["--zoom", "2", "f", "p", "-"],
             &["--size"],
+            &["--click", "1,2", "f", "p", "-"],
+            &["--scripts", "--click", "1", "f", "p", "-"],
         ] {
             assert!(args(wrong).is_err(), "{wrong:?}");
         }

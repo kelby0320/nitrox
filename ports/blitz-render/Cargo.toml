@@ -6,3 +6,8 @@ publish = false
 
 [dependencies]
 libpage = { path = "../libpage" }
+
+# Scripts run, for the host's render of a scripted page: xtask builds the host's with it, and the
+# guest's without, as no page it renders there has a script.
+[features]
+scripts = ["libpage/scripts"]

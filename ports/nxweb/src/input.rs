@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use libpage::blitz_dom::{Document, Point};
+use libpage::blitz_dom::Point;
 use libpage::blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
     MouseEventButton, MouseEventButtons, PointerCoords, UiEvent, UiEventData,
@@ -22,59 +22,62 @@ const LINES_A_DETENT: f64 = 3.0;
 impl Browser {
     /// A pointer event, window-local, into the page whose top left corner is at `origin`.
     pub fn pointer(&mut self, event: &PointerEvent, origin: (i32, i32)) {
-        let now = self.now();
+        let (now, turn) = (self.now(), self.turn());
         let Some(shown) = self.shown.as_mut() else { return };
-        if let Some(data) = ui_pointer(event, origin, shown.doc.viewport_scroll()) {
-            shown.doc.handle_ui_event(UiEvent::new(data, now));
+        let scroll = shown.doc.base().viewport_scroll();
+        if let Some(data) = ui_pointer(event, origin, scroll) {
+            shown.doc.handle_ui_event(UiEvent::new(data, now), turn);
         }
     }
 
     /// A key, the page holding the keyboard: Blitz's first, then a key that scrolls scrolls the
     /// page unless a text field in it holds the keyboard.
     pub fn key(&mut self, event: &KeyEvent) {
-        let now = self.now();
+        let (now, turn) = (self.now(), self.turn());
         let height = self.size.1;
         let Some(shown) = self.shown.as_mut() else { return };
         let blitz = keys::blitz(event);
         let pressed = blitz.state.is_pressed();
         let data = if pressed { UiEventData::KeyDown(blitz) } else { UiEventData::KeyUp(blitz) };
-        shown.doc.handle_ui_event(UiEvent::new(data, now));
-        let typing = shown
-            .doc
+        shown.doc.handle_ui_event(UiEvent::new(data, now), turn);
+        let mut base = shown.doc.base_mut();
+        let typing = base
             .get_focussed_node_id()
-            .and_then(|id| shown.doc.get_node(id))
+            .and_then(|id| base.get_node(id))
             .is_some_and(|node| node.element_data().is_some_and(|e| e.text_input_data().is_some()));
         if pressed && !typing {
             let down = keys::scroll_step(event, height).unwrap_or(0.0);
             let right = keys::sideways_step(event).unwrap_or(0.0);
             if down != 0.0 || right != 0.0 {
-                shown.doc.scroll_viewport_by(-right, -down);
+                base.scroll_viewport_by(-right, -down);
             }
         }
     }
 
     /// The clipboard's text, which Blitz asked for, into the text field holding the keyboard.
     pub fn paste(&mut self, text: String) {
-        let now = self.now();
+        let (now, turn) = (self.now(), self.turn());
         if let Some(shown) = self.shown.as_mut() {
-            shown.doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), now));
+            shown.doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), now), turn);
         }
     }
 
     /// Scroll the page to `y` pixels down, as far as it goes.
     pub fn scroll_to(&mut self, y: f64) {
         if let Some(shown) = self.shown.as_mut() {
-            let now = shown.doc.viewport_scroll().y;
-            shown.doc.scroll_viewport_by(0.0, now - y);
+            let mut base = shown.doc.base_mut();
+            let now = base.viewport_scroll().y;
+            base.scroll_viewport_by(0.0, now - y);
         }
     }
 
     /// How far down the page is scrolled, how tall the page is, and how tall its document.
     pub fn scrolled(&self) -> (f64, f64, f64) {
         let page = f64::from(self.size.1);
-        self.shown
-            .as_ref()
-            .map_or((0.0, page, page), |s| (s.doc.viewport_scroll().y, page, libpage::extent(&s.doc).1.max(page)))
+        self.shown.as_ref().map_or((0.0, page, page), |s| {
+            let base = s.doc.base();
+            (base.viewport_scroll().y, page, libpage::extent(&base).1.max(page))
+        })
     }
 }
 

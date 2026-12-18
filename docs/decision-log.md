@@ -41271,3 +41271,65 @@ first where it could be run):
 - **A script's cookie neither deletes nor pushes out an `HttpOnly` one**, and **storage is held
   to 16 MiB a window**.
 - **A page waiting for its scripts waits as its navigation**, its history entry made when shown.
+
+## 2026-12-17 — Phase 9 Part G built: JavaScript
+
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part G*, on `phase-9/g-scripts`: the crates as
+published, then each change of ours a commit with its tests.
+- **The crates**: Blitz's script layer from `ac3527439a63`, Boa's engine and parser and `regress`
+  vendored, ICU's pins moved; `cargo xtask licences` keeps a crate's texts at each version where
+  they differ, as `rand`'s and `rand_core`'s do. The ports link 312 crates.
+- **Boa**: a deadline, read every 1,024 calls and loop turns, which no script catches; a module
+  stopped by a limit ends as one that threw, where it ended the program; a failing promise job lets
+  the others wait; an error knows its script. **`regress`** reads the deadline every 4,096
+  backtracks.
+- **The layer**: one deadline a turn, nothing started past it; timers due together run in the order
+  set, where a `swap_remove` reordered them; `fetch()` asynchronous through a hook, held to the
+  page's origin; `document.cookie` and storage through the embedder; another origin's errors muted;
+  its bootstrap's private constructions by a token, where a flag a stopped script left set made
+  every `DOMRect` after read 0.
+- **`libhttps`** holds a request to an origin at every hop, and its jar learns `HttpOnly` and a
+  script's view. **`libpage`** gains a page whose scripts run, `<noscript>` hidden, a click and keys
+  given as `nxweb` gives them; **`blitz-render`** offers it on the host alone.
+- **`nxweb`**, 15,966,064 bytes of the 16 MiB a spawn takes: scripts on by default behind the `JS`
+  switch, a page waiting for its scripts as its navigation, one deadline a turn of the loop.
+- **`check-web`** holds the page its scripts build, both ways of the switch, a script and a module
+  stopped at the limit, and Preact's TodoMVC with a todo typed and listed, each the host's render by
+  hash and on the screen; and what the script read and was refused, in cookies the form's `POST`
+  carries. Six controls, a boot each.
+- **Found by the gate**: the host's scripted render had no HTML parser, so `innerHTML` built
+  nothing there; `libpage`'s colour floor refused the TodoMVC, 234 colours, and is 64 now, held at
+  its neighbour; and a page could settle before the compositor configured the window, so `nxweb`
+  said the page before the window. Each is fixed, with a test.
+- **The live roots are 62 MiB (release) and 82 MiB (test)**, under their 64 and 88; `check-copy` and
+  `check-storage` pass at the test root's size, the copy of 512 MiB in 26 s under KVM.
+- **Deferred**, each with a trigger: a script a script inserts, `XMLHttpRequest`, `fetch()`'s other
+  methods and bodies, navigation by script, CORS, a module's imports fetched ahead, and a long
+  built-in under the limit.
+- **On the laptop**, the maintainer tried the image from this branch: scripts work.
+
+**After review** (#520's: three findings blocking, twelve worth fixing, ten optional; each
+reproduced first, the two the review left unverified probed):
+- **A script is known by the URL its answer came from**: a page's own URL that redirected to another
+  site's script had that site's errors told to the page whole.
+- **A module comes from the page's own origin alone, at every hop**, as `fetch()` does, the
+  maintainer's call: one of another origin, fetched with the person's cookies, told its parse error
+  to the page, an `HttpOnly` session's words among them, and its exports are the page's to read. A
+  browser fetches a module in CORS mode; `TODO(cors)` now names modules.
+- **The turn's deadline is one, the browser's**, which a module's import is fetched against: an
+  import a click ran on a page idle past 2 s was refused unsent. It begins once the turn has built
+  what came: run under load for the review's flaky test, a page's build took its first turn, and
+  its scripts were not run.
+- **A module's import ends at the turn's deadline**: `libhttps` takes a deadline for a whole
+  request, as a server answering in 6 s held the window 6 s. **`regress` tries no later start once
+  it has given up**, where `/a+$/` held its thread seconds past the deadline.
+- **The switch builds again from the answer it has**, asking nothing again: a page waiting for its
+  scripts, which ran them with the switch off, or the page shown; a navigation under way goes on.
+  **A resize reaches a page waiting.**
+- **A `fetch()` answer of a status no `Response` holds rejects**, and one a stop cut short settles
+  at the next poll; **a `once` listener a deadline skips is kept**; **a turn wakes the loop at once
+  only when its scripts ran out of time**, not whenever it ran long.
+- **The load's scripts not run past its limit**, as the plan has it, are now what the manual and
+  `browser.md` say, the maintainer's call.
+- **Tests for what the review found unheld**, and two older tests made deterministic, one load-bound
+  since a page builds its scripts' context. `nxweb` is 15,974,256 bytes.

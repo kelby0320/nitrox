@@ -20,5 +20,15 @@ peniko = "=0.6.1"
 percent-encoding = "=2.3.2"
 vello_cpu = "=0.5.0"
 
+# Blitz's script layer on Boa, unpublished, vendored with our changes
+# (`third_party/blitz-vibey-script/PATCHES.md`): `nxweb` runs pages' scripts, and `blitz-render`
+# on the host renders a scripted page as `nxweb` shows it.
+blitz-vibey-script = { path = "../../third_party/blitz-vibey-script", optional = true }
+keyboard-types = { version = "=0.8.3", optional = true }
+url = { version = "=2.5.9", optional = true }
+
+[features]
+scripts = ["dep:blitz-vibey-script", "dep:keyboard-types", "dep:url"]
+
 [dev-dependencies]
 png = "=0.18.1"

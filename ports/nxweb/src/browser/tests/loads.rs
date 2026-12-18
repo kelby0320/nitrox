@@ -263,15 +263,17 @@ fn text_beside_a_float_wraps_around_an_image_that_comes_late() {
 
 /// **An image with a width and a height keeps its place before it comes**: beside Wikipedia's
 /// thumbnail, its picture's own style `height: auto` and its attributes its file's size, the text
-/// in the first frame is wrapped as it is once the picture is drawn.
+/// in the first frame is wrapped as it is once the picture is drawn. The picture is held until
+/// the first frame is taken.
 #[test]
 fn an_image_with_a_width_and_height_keeps_its_place_before_it_comes() {
     let dir = scratch("place");
     let figure = "<figure style='display:table;float:right;margin:0 0 8px 8px;border-collapse:collapse'>\
-                  <a style='display:block'><img src=slow.png width=120 height=120 \
+                  <a style='display:block'><img src=held.png width=120 height=120 \
                   style='display:block;margin:3px;height:auto;max-width:100%'></a>\
                   <figcaption style='display:table-caption;caption-side:bottom'>A caption</figcaption></figure>";
     let (_served, mut browser) = late(&dir, &format!("{figure}{PROSE}{PROSE}"));
+    fs::copy(dir.join("dot.png"), dir.join("held.png")).unwrap();
     let drawn = |pixels: &[u8]| pixels.chunks(4).any(|p| p[..3] == [30, 120, 200]);
     let early = loop {
         browser.take();
@@ -283,6 +285,7 @@ fn an_image_with_a_width_and_height_keeps_its_place_before_it_comes() {
         std::thread::sleep(Duration::from_millis(5));
     };
     assert!(!drawn(&early), "the first frame came before the picture");
+    HELD_GOES.store(true, Ordering::Release);
     let whole = settled(&mut browser);
     assert!(drawn(&whole) && whole == rendered(&dir, "late.html", 0.0), "the page settled whole");
     let text = |pixels: &[u8]| pixels.chunks(600 * 4).map(|row| row[..440 * 4].to_vec()).collect::<Vec<_>>();

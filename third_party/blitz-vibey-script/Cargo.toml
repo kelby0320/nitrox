@@ -1,0 +1,58 @@
+[package]
+name = "blitz-vibey-script"
+description = "JavaScript execution for Blitz using the Boa engine"
+documentation = "https://docs.rs/blitz-vibey-script"
+version = "0.3.0-beta.7"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/dioxuslabs/blitz"
+categories = ["gui"]
+edition = "2024"
+rust-version = "1.96.0"
+publish = false
+# Nitrox: a member of the ports' workspace, so its own tests run there, on the ports' lock.
+workspace = "../../ports"
+
+[features]
+default = []
+tracing = ["dep:tracing", "blitz-dom/tracing"]
+
+[dependencies]
+# Blitz dependencies
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["autofocus"] }
+blitz-html = { version = "=0.3.0-beta.7", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.7", default-features = false }
+
+# Boa (JavaScript engine)
+# `annex-b` enables the Annex B (web-compatibility) ECMAScript features
+# (String.prototype.substr, escape/unescape, HTML comments in scripts, ...)
+# which all browsers implement and web content relies on
+#
+# Nitrox: Boa from crates.io, not Blitz's fork, and without Temporal, its third default feature,
+# which takes ICU's calendar at `~2.3` where Parley takes 2.4; nor `boa_runtime`'s `fetch`, as
+# this crate registers its own.
+boa_engine = { version = "0.22", default-features = false, features = ["annex-b", "float16", "xsum"] }
+boa_runtime = { version = "0.22", default-features = false, features = ["url"] }
+boa_gc = { version = "0.22" }
+
+# Servo dependencies
+markup5ever = { version = "0.40.0" }
+style = { version = "0.25.0", package = "stylo" }
+
+# Other dependencies
+keyboard-types = { version = "0.8" }
+log = "0.4"
+url = { version = "2.5.0" }
+data-url = { version = "0.3.1" }
+# Nitrox: the `file:` arm's path decoded where `url` offers no `to_file_path`.
+percent-encoding = { version = "2.3" }
+web-time = { version = "1" }
+tracing = { version = "0.1.40", optional = true }
+
+[dev-dependencies]
+blitz-traits = { version = "=0.3.0-beta.7", default-features = false }
+# Nitrox: the tests that lay text out take DejaVu from the repository (`tests/common`), where they
+# took the system's fonts and ICU's case mapping, which the ports leave off.
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false }
+parley = { version = "0.14", default-features = false, features = ["std"] }
+keyboard-types = { version = "0.8" }
+url = { version = "2.5.0" }

@@ -4,14 +4,15 @@
 
 ```
 nxweb [URL]
-nxweb [--simd avx2|sse4.2] [--report] [URL]
+nxweb [--simd avx2|sse4.2] [--report] [--no-scripts] [URL]
 ```
 
 ## Description
 
 `nxweb` opens a window showing a web page: its title bar, a toolbar of back, forward and reload,
-the address field, and the page, with a scrollbar beside it. It draws pages with Blitz, an HTML and
-CSS engine, on the CPU. With no URL it opens `about:blank`, the address field holding the keyboard.
+the address field and a `JS` switch, and the page, with a scrollbar beside it. It draws pages with
+Blitz, an HTML and CSS engine, on the CPU. With no URL it opens `about:blank`, the address field
+holding the keyboard.
 The desktop's Applications menu calls it *Web Browser*.
 
 ```
@@ -31,6 +32,29 @@ boxes scroll with the wheel before the page does.
 and `enctype` say. Going back or forward to a form's answer shows it again without sending the form
 again, and so does reloading it, even where the answer failed. A link to a `#name` in a page
 scrolls to it.
+
+**A page's scripts run** while the toolbar's `JS` switch is held down, as it is when `nxweb` opens.
+A press switches them off for the window, or on again, and shows the page again without fetching
+it; a page coming is shown as the switch says. A page whose scripts it names have not come yet
+waits for them, the page before still shown; Stop shows it without them.
+
+**A page's scripts have 2 seconds at a time**, shared by everything they run in that time, so no
+script holds the window: past them, the script running is stopped and the rest wait a moment. While
+a page loads, its scripts not yet run when the 2 seconds pass are not run at all, nor what waits
+for its load, so a page whose scripts take longer to load may be shown unfinished.
+
+What a page's scripts may do is narrower than in other browsers:
+- **`fetch()` reaches the page's own site alone**, the same scheme, host and port, its redirects
+  too; a site that would let another read it is refused all the same. `GET` and `HEAD` alone.
+- **A module script comes from the page's own site alone**, as `fetch()` does; one from another
+  site, a library on a CDN among them, is not run.
+- **`document.cookie`** reads and sets the window's cookies, but never one marked `HttpOnly`.
+- **`localStorage` and `sessionStorage`** last while the window is open, as its cookies do, 5 MiB
+  each for a site and 16 MiB for every site together.
+- **There is no `XMLHttpRequest`**, a script a script adds is not run, and a script cannot go to
+  another page by `location` or the history.
+
+What a script logs, and each error a script makes, is said on stderr.
 
 ## Keys
 
@@ -68,9 +92,9 @@ its own. A server's own page for a status of 400 or more is shown.
 
 ## Here, for now
 
-- **No scripts**: a page is shown as its HTML and CSS make it. What a page's scripts build is
-  missing, and a page that hides it from browsers without scripts hides it here too: Wikipedia's
-  *Appearance* menu is one.
+- **Scripts are run by an interpreter**, and the page's DOM is a small one: a page whose scripts
+  need more than it has shows what it can, often its form for a browser without scripts.
+  Wikipedia's scripts decide so, and its *Appearance* menu is missing.
 - **Pages in UTF-8**: a page in another character set is read as UTF-8.
 - **No downloads**: an answer that is not a page, text or an image is said so on a page.
 - **A body larger than 16 MiB**, and an image of more than 16 million pixels, are refused.
@@ -82,8 +106,10 @@ its own. A server's own page for a status of 400 or more is shown.
 
 - **`--simd avx2|sse4.2`**: paint at that SIMD level, rather than the one the CPU has. The CPU must
   have it.
-- **`--report`**: say on stdout where the page and the toolbar's buttons are on the screen, and each
-  page shown, once settled, with a hash of its pixels: for a gate to read.
+- **`--report`**: say on stdout where the page and the toolbar's buttons are on the screen, each
+  page shown, once settled, with a hash of its pixels, and each error a page's script makes: for a
+  gate to read.
+- **`--no-scripts`**: open with the `JS` switch up, pages' scripts not run.
 
 ## Exit status
 

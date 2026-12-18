@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::io::Write;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ureq::http::Method;
 
@@ -37,6 +37,8 @@ fn post(url: &str, body: &str) -> Request {
         url: url.to_string(),
         headers: Vec::new(),
         body: Some((String::from("application/x-www-form-urlencoded"), body.as_bytes().to_vec())),
+        origin: None,
+        deadline: None,
     }
 }
 
@@ -207,6 +209,35 @@ fn a_body_past_its_limit_is_refused_and_one_stopped_ends_between_pieces() {
     assert_eq!(asked.get(), 4, "stopped at the fourth piece, not at the body's end");
 }
 
+/// **A request's deadline ends it however far it has come**: an answer that does not come, and a
+/// body that comes too slowly, each well within the timeout of a step.
+#[test]
+fn a_requests_deadline_ends_it_however_far_it_has_come() {
+    let silent = servers::plain(1, |s, _| {
+        thread::sleep(Duration::from_secs(3));
+        drop(s);
+    });
+    let dripping = servers::plain(1, |mut s, _| {
+        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n");
+        for _ in 0..20 {
+            let _ = s.write_all(b"d").and_then(|()| s.flush());
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let within = |port: u16| {
+        let deadline = Some(Instant::now() + Duration::from_millis(300));
+        let request = Request { deadline, ..Request::get(&format!("http://127.0.0.1:{port}/")) };
+        let started = Instant::now();
+        let read = client(choices()).send(request, None, &|| false).and_then(|answer| answer.read(100, &|| false));
+        (read, started.elapsed())
+    };
+    let (read, took) = within(silent);
+    assert!(matches!(read, Err(Failure::Asked(ureq::Error::Timeout(_)))), "{read:?}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    let (read, took) = within(dripping);
+    assert!(read.is_err() && took < Duration::from_millis(800), "{read:?} in {took:?}");
+}
+
 /// **An answer's URL keeps the fragment asked for**, or the one a redirect names in its place.
 #[test]
 fn an_answers_url_keeps_its_fragment_through_redirects() {
@@ -222,4 +253,39 @@ fn an_answers_url_keeps_its_fragment_through_redirects() {
     assert_eq!(url("/hop#kept"), format!("{base}/end#kept"));
     assert_eq!(url("/named#old"), format!("{base}/end#named"));
     assert_eq!(url("/hop"), format!("{base}/end"));
+}
+
+/// **A request held to an origin keeps it at every hop**: a redirect within it is followed, and
+/// one away from it, or a first URL of another, fails unasked, so a page's script cannot be led
+/// to another site with that site's cookies.
+#[test]
+fn a_request_held_to_an_origin_follows_no_redirect_away_from_it() {
+    let (port, heard) = servers::hearing(3, |asked: &Heard| match asked.path.as_str() {
+        "/same" => answered("302 Found", "Location: /landed\r\n", b""),
+        "/away" => {
+            let elsewhere = asked.header("host").unwrap_or_default().replace("127.0.0.1", "localhost");
+            answered("302 Found", &format!("Location: http://{elsewhere}/taken\r\n"), b"")
+        }
+        _ => answered("200 OK", "", b"ok"),
+    });
+    let client = client(choices());
+    let held = |path: &str| Request {
+        origin: crate::Origin::of(&format!("http://127.0.0.1:{port}/")),
+        ..Request::get(&format!("http://127.0.0.1:{port}{path}"))
+    };
+    let same = client.send(held("/same"), None, &|| false).unwrap();
+    assert_eq!((same.url, same.status), (format!("http://127.0.0.1:{port}/landed"), 200));
+    let away = client.send(held("/away"), None, &|| false).err().unwrap();
+    let to = format!("http://localhost:{port}/taken");
+    assert!(matches!(&away, Failure::Origin(url) if *url == to), "{away:?}");
+    assert_eq!(
+        said::failure(&away, &trust::read(Path::new("/nowhere"))),
+        format!("{to}, of another origin than the page's")
+    );
+    let first = Request { url: format!("http://localhost:{port}/first"), ..held("/") };
+    assert!(matches!(client.send(first, None, &|| false), Err(Failure::Origin(_))));
+    let heard: Vec<String> = heard.lock().unwrap().iter().map(|h| h.path.clone()).collect();
+    assert_eq!(heard, ["/same", "/landed", "/away"], "nothing asked away from the origin");
+    let default_port = crate::Origin::of("https://a.example/").unwrap();
+    assert_eq!(Some(default_port), crate::Origin::of("HTTPS://A.example:443/x"));
 }

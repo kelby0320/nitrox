@@ -565,3 +565,20 @@ fn a_table_boxs_pseudo_elements_are_drawn() {
     assert_eq!(row, [RED, BLUE], "a row's, in one cell");
     assert_eq!(at(&pixels, 400, 10, 101), [0, 0, 0], "a ::before cell's border, the collapsed table's");
 }
+
+/// **A picture of fewer than `COLOURS_MIN` colours is refused as drawn blank, and one of that
+/// many is not**: flat boxes, each its own colour, on a white page.
+#[test]
+fn a_picture_of_too_few_colours_is_refused_at_the_floor() {
+    use crate::render::COLOURS_MIN;
+    let boxes = |n: usize| {
+        let boxes: String = (0..n)
+            .map(|i| format!("<div style='height:2px;background:rgb({},{},0)'></div>", i % 256, 255 - i % 256))
+            .collect();
+        format!("<html><body style='margin:0;background:#fff'>{boxes}</body></html>")
+    };
+    let render = |n| render(&Page::new(&boxes(n)), ASSETS, level());
+    let below = render(COLOURS_MIN - 2).err().unwrap();
+    assert!(below.contains("a page drawn blank"), "{below}");
+    assert_eq!(render(COLOURS_MIN - 1).unwrap().colours, COLOURS_MIN);
+}

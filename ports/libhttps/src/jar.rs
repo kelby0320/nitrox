@@ -23,6 +23,8 @@ struct Cookie {
     host_only: bool,
     path: String,
     secure: bool,
+    /// Kept from scripts: they neither read it, nor replace or delete it, nor push it out.
+    http_only: bool,
     expires: Option<SystemTime>,
 }
 
@@ -41,22 +43,41 @@ impl Jar {
     /// Take each `Set-Cookie` in `headers`, which answered a request to `uri`.
     pub fn take(&self, uri: &Uri, headers: &HeaderMap) {
         for line in headers.get_all(header::SET_COOKIE) {
-            self.set(uri, &String::from_utf8_lossy(line.as_bytes()), SystemTime::now());
+            self.set(uri, &String::from_utf8_lossy(line.as_bytes()), SystemTime::now(), false);
         }
     }
 
     /// The `Cookie` header a request to `uri` carries, if any cookie is for it.
     pub fn header(&self, uri: &Uri) -> Option<String> {
-        self.header_at(uri, SystemTime::now())
+        self.header_at(uri, SystemTime::now(), false)
     }
 
-    /// Take one `Set-Cookie` line, answering a request to `uri` at `now`. A line that does not
-    /// parse, or names a domain `uri`'s host may not set, is dropped.
-    fn set(&self, uri: &Uri, line: &str, now: SystemTime) {
+    /// The cookies a page's script reads for `uri`, `document.cookie`: those a request would carry
+    /// but the `HttpOnly`, RFC 6265 § 5.4.
+    pub fn script_cookies(&self, uri: &Uri) -> String {
+        self.header_at(uri, SystemTime::now(), true).unwrap_or_default()
+    }
+
+    /// Take a cookie a page's script sets for `uri`, as a `Set-Cookie` line from it would set it:
+    /// refused if `HttpOnly` (RFC 6265 § 5.3 step 10), or if it names an `HttpOnly` cookie's name,
+    /// domain and path, which a script may neither replace nor, set expired, delete (step 11.2).
+    pub fn set_by_script(&self, uri: &Uri, line: &str) {
+        self.set(uri, line, SystemTime::now(), true);
+    }
+
+    /// Take one `Set-Cookie` line, answering a request to `uri` at `now`, or from a page's script
+    /// for it. A line that does not parse, or names a domain `uri`'s host may not set, is dropped.
+    fn set(&self, uri: &Uri, line: &str, now: SystemTime, script: bool) {
         let Some(cookie) = parse(uri, line, now) else { return };
+        if script && cookie.http_only {
+            return;
+        }
         let Ok(mut cookies) = self.cookies.lock() else { return };
         let same = |c: &Cookie| c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
         let old = cookies.iter().position(same);
+        if script && old.is_some_and(|at| cookies[at].http_only) {
+            return;
+        }
         match (old, cookie.expires.is_some_and(|at| at <= now)) {
             (Some(at), true) => drop(cookies.remove(at)),
             (None, true) => {}
@@ -64,14 +85,21 @@ impl Jar {
             (Some(at), false) => cookies[at] = cookie,
             (None, false) => {
                 if cookies.len() == MAX_COOKIES {
-                    cookies.remove(0);
+                    // A script's cookie lets go the oldest a script could have set, or none, so
+                    // that 512 of them cannot push a session out for the script to set its own.
+                    let oldest = match script {
+                        true => cookies.iter().position(|c| !c.http_only),
+                        false => Some(0),
+                    };
+                    let Some(oldest) = oldest else { return };
+                    cookies.remove(oldest);
                 }
                 cookies.push(cookie);
             }
         }
     }
 
-    fn header_at(&self, uri: &Uri, now: SystemTime) -> Option<String> {
+    fn header_at(&self, uri: &Uri, now: SystemTime, script: bool) -> Option<String> {
         let host = uri.host()?.to_ascii_lowercase();
         let secure = uri.scheme_str() == Some("https");
         let mut cookies = self.cookies.lock().ok()?;
@@ -79,7 +107,7 @@ impl Jar {
         let mut sent: Vec<&Cookie> = cookies
             .iter()
             .filter(|c| if c.host_only { c.domain == host } else { domain_matches(&host, &c.domain) })
-            .filter(|c| path_matches(uri.path(), &c.path) && (secure || !c.secure))
+            .filter(|c| path_matches(uri.path(), &c.path) && (secure || !c.secure) && !(script && c.http_only))
             .collect();
         // Longer paths first, then by when each was set: RFC 6265 § 5.4.
         sent.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
@@ -97,7 +125,8 @@ fn parse(uri: &Uri, line: &str, now: SystemTime) -> Option<Cookie> {
     if name.is_empty() || name.len() + value.len() > MAX_PAIR {
         return None;
     }
-    let (mut domain, mut path, mut secure, mut max_age, mut expires) = (None, None, false, None, None);
+    let (mut domain, mut path, mut secure, mut http_only, mut max_age, mut expires) =
+        (None, None, false, false, None, None);
     for attribute in attributes {
         let (key, value) = attribute.split_once('=').map_or((attribute, ""), |(k, v)| (k, v));
         let value = value.trim();
@@ -105,6 +134,7 @@ fn parse(uri: &Uri, line: &str, now: SystemTime) -> Option<Cookie> {
             "domain" if !value.is_empty() => domain = Some(value.trim_start_matches('.').to_ascii_lowercase()),
             "path" if value.starts_with('/') => path = Some(value.to_string()),
             "secure" => secure = true,
+            "httponly" => http_only = true,
             "max-age" => max_age = value.parse::<i64>().ok().or(max_age),
             "expires" => expires = date(value).or(expires),
             _ => {}
@@ -137,6 +167,7 @@ fn parse(uri: &Uri, line: &str, now: SystemTime) -> Option<Cookie> {
         host_only,
         path,
         secure,
+        http_only,
         expires,
     })
 }

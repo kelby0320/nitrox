@@ -70,6 +70,7 @@ const LEFT_OUT: &[(Target, &str)] = &[
     (("blitz-render", None), "a port with no `unsafe`, whose tests run Blitz, Stylo and vello whole for a page"),
     (("libpage", None), "as `blitz-render`, whose engine it is"),
     (("nxweb", None), "a port whose one `unsafe` borrows `std`'s namespace, and whose tests run Blitz and TLS"),
+    (("blitz-vibey-script", None), "vendored, with no `unsafe` code, whose tests run Boa and Blitz whole"),
     (("nxinstall", None), "its library has no `unsafe`, and its tests take fourteen minutes"),
     (("libui", SOFT), "its `unsafe` is a scrub, which `desktop-session-mgr` reaches, for half an hour"),
     (("libterm", SOFT), "it has no `unsafe`"),
