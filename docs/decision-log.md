@@ -41274,8 +41274,8 @@ first where it could be run):
 
 ## 2026-12-17 — Phase 9 Part G built: JavaScript
 
-[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part G*, on `phase-9/g-scripts`, in thirty-two
-commits: the crates as published, then each change of ours a commit with its tests.
+[`phase-9-browser.md`](planning/phase-9-browser.md) § *Part G*, on `phase-9/g-scripts`: the crates as
+published, then each change of ours a commit with its tests.
 - **The crates**: Blitz's script layer from `ac3527439a63`, Boa's engine and parser and `regress`
   vendored, ICU's pins moved; `cargo xtask licences` keeps a crate's texts at each version where
   they differ, as `rand`'s and `rand_core`'s do. The ports link 312 crates.
