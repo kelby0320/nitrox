@@ -314,6 +314,9 @@ pub enum RuntimeLimitError {
     /// Error for reaching the maximum stack size
     #[error("reached the maximum stack size on this execution")]
     StackSize,
+    /// Nitrox: error for running past the deadline the host set.
+    #[error("ran past its time limit")]
+    Deadline,
 }
 
 /// Internal panic error.

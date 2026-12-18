@@ -12,6 +12,9 @@ pub struct RuntimeLimits {
 
     /// Max function recursion limit
     recursion: usize,
+
+    /// Nitrox: the time past which a script is stopped, if any.
+    deadline: Option<std::time::Instant>,
 }
 
 impl Default for RuntimeLimits {
@@ -22,6 +25,7 @@ impl Default for RuntimeLimits {
             recursion: 512,
             backtrace_limit: 50,
             stack_size: 1024 * 10,
+            deadline: None,
         }
     }
 }
@@ -93,5 +97,23 @@ impl RuntimeLimits {
     #[inline]
     pub fn set_recursion_limit(&mut self, value: usize) {
         self.recursion = value;
+    }
+
+    /// Nitrox: the time past which a script is stopped, if any.
+    #[inline]
+    #[must_use]
+    pub const fn deadline(&self) -> Option<std::time::Instant> {
+        self.deadline
+    }
+
+    /// Nitrox: set the time past which a script is stopped, or `None` for no limit.
+    ///
+    /// The clock is read every [`DEADLINE_STRIDE`](crate::vm::DEADLINE_STRIDE) loop iterations
+    /// and calls, so a script stops at most that many steps after its deadline, with an error it
+    /// cannot catch. A built-in that runs long without calling back into JavaScript is not
+    /// stopped.
+    #[inline]
+    pub fn set_deadline(&mut self, deadline: Option<std::time::Instant>) {
+        self.deadline = deadline;
     }
 }

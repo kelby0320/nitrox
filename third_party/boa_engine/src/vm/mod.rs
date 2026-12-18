@@ -59,6 +59,10 @@ pub mod flowgraph;
 #[cfg(test)]
 mod tests;
 
+/// Nitrox: how many loop iterations and calls pass between two reads of the clock while a
+/// deadline is set.
+pub const DEADLINE_STRIDE: u32 = 1024;
+
 /// Virtual Machine.
 #[derive(Debug)]
 pub struct Vm {
@@ -93,6 +97,9 @@ pub struct Vm {
     /// [`JsObject::call`](crate::object::JsObject::call) and
     /// [`JsObject::construct`](crate::object::JsObject::construct).
     pub(crate) host_call_depth: usize,
+
+    /// Nitrox: loop iterations and calls since the deadline was last read.
+    pub(crate) deadline_steps: std::cell::Cell<u32>,
 
     pub(crate) shadow_stack: ShadowStack,
 
@@ -420,6 +427,7 @@ impl Vm {
             runtime_limits: RuntimeLimits::default(),
             native_active_function: None,
             host_call_depth: 0,
+            deadline_steps: std::cell::Cell::new(0),
             shadow_stack: ShadowStack::default(),
             #[cfg(feature = "trace")]
             trace: false,
@@ -1028,7 +1036,21 @@ impl Context {
         if self.vm.runtime_limits.stack_size_limit() <= self.vm.stack.stack.len() {
             return Err(RuntimeLimitError::StackSize.into());
         }
+        self.check_deadline()
+    }
 
+    /// Nitrox: checks the deadline the host set, if it set one, every [`DEADLINE_STRIDE`] steps,
+    /// as a read of the clock costs more than the step it guards.
+    #[inline]
+    pub(crate) fn check_deadline(&self) -> JsResult<()> {
+        let Some(deadline) = self.vm.runtime_limits.deadline() else {
+            return Ok(());
+        };
+        let steps = self.vm.deadline_steps.get().wrapping_add(1);
+        self.vm.deadline_steps.set(steps);
+        if steps % DEADLINE_STRIDE == 0 && std::time::Instant::now() >= deadline {
+            return Err(RuntimeLimitError::Deadline.into());
+        }
         Ok(())
     }
 }
