@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::Instant;
 
-use crate::{Input, LIMIT, Level, Page, render};
+use crate::{Input, LIMIT, Level, Page, TIMERS_MAX, TIMERS_WITHIN, render};
 
 const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
 
@@ -104,4 +104,78 @@ fn a_fetch_a_timer_starts_is_answered_before_the_picture() {
     let html = "<script>setTimeout(() => fetch('data:,late').then((r) => r.text()).then((t) => {
         const p = document.createElement('p'); p.id = t; document.body.append(p); }), 100);</script>";
     assert!(found(html, true, &[], None, "#late").is_some());
+}
+
+/// A script that adds an element named `id`, in a function `mark` the page's other scripts call.
+const MARK: &str = "<script>const mark = (id) => { const p = document.createElement('p'); p.id = id; \
+                    p.textContent = id; document.body.append(p); };</script>";
+
+/// **Timers run while due within [`TIMERS_WITHIN`], [`TIMERS_MAX`] of them at most**, each bound
+/// held at its neighbours: an endless interval ends the render.
+#[test]
+fn timers_run_within_their_bounds() {
+    let within = TIMERS_WITHIN.as_millis();
+    let html = format!(
+        "{MARK}<script>setTimeout(() => mark('at'), {within}); setTimeout(() => mark('past'), {});</script>",
+        within + 1
+    );
+    assert!(found(&html, true, &[], None, "#at").is_some());
+    assert!(found(&html, true, &[], None, "#past").is_none());
+    let html = format!("{MARK}<script>let n = 0; setInterval(() => mark('n' + ++n), 1);</script>");
+    assert!(found(&html, true, &[], None, &format!("#n{TIMERS_MAX}")).is_some());
+    assert!(found(&html, true, &[], None, &format!("#n{}", TIMERS_MAX + 1)).is_none());
+}
+
+/// **The timers an input sets run before the picture**, as those of the load do.
+#[test]
+fn an_inputs_timers_run_before_the_picture() {
+    let html = format!(
+        "{MARK}<div id=d style='height:200px'></div><script>d.addEventListener('click', () => setTimeout(() => mark('later'), 100));</script>"
+    );
+    assert!(found(&html, true, &[Input::Click(20.0, 100.0)], None, "#later").is_some());
+}
+
+/// **A scripted page is drawn scrolled as asked**, what it finds placed in the window's points.
+#[test]
+fn a_scripted_page_is_drawn_scrolled() {
+    let html = format!(
+        "<div style='height:150px'></div>{INKED}<p id=p style='height:20px'>p</p><div style='height:600px'></div>"
+    );
+    let top = |scroll| {
+        let page = Page { scripts: true, find: Some("#p"), size: (400, 300), scroll, ..Page::new(&html) };
+        render(&page, ASSETS, Level::new()).unwrap().found.map(|[_, y, _, _]| y)
+    };
+    let (unscrolled, scrolled) = (top(0.0).unwrap(), top(100.0).unwrap());
+    assert_eq!(unscrolled - scrolled, 100.0);
+}
+
+/// **A click and keys reach the page whole, as `nxweb` gives them**: the pointer moved there, then
+/// pressed and released, at the page's point under it however the page is scrolled; each key
+/// pressed and released, Enter by its code.
+#[test]
+fn a_click_and_keys_reach_the_page_whole() {
+    let html = format!(
+        "{MARK}<div style='height:600px'></div>\
+         <input id=i style='position:absolute;left:10px;top:380px;width:200px;height:30px'><script>
+         i.addEventListener('pointermove', () => mark('moved'), {{ once: true }});
+         i.addEventListener('click', () => mark('clicked'));
+         i.addEventListener('keyup', () => mark('released'), {{ once: true }});
+         i.addEventListener('keydown', (e) => {{ if (e.code === 'Enter') mark('enter'); }});
+         window.scrollTo(0, 300);</script>"
+    );
+    let input = [Input::Click(20.0, 90.0), Input::Type("a\n")];
+    for id in ["#moved", "#clicked", "#released", "#enter"] {
+        assert!(found(&html, true, &input, None, id).is_some(), "no {id}");
+    }
+}
+
+/// **A turn leaves no deadline behind it**: a script run after one, once its limit has passed, is
+/// not stopped.
+#[test]
+fn a_turn_leaves_no_deadline_behind() {
+    let mut doc = crate::scripted("<p>turns</p>", blitz_dom::DocumentConfig::default());
+    crate::in_turn(&mut doc, |doc| doc.execute_scripts());
+    std::thread::sleep(LIMIT + std::time::Duration::from_millis(50));
+    doc.eval("let s = 0; for (let i = 0; i < 5000; i++) { s += i; }");
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
 }
