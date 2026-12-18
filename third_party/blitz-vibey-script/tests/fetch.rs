@@ -91,6 +91,10 @@ fn the_hook_is_handed_the_pages_origin() {
     let held = held.0.borrow();
     let (request, _) = &held[0];
     assert_eq!(request.method, "HEAD");
+    assert!(
+        request.before_load,
+        "made by the page's script, before its load event"
+    );
     let origin = Url::parse("https://a.example/").unwrap().origin();
     assert_eq!(request.origin, Some(origin));
 }
@@ -154,4 +158,23 @@ fn the_natives_behind_fetch_are_out_of_reach() {
     );
     assert!(held.0.borrow().is_empty(), "nothing sent");
     assert_eq!(doc.take_messages(), ["undefined undefined", "TypeError"]);
+}
+
+#[test]
+fn a_fetch_made_once_the_page_has_loaded_says_so() {
+    let held = Held::default();
+    page(
+        "fetch('before'); window.addEventListener('load', () => fetch('at-load'));",
+        &held,
+    );
+    let said: Vec<(String, bool)> = held
+        .0
+        .borrow()
+        .iter()
+        .map(|(r, _)| (r.url.path().to_string(), r.before_load))
+        .collect();
+    assert_eq!(
+        said,
+        [("/dir/before".into(), true), ("/dir/at-load".into(), false)]
+    );
 }

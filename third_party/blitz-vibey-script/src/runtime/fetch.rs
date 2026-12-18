@@ -36,7 +36,7 @@ pub(super) fn fetch_start(
         .to_string(context)?
         .to_std_string_lossy();
 
-    let (base_url, fetcher, answers, id) = {
+    let (base_url, fetcher, answers, id, before_load) = {
         let mut state = ctx.state.borrow_mut();
         state.next_fetch += 1;
         (
@@ -44,6 +44,7 @@ pub(super) fn fetch_start(
             state.fetcher.clone(),
             state.fetch_answers.clone(),
             state.next_fetch,
+            state.ready_state != crate::state::ReadyState::Complete,
         )
     };
     let url = match &base_url {
@@ -76,6 +77,7 @@ pub(super) fn fetch_start(
         url: url.clone(),
         method,
         origin,
+        before_load,
     };
     fetcher.borrow().fetch_async(request, answer);
     Ok(JsValue::from(id as f64))

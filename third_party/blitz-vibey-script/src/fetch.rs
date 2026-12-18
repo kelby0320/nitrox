@@ -67,6 +67,9 @@ pub struct ScriptRequest {
     pub method: String,
     /// The origin every hop must stay at: the document's, for an `http:` or `https:` request.
     pub origin: Option<url::Origin>,
+    /// Whether the document had not yet loaded, its `readyState` not `complete`: an embedder may
+    /// hold the page as loading until such a request is answered, and no later one.
+    pub before_load: bool,
 }
 
 /// Nitrox: a `fetch()`'s answer.
