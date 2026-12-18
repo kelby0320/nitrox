@@ -103,8 +103,9 @@ fn every_request_is_answered_once_then_counted_done_and_rung() {
     assert_eq!(got[4], Ok(b"hi".to_vec()));
     assert_eq!(got[5], Err(String::from("stopped")));
     assert!(answers.iter().all(|a| a.lock().unwrap().len() == 1), "each once");
+    // Two answers on two threads may each count themselves done before either rings.
     let running = ring.running.lock().unwrap().clone();
-    assert_eq!((running.len(), running.iter().filter(|&&n| n == 0).count()), (6, 1), "{running:?}");
+    assert_eq!(running.len(), 6, "a ring each: {running:?}");
     assert_eq!(running.last(), Some(&0), "the last ring finds nothing running");
 }
 
