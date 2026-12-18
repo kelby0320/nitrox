@@ -891,7 +891,7 @@ fn past_deadline(context: &RefCell<&mut Context>) -> bool {
         .borrow()
         .runtime_limits()
         .deadline()
-        .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        .is_some_and(|deadline| time::Instant::now() >= deadline)
 }
 
 /// Nitrox: `rest` put back at the front of `queue`, in its order.
