@@ -1721,9 +1721,9 @@ listed in its patches file, as each vendored crate's are.
 - [`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md): `check-web`'s paragraph.
 - `deferred-decisions.md`: what the layer lacks, each with its trigger.
 
-**Built 2026-12-17**, in thirty commits: the crates as published, then each change of ours a commit
-with its tests, each test held by a control that fails it, and six boots of `check-web`, each
-failing at its own step. Where it departs:
+**Built 2026-12-17**, in thirty-two commits: the crates as published, then each change of ours a
+commit with its tests, each test held by a control that fails it, and six boots of `check-web`,
+each failing at its own step. Where it departs:
 - **The TodoMVC is opened by a link** in the index, as the other pages are, not by its address.
 - **A refused read says `saw=wrong`**, not `saw=httponly`: it is also what a missing `gate` says.
 - **`nxweb` says its script errors on stdout too under `--report`**, which boot-probe relays, so
