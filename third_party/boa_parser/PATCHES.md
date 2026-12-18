@@ -14,3 +14,4 @@ entries of 2026-12-17.
 
 | Change | The test |
 |---|---|
+| **ICU 2.4**, in `Cargo.toml`: `icu_properties` at `~2.4`, where Boa pins `~2.3`, for the reason `boa_engine`'s first change gives | The ports' lock: with the pin as published, Cargo fails to select `icu_properties` |

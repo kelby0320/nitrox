@@ -14,3 +14,4 @@ entries of 2026-12-17.
 
 | Change | The test |
 |---|---|
+| **ICU 2.4**, in `Cargo.toml`: `icu_normalizer` at `~2.4`, where Boa pins `~2.3`. Parley 0.14 takes ICU 2.4, and Cargo holds one 2.x of a crate, so Boa as published does not resolve beside Blitz; Blitz's own workspace takes an unpublished fork of Boa for this | The ports' lock: with the pin as published, Cargo fails to select `icu_normalizer` |

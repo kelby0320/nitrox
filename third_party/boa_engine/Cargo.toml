@@ -279,8 +279,9 @@ features = ["serde"]
 optional = true
 default-features = false
 
+# Nitrox: ICU 2.4, which Parley 0.14 takes, as Cargo holds one 2.x of a crate.
 [dependencies.icu_normalizer]
-version = "~2.3.0"
+version = "~2.4.0"
 features = [
     "compiled_data",
     "utf16_iter",
