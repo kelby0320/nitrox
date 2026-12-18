@@ -1,5 +1,7 @@
 //! The browser without its window: the page shown, navigation and history, and each frame painted.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -16,6 +18,7 @@ use libpage::{Level, Painter, bands, fnv1a};
 use crate::cache::{Kept, Key};
 use crate::history::{Asked, Entry, History};
 use crate::net::{Arrived, Net, Provider, Ring};
+use crate::page::{Doc, PageFetcher, Scripts, Stores, fetch_ahead};
 use crate::{forms, pages};
 
 /// What Blitz asks of the window, kept until the window's loop takes it.
@@ -47,6 +50,8 @@ struct Navigations {
     asked: Mutex<Option<NavigationOptions>>,
 }
 
+// TODO(script-navigation): a link or a form alone navigates; a script's `location` and history
+// reach no navigation.
 impl NavigationProvider for Navigations {
     fn navigate_to(&self, options: NavigationOptions) {
         if let Ok(mut asked) = self.asked.lock() {
@@ -77,7 +82,7 @@ struct Pending {
 
 /// The page shown: its document, and what is known of it.
 pub(crate) struct Shown {
-    pub(crate) doc: HtmlDocument,
+    pub(crate) doc: Doc,
     provider: Arc<Provider>,
     stop: AbortController,
     pub(crate) url: String,
@@ -85,6 +90,26 @@ pub(crate) struct Shown {
     settled: bool,
     restore: f64,
     reported: Option<u64>,
+    /// The turn's deadline, as its scripts' imports are held to it.
+    deadline: Rc<Cell<Instant>>,
+}
+
+/// What a navigation's answer enters in the history once its page is shown.
+struct Entering {
+    kind: Kind,
+    asked: Asked,
+    outcome: Result<(u16, Kept), String>,
+    html: String,
+    url: String,
+}
+
+/// A page built and not yet shown, waiting for the scripts it names, which its scripts need before
+/// they run; its navigation stays pending.
+struct Waiting {
+    page: Shown,
+    wanted: Vec<String>,
+    scripts: Scripts,
+    entering: Entering,
 }
 
 /// The browser: its network, faces and painter, the page shown and its history.
@@ -106,6 +131,12 @@ pub struct Browser {
     report: bool,
     /// `--report`'s lines, for the window to print.
     pub said: Vec<String>,
+    /// Whether pages' scripts run, the window's switch.
+    scripts: bool,
+    waiting: Option<Waiting>,
+    stores: Stores,
+    /// The deadline of the loop's turn, which every entry into a page's scripts in it shares.
+    turn: Instant,
 }
 
 impl Browser {
@@ -143,7 +174,35 @@ impl Browser {
             drawn: Timestamp::from_duration(std::time::Duration::ZERO),
             report,
             said: Vec::new(),
+            scripts: true,
+            waiting: None,
+            stores: Stores::default(),
+            turn: Instant::now() + libpage::LIMIT,
         }
+    }
+
+    /// The deadline of the loop's turn.
+    pub(crate) fn turn(&self) -> Instant {
+        self.turn
+    }
+
+    /// Whether pages' scripts run.
+    pub fn scripts(&self) -> bool {
+        self.scripts
+    }
+
+    /// Scripts on or off for the window, from the next page built.
+    pub fn set_scripts(&mut self, on: bool) {
+        self.scripts = on;
+    }
+
+    /// Switch scripts for the window, and show the page shown again, built anew: a `GET` taken
+    /// from the cache while fresh, a `POST`'s kept answer shown, the form not sent.
+    pub fn switch_scripts(&mut self) {
+        self.scripts = !self.scripts;
+        let Some(entry) = self.history.current().cloned() else { return };
+        self.leave();
+        self.go_entry(entry, Kind::Reload);
     }
 
     /// The time on the browser's clock, as Blitz takes it.
@@ -190,9 +249,20 @@ impl Browser {
         self.go_entry(entry, Kind::Reload);
     }
 
-    /// Stop the navigation under way, the page shown left as it was; or, with none, the page's
+    /// Stop the navigation under way, the page shown left as it was; a page waiting for its
+    /// scripts shown without those not come, each a script error; or, with neither, the page's
     /// fetches under way, though it may fetch what it asks for after.
     pub fn stop(&mut self) {
+        if let Some(waiting) = self.waiting.take() {
+            self.pending = None;
+            waiting.page.provider.stop();
+            if let Ok(mut scripts) = waiting.scripts.lock() {
+                for url in &waiting.wanted {
+                    scripts.entry(url.clone()).or_insert_with(|| Err(String::from("stopped before it came")));
+                }
+            }
+            return self.show(waiting.page, waiting.entering);
+        }
         if !self.cancel()
             && let Some(shown) = &self.shown
         {
@@ -200,8 +270,12 @@ impl Browser {
         }
     }
 
-    /// Stop the navigation under way, if there is one.
+    /// Stop the navigation under way, if there is one, and a page waiting for its scripts.
     fn cancel(&mut self) -> bool {
+        if let Some(waiting) = self.waiting.take() {
+            waiting.page.stop.abort();
+            waiting.page.provider.stop();
+        }
         let Some(pending) = self.pending.take() else { return false };
         pending.stop.abort();
         self.net.stopped();
@@ -221,7 +295,7 @@ impl Browser {
     /// The page's title, or its host where it has none.
     pub fn title(&self) -> String {
         let Some(shown) = &self.shown else { return String::from("nxweb") };
-        let title = shown.doc.find_title_node().map(|n| n.text_content()).unwrap_or_default();
+        let title = shown.doc.base().find_title_node().map(|n| n.text_content()).unwrap_or_default();
         let title = title.trim();
         if !title.is_empty() {
             return title.to_string();
@@ -242,24 +316,34 @@ impl Browser {
         }
         self.size = size;
         if let Some(shown) = &mut self.shown {
-            shown.doc.set_viewport(Viewport::new(size.0, size.1, 1.0, ColorScheme::Light));
+            shown.doc.base_mut().set_viewport(Viewport::new(size.0, size.1, 1.0, ColorScheme::Light));
         }
     }
 
-    /// Take what has come since the last turn: a navigation a page asked for, and a navigation's
-    /// answer. `true` if a page was built.
+    /// Take what has come since the last turn, which begins a turn: a navigation a page asked
+    /// for, a navigation's answer, and the scripts a page waits for. `true` if a page was built or
+    /// shown.
     pub fn take(&mut self) -> bool {
+        self.turn = Instant::now() + libpage::LIMIT;
         let asked = self.navigations.asked.lock().ok().and_then(|mut a| a.take());
         if let Some(options) = asked {
             self.asked_by_page(options);
         }
-        match self.net.arrived() {
+        let built = match self.net.arrived() {
             Some(arrived) if self.pending.as_ref().is_some_and(|p| p.generation == arrived.generation) => {
                 self.arrive(arrived);
                 true
             }
             _ => false,
+        };
+        let come = self.waiting.as_ref().is_some_and(|w| {
+            w.scripts.lock().is_ok_and(|scripts| w.wanted.iter().all(|url| scripts.contains_key(url)))
+        });
+        if let Some(waiting) = self.waiting.take_if(|_| come) {
+            self.pending = None;
+            self.show(waiting.page, waiting.entering);
         }
+        built || come
     }
 
     /// The text Blitz copied, for the window to put on the clipboard.
@@ -308,7 +392,7 @@ impl Browser {
     /// The scroll of the page left kept in its entry.
     fn leave(&mut self) {
         if let Some(shown) = &self.shown {
-            self.history.keep_scroll(shown.doc.viewport_scroll().y);
+            self.history.keep_scroll(shown.doc.base().viewport_scroll().y);
         }
     }
 
@@ -348,7 +432,8 @@ impl Browser {
         self.net.go(self.generation, asked, signal, matches!(kind, Kind::Entry(_)));
     }
 
-    /// Build the page a navigation's answer makes, and enter it in the history as it asked.
+    /// Build the page a navigation's answer makes. With scripts, the page waits for those it
+    /// names, its navigation pending; else it is shown at once.
     fn arrive(&mut self, arrived: Arrived) {
         let Some(pending) = self.pending.take() else { return };
         let Arrived { asked, outcome, .. } = arrived;
@@ -357,14 +442,29 @@ impl Browser {
             Err(why) if why.is_empty() => (pages::gone(&asked.url), asked.url.clone()),
             Err(why) => (pages::failed(&asked.url, why), asked.url.clone()),
         };
-        let restore = match pending.kind {
+        let (page, ahead) = self.build(&html, &url, pending.started);
+        let entering = Entering { kind: pending.kind, asked, outcome, html, url };
+        match ahead {
+            Some((wanted, scripts)) if !wanted.is_empty() => {
+                self.waiting = Some(Waiting { page, wanted, scripts, entering });
+                self.pending = Some(pending);
+            }
+            _ => self.show(page, entering),
+        }
+    }
+
+    /// Show `page` in place of the page before, and enter it in the history as its navigation
+    /// asked.
+    fn show(&mut self, mut page: Shown, entering: Entering) {
+        let Entering { kind, asked, outcome, html, url } = entering;
+        page.restore = match kind {
             Kind::New => {
                 // A failed answer is kept too: its form may have been taken before the failure.
                 let answer = (asked.method == Method::POST).then(|| {
                     self.posts += 1;
                     let kept = match &outcome {
                         Ok((_, kept)) => kept.clone(),
-                        Err(_) => Kept { url: url.clone(), kind: None, body: Arc::new(html.clone().into_bytes()) },
+                        Err(_) => Kept { url: url.clone(), kind: None, body: Arc::new(html.into_bytes()) },
                     };
                     self.net.keep(Key::Post(self.posts), kept);
                     self.posts
@@ -378,15 +478,15 @@ impl Browser {
             }
             Kind::Reload => self.history.current().map_or(0.0, |e| e.scroll),
         };
-        self.build(&html, &url, restore, pending.started);
-    }
-
-    /// The document for `html` from `url`, shown in place of the page before.
-    fn build(&mut self, html: &str, url: &str, restore: f64, started: Instant) {
-        if let Some(old) = self.shown.take() {
+        if let Some(old) = self.shown.replace(page) {
             old.stop.abort();
             old.provider.stop();
         }
+    }
+
+    /// The document for `html` from `url`; with scripts, the scripts it names asked for ahead, and
+    /// where they come.
+    fn build(&mut self, html: &str, url: &str, started: Instant) -> (Shown, Option<(Vec<String>, Scripts)>) {
         let provider = self.net.provider(!url.starts_with("file:"));
         let stop = AbortController::default();
         let config = DocumentConfig {
@@ -398,12 +498,40 @@ impl Browser {
             html_parser_provider: Some(Arc::new(HtmlProvider)),
             font_ctx: Some(self.fonts.clone()),
             abort_signal: Some(stop.signal.clone()),
+            time_origin: self.now(),
             ..Default::default()
         };
-        let mut doc = HtmlDocument::from_html(html, config);
-        doc.rebase_clock(self.now());
-        self.shown =
-            Some(Shown { doc, provider, stop, url: url.to_string(), started, settled: false, restore, reported: None });
+        let deadline = Rc::new(Cell::new(self.turn));
+        let (doc, ahead) = match self.scripts {
+            true => {
+                let scripts: Scripts = Arc::default();
+                let fetcher = PageFetcher {
+                    net: self.net.clone(),
+                    provider: provider.clone(),
+                    scripts: scripts.clone(),
+                    deadline: deadline.clone(),
+                };
+                let mut doc = libpage::scripted(html, config).with_fetcher(fetcher).with_cookies(self.net.cookies());
+                if let Some((local, session)) = Url::parse(url).ok().and_then(|u| self.stores.areas(&u)) {
+                    doc = doc.with_storage(local, session);
+                }
+                // TODO(script-inserted-scripts): the scripts the HTML holds alone are run; one a
+                // script inserts is not.
+                let wanted: Vec<Url> = doc.external_script_urls();
+                for url in &wanted {
+                    fetch_ahead(&provider, url, &scripts);
+                }
+                (Doc::Scripted(doc), Some((wanted.iter().map(Url::to_string).collect(), scripts)))
+            }
+            false => {
+                let mut doc = HtmlDocument::from_html(html, config);
+                doc.rebase_clock(self.now());
+                (Doc::Plain(doc), None)
+            }
+        };
+        let url = url.to_string();
+        let page = Shown { doc, provider, stop, url, started, settled: false, restore: 0.0, reported: None, deadline };
+        (page, ahead)
     }
 
     /// Resolve and paint the page shown, its RGBA pixels if it has one. It settles once none of its
@@ -415,25 +543,36 @@ impl Browser {
         let (width, height) = self.size;
         let shown = self.shown.as_mut()?;
         let quiet = shown.provider.running() == 0;
-        shown.doc.poll(None);
-        shown.doc.resolve_and_settle(now, None);
+        shown.deadline.set(self.turn);
+        shown.doc.poll(self.turn);
+        let errors = shown.doc.take_errors();
+        let mut base = shown.doc.base_mut();
+        base.resolve_and_settle(now, None);
         let settling = !shown.settled
             && quiet
             && shown.provider.running() == 0
-            && !shown.doc.has_pending_critical_resources()
-            && !shown.doc.has_pending_events();
+            && !base.has_pending_critical_resources()
+            && !base.has_pending_events();
         if settling {
             let fragment = Url::parse(&shown.url).ok().and_then(|u| u.fragment().map(String::from));
-            if !fragment.is_some_and(|f| shown.doc.scroll_to_fragment(&f)) {
-                shown.doc.scroll_viewport_by(0.0, -shown.restore);
+            if !fragment.is_some_and(|f| base.scroll_to_fragment(&f)) {
+                base.scroll_viewport_by(0.0, -shown.restore);
             }
-            shown.doc.resolve_and_settle(now, None);
+            base.resolve_and_settle(now, None);
             shown.settled = true;
         }
         self.pixels.clear();
-        self.pixels.extend_from_slice(self.painter.paint(&mut shown.doc, width, height));
+        self.pixels.extend_from_slice(self.painter.paint(&mut base, width, height));
+        let scroll = base.viewport_scroll().y;
+        drop(base);
+        for error in errors {
+            eprintln!("nxweb: script: {error}");
+            if self.report {
+                self.say(&format!("nxweb: script: {error}"));
+            }
+        }
+        let shown = self.shown.as_mut()?;
         let started = shown.started;
-        let scroll = shown.doc.viewport_scroll().y;
         let hash = fnv1a(&self.pixels);
         let fresh = shown.settled && shown.reported != Some(hash);
         shown.reported = if shown.settled { Some(hash) } else { None };
@@ -449,15 +588,17 @@ impl Browser {
         Some(&self.pixels)
     }
 
-    /// When the page next needs a frame though nothing comes: Blitz's next time, or an animation's
-    /// next frame, 16 ms after the last.
+    /// When the page next needs a frame though nothing comes: Blitz's next time, an animation's
+    /// next frame, 16 ms after the last, or its scripts' next timer; now, if a deadline left its
+    /// scripts work for the next turn.
     pub fn wake_at(&self) -> Option<Timestamp> {
         let shown = self.shown.as_ref()?;
-        let next = shown.doc.is_animating().then(|| self.drawn + std::time::Duration::from_millis(16));
-        match (next, shown.doc.needs_wakeup_at()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
+        if shown.doc.left_over(self.turn) {
+            return Some(self.now());
         }
+        let base = shown.doc.base();
+        let animating = base.is_animating().then(|| self.drawn + std::time::Duration::from_millis(16));
+        [animating, base.needs_wakeup_at(), shown.doc.next_timer()].into_iter().flatten().min()
     }
 
     fn say(&mut self, line: &str) {

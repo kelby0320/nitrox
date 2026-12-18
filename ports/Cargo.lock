@@ -1871,6 +1871,7 @@ dependencies = [
  "librsproto",
  "libsurface",
  "libui",
+ "log",
  "png",
 ]
 

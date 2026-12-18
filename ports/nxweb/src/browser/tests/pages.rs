@@ -54,7 +54,7 @@ fn a_local_answer_is_shown_by_its_type() {
     let mut shows = |url: &str, element: &str| {
         browser.open(url);
         settled(&mut browser);
-        let doc = &browser.shown.as_ref().unwrap().doc;
+        let doc = browser.shown.as_ref().unwrap().doc.base();
         (doc.query_selector(element).unwrap().is_some(), doc.query_selector("b").unwrap().is_some())
     };
     assert_eq!(shows("data:text/plain,%3Cb%3Ebold%3C/b%3E", "pre"), (true, false), "data: text");

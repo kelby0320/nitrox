@@ -57,6 +57,21 @@ fn serve(dir: PathBuf) -> servers::Serving {
         };
         match (heard.method.as_str(), heard.path.as_str()) {
             ("GET", "/next") => reply("302 Found", "Location: /second.html\r\nSet-Cookie: hop=1\r\n", b""),
+            ("GET", "/away") => {
+                let elsewhere = heard.header("host").unwrap_or_default().replace("127.0.0.1", "localhost");
+                reply("302 Found", &format!("Location: http://{elsewhere}/taken\r\n"), b"")
+            }
+            ("GET", "/kept-elsewhere") => {
+                let elsewhere = heard.header("host").unwrap_or_default().replace("127.0.0.1", "localhost");
+                reply("302 Found", &format!("Location: http://{elsewhere}/kept.txt\r\n"), b"")
+            }
+            ("GET", "/kept.txt") => {
+                reply("200 OK", "Content-Type: text/plain\r\nCache-Control: max-age=600\r\n", b"kept")
+            }
+            ("GET", path) if path.starts_with("/httponly/") => {
+                let cookies = "Content-Type: text/html\r\nSet-Cookie: gate=1\r\nSet-Cookie: secret=1; HttpOnly\r\n";
+                reply("200 OK", cookies, &fs::read(dir.join(&path[10..])).unwrap_or_default())
+            }
             ("GET", "/hop") => reply("302 Found", "Location: /dot.png\r\n", b""),
             ("GET", "/tofrag") => reply("302 Found", "Location: /frag.html#deep\r\n", b""),
             ("GET", "/hopfrag") => reply("302 Found", "Location: /frag.html\r\n", b""),
@@ -133,7 +148,7 @@ fn rendered(dir: &Path, file: &str, scroll: f64) -> Vec<u8> {
 fn rendered_at(dir: &Path, file: &str, scroll: f64, size: (u32, u32)) -> Vec<u8> {
     let html = fs::read_to_string(dir.join(file)).unwrap();
     let url = format!("file://{}/{file}", dir.display());
-    let page = Page { html: &html, url: Some(&url), size, scroll };
+    let page = Page { url: Some(&url), size, scroll, ..Page::new(&html) };
     render(&page, ASSETS, libpage::level(None).unwrap()).unwrap().pixels
 }
 
@@ -288,3 +303,4 @@ fn end_and_home_scroll_the_page_to_its_ends() {
 
 mod loads;
 mod pages;
+mod scripts;

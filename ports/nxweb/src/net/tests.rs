@@ -154,7 +154,7 @@ fn a_get_is_kept_unless_no_store_and_forgotten_for_a_reload() {
     let asked = |path: &str| site.heard.lock().unwrap().iter().filter(|h| h.path == path).count();
     assert_eq!((fetched("/kept"), fetched("/kept")), (Ok(b"kept".to_vec()), Ok(b"kept".to_vec())), "from the cache");
     for path in ["/not", "/not", "/stale", "/stale", "/gone", "/gone"] {
-        fetched(path);
+        let _ = fetched(path);
     }
     assert_eq!((asked("/kept"), asked("/not"), asked("/stale"), asked("/gone")), (1, 2, 2, 2));
     net.forget_gets();

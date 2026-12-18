@@ -20,6 +20,7 @@ libpage = { path = "../libpage", features = ["scripts"] }
 librsproto = { path = "../../userspace/librsproto", features = ["io"] }
 libsurface = { path = "../../userspace/libsurface" }
 libui = { path = "../../userspace/libui" }
+log = "=0.4.35"
 
 # The window is Nitrox's alone, `cfg(target_os = "nitrox")`, which the host's check does not know.
 [lints.rust]

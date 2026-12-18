@@ -12,6 +12,7 @@ use libhttps::trust::Trust;
 use libhttps::ureq::http::Method;
 use libhttps::{Answer, Choices, Client, Failure, said};
 use libpage::blitz_traits::net::{AbortSignal, Bytes, NetHandler, NetProvider, Request, Url};
+use libpage::blitz_vibey_script::{FetchAnswer, ScriptCookies, ScriptRequest, ScriptResponse};
 use libpage::{kind, local};
 
 use crate::cache::{self, Cache, Kept, Key, Said};
@@ -66,6 +67,7 @@ struct Shared {
 }
 
 /// The network: its client, jar and cache, and the threads that fetch.
+#[derive(Clone)]
 pub struct Net {
     shared: Arc<Shared>,
 }
@@ -144,6 +146,45 @@ impl Net {
     pub fn kept(&self, key: &Key) -> Option<Kept> {
         self.shared.cache.lock().ok()?.get(key)
     }
+
+    /// `url`'s text, fetched while the window waits, until `deadline`: a module's import, which
+    /// the script layer asks for as it runs.
+    pub fn fetch_now(&self, url: &Url, deadline: Instant) -> Result<String, String> {
+        let read = match local(url) {
+            Some(read) => read,
+            None => {
+                let asked = Asked { method: Method::GET, url: url.to_string(), body: None };
+                let accept = vec![(String::from("accept"), String::from("*/*"))];
+                let stopped = || Instant::now() >= deadline;
+                let (status, kept) = self.shared.fetch(asked, accept, &stopped, false, None)?;
+                if !(200..300).contains(&status) {
+                    return Err(format!("the server answered {status}"));
+                }
+                Ok(kept.body.to_vec())
+            }
+        };
+        read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// `document.cookie` over the window's jar.
+    pub fn cookies(&self) -> Cookies {
+        Cookies(self.shared.clone())
+    }
+}
+
+/// `document.cookie` over the window's jar, which keeps `HttpOnly` cookies from it.
+pub struct Cookies(Arc<Shared>);
+
+impl ScriptCookies for Cookies {
+    fn read(&self, url: &Url) -> String {
+        url.as_str().parse().map(|uri| self.0.jar.script_cookies(&uri)).unwrap_or_default()
+    }
+
+    fn write(&self, url: &Url, line: &str) {
+        if let Ok(uri) = url.as_str().parse() {
+            self.0.jar.set_by_script(&uri, line);
+        }
+    }
 }
 
 /// One document's provider: its fetches counted until each is answered.
@@ -164,6 +205,29 @@ impl Provider {
     pub fn stop(&self) {
         self.stops.fetch_add(1, Ordering::AcqRel);
         self.shared.resources.stopped();
+    }
+
+    /// A page's script's `fetch()` on the resource threads, held at every hop to the origin it
+    /// names, answered through `answer`, the window rung after; `counted` among the page's
+    /// requests until answered, as one made before its load event is, so the page settles after.
+    pub fn script_fetch(&self, request: ScriptRequest, answer: FetchAnswer, counted: bool) {
+        let origin = request.origin.as_ref().and_then(|o| libhttps::Origin::of(&o.ascii_serialization()));
+        if counted {
+            self.running.fetch_add(1, Ordering::AcqRel);
+        }
+        let running = counted.then(|| self.running.clone());
+        let (stops, asked_at) = (self.stops.clone(), self.stops.load(Ordering::Acquire));
+        let stopped: Stopped = Arc::new(move || stops.load(Ordering::Acquire) != asked_at);
+        let (shared, check) = (self.shared.clone(), stopped.clone());
+        let run = Box::new(move || {
+            let result = if check() { Err(String::from("stopped")) } else { shared.script(&request, origin, &*check) };
+            answer.send(result);
+            if let Some(running) = running {
+                running.fetch_sub(1, Ordering::AcqRel);
+            }
+            shared.ring.ring();
+        });
+        self.shared.resources.push(Work { stopped, run });
     }
 }
 
@@ -227,11 +291,42 @@ impl Shared {
             .collect();
         let body = forms::encoded(&request.body, request.content_type.as_deref());
         let asked = Asked { method: request.method.clone(), url: request.url.to_string(), body };
-        let (status, kept) = self.fetch(asked, headers, stopped, false)?;
+        let (status, kept) = self.fetch(asked, headers, stopped, false, None)?;
         if !(200..300).contains(&status) {
             return Err(format!("the server answered {status}"));
         }
         Ok(kept.body.to_vec())
+    }
+
+    /// A page's script's `fetch()`, held to `origin`: a `file:` page's read from a file. An answer
+    /// the cache holds from another origin, which a navigation's redirect led to, is refused as a
+    /// hop to it would be.
+    fn script(
+        &self,
+        request: &ScriptRequest,
+        origin: Option<libhttps::Origin>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<ScriptResponse, String> {
+        let response = |status, url: String, kind: Option<String>, body: &[u8]| ScriptResponse {
+            status,
+            url,
+            headers: kind.map(|kind| vec![(String::from("content-type"), kind)]).unwrap_or_default(),
+            text: String::from_utf8_lossy(body).into_owned(),
+        };
+        if let Some(read) = local(&request.url) {
+            return read.map(|bytes| response(200, request.url.to_string(), kind(&request.url), &bytes));
+        }
+        // TODO(fetch-bodies): `GET` and `HEAD` alone, with no body; and TODO(xhr): there is no
+        // `XMLHttpRequest`, `fetch()` the only way here.
+        let method = if request.method == "HEAD" { Method::HEAD } else { Method::GET };
+        let asked = Asked { method, url: request.url.to_string(), body: None };
+        let accept = vec![(String::from("accept"), String::from("*/*"))];
+        let (status, kept) = self.fetch(asked, accept, stopped, false, origin.clone())?;
+        // TODO(cors): another origin is refused, though its server would allow the page to read it.
+        if origin.is_some_and(|origin| libhttps::Origin::of(&kept.url) != Some(origin)) {
+            return Err(format!("{}, of another origin than the page's", kept.url));
+        }
+        Ok(response(status, kept.url, kept.kind, &kept.body))
     }
 
     /// Navigation `generation`: `asked` fetched, and its answer left for the window.
@@ -245,7 +340,7 @@ impl Shared {
             }),
             None => {
                 let accept = (String::from("accept"), String::from("text/html,application/xhtml+xml,*/*;q=0.8"));
-                self.fetch(asked.clone(), vec![accept], &stopped, any_age)
+                self.fetch(asked.clone(), vec![accept], &stopped, any_age, None)
             }
         };
         if let Ok(mut arrived) = self.arrived.lock() {
@@ -255,13 +350,14 @@ impl Shared {
     }
 
     /// `asked` over HTTP, its body whole; a `GET`'s answer taken from the cache while fresh, or
-    /// whatever its age with `any_age`, or kept in it.
+    /// whatever its age with `any_age`, or kept in it. With an `origin`, each hop must keep it.
     fn fetch(
         &self,
         asked: Asked,
         mut headers: Vec<(String, String)>,
         stopped: &dyn Fn() -> bool,
         any_age: bool,
+        origin: Option<libhttps::Origin>,
     ) -> Result<(u16, Kept), String> {
         let key = Key::Get(asked.url.split_once('#').map_or(asked.url.as_str(), |(url, _)| url).to_string());
         if asked.method == Method::GET
@@ -281,7 +377,7 @@ impl Shared {
             url: asked.url.clone(),
             headers,
             body: asked.body,
-            origin: None,
+            origin,
         };
         let said = |failure: Failure| said::failure(&failure, &self.trust);
         let answer: Answer = self.client.send(request, Some(&self.jar), stopped).map_err(said)?;

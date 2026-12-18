@@ -19,6 +19,8 @@ use crate::local;
 
 /// How long a page's scripts run in one turn of a loop: past it the script running is stopped,
 /// and no more starts until the next turn.
+// TODO(builtin-time-limit): read at calls, loop turns and backtracks; a built-in that runs long
+// without calling back is not stopped.
 pub const LIMIT: Duration = Duration::from_secs(2);
 
 /// The user-agent rule hiding `<noscript>` while scripts run. Blitz hides it under

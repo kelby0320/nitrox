@@ -1,8 +1,8 @@
 # The browser, `nxweb`
 
-**Status:** Built 2026-12-16 (Phase 9 Part E). `nxweb` ships in every image, in a package of its
-own with a launcher entry, *Web Browser*; `check-web` holds it against a site the host serves.
-Scripts are not run (Part G, a stretch).
+**Status:** Built 2026-12-16 (Phase 9 Part E); pages' scripts run since 2026-12-17 (Part G).
+`nxweb` ships in every image, in a package of its own with a launcher entry, *Web Browser*;
+`check-web` holds it against a site the host serves.
 
 `nxweb` is a port: a `std` program in `ports/nxweb`, built at `release-small` (10.8 MB) beside
 `fetch`. It is a `libui` window around a Blitz document ([`toolchain.md`](toolchain.md) § *Blitz*),
@@ -14,7 +14,8 @@ page's, `docs/manual/1/nxweb.md`; this is how it is made.
 | Crate | What it holds |
 |---|---|
 | `ports/nxweb` | The window and its loop, the browser (the page shown, navigation, history, frames), input, the network as Blitz asks it, the cache, forms' bodies, and its own pages |
-| `ports/libpage` | Blitz as the ports configure it: the faces, the SIMD level, one `Painter`, a page rendered whole from files, and `file:` and `data:`. `blitz-render` takes it too |
+| `ports/libpage` | Blitz as the ports configure it: the faces, the SIMD level, one `Painter`, a page rendered whole from files, and `file:` and `data:`; with its feature `scripts`, a page whose scripts run, its time limit, and a click and keys given as `nxweb` gives them. `blitz-render` takes it too |
+| `third_party/blitz-vibey-script` | Blitz's script layer on Boa, vendored with changes of ours: the DOM, events, timers, `fetch()`, `document.cookie` and storage for a page's scripts |
 | `ports/libhttps` | `fetch`'s client, below `fetch` and `nxweb`: `ureq` on rustls and graviola, the trust, the words for a failure, redirects followed here, a body read to a limit, and the cookie jar |
 
 **A helper with two consumers belongs below both** (`userspace/CLAUDE.md` § *Crate layering*):
@@ -91,13 +92,48 @@ render of it in `check-web` are painted by the same `Painter`.
 - **An answer becomes a page**: HTML as UTF-8; `text/plain` in a `pre`; an image in an `img`;
   anything else, and a failure, on a page of ours. A `file:` or `data:` answer is typed as one over
   HTTP would be: a `data:` URL's own type, a file's by its extension, text where none is known.
-- **A history entry is made when its page is built**, so Stop before the answer changes nothing. A
+- **A history entry is made when its page is shown**, so Stop before the answer changes nothing. A
   `POST`'s answer is kept with its entry, the page of its failure where it failed: back, forward
   and reload show it again and send nothing.
 - **A page settles** once none of its fetches ran before the frame's resolve or after it, Blitz
   holds nothing for it, and its scroll is put back (or its fragment scrolled to). `--report` says it
   then, with the pixels' FNV-1a hash and a hash for each band of 64 rows, and every new picture
   after: the lines `check-web` reads.
+
+## Scripts
+
+A page's scripts run in Blitz's script layer, `blitz-vibey-script`, on Boa, an interpreter, each
+vendored with changes of ours (`third_party/*/PATCHES.md`). The toolbar's `JS` switch, held down
+while they run, turns them off for the window and builds the page shown again; `--no-scripts` starts
+with them off.
+
+- **A page waits for its scripts as its navigation.** Its external scripts are fetched after its
+  HTML, as its other resources are, and the page before stays shown, the navigation pending, until
+  they have come; Stop shows it without those not come, and Back or a link cancels it. Its scripts
+  run in order at its first frame. A module's import is fetched while the window waits, no longer
+  than the turn's time limit.
+- **One time limit a turn of the loop**: 2 s (`libpage::LIMIT`), set as the turn begins, which every
+  entry into the page's scripts in it shares: the load, an event, a timer, a job, a `fetch()`'s
+  answer. Past it the script running is stopped, a script error, and nothing more starts until the
+  next turn, which comes at once. Boa reads the deadline every 1,024 calls and loop turns, and
+  `regress` every 4,096 backtracks; a built-in that runs long without calling back is not stopped.
+- **Timers** are the loop's: its wait's deadline takes the next timer's, beside Blitz's own.
+- **`fetch()`** reaches the page's own origin alone, at every hop, on the resource threads with the
+  jar; another is refused unsent, as a refused CORS request is, and an answer the cache holds from
+  another origin is refused too. One made before the load event holds the page from settling, one
+  made after does not. `GET` and `HEAD` alone.
+- **`document.cookie`** is the jar's, which keeps `HttpOnly` cookies from scripts: a script neither
+  reads one, sets one, replaces or deletes one, nor pushes one out of a full jar.
+- **`localStorage` and `sessionStorage`** are each origin's, held for the window's life as the jar
+  is, 5 MiB an area and 16 MiB a window, the origin handed out longest ago let go past it.
+- **An error from another origin's script** reaches the page as `Script error.`; the log keeps it.
+- **`<noscript>`** is hidden by a user-agent rule of `libpage`'s while scripts run.
+- **The log**: the console's lines and each script error on standard error, as `nxweb: console:`
+  and `nxweb: script:`, each cut at 200 characters; script errors on standard output too with
+  `--report`.
+
+What the layer lacks, a script a script inserts and `XMLHttpRequest` among them, is in
+`deferred-decisions.md` § *Userspace*.
 
 ## Testing
 
@@ -108,6 +144,10 @@ render of it in `check-web` are painted by the same `Painter`.
   on a server that does not answer, stopped, hold up nothing; an image through a redirect, a
   fragment, a resize, a frame when one is due; the cache and its freshness, the jar, the keys, the
   forms and the history.
+- **Scripts, on the host**: the script layer's own suite, with tests of ours of Boa's deadline,
+  `fetch()`, cookies and storage; `libpage`'s scripted render; and `nxweb`'s, a scripted page held to
+  the host's render of it, the switch, the wait for scripts, `fetch()`'s origin, cookies, storage,
+  timers and the limit.
 - **In a gate**, `check-web` ([`qemu-integration-tests.md`](../conventions/qemu-integration-tests.md)).
 - **Held by no test**: the window's loop itself, which builds for Nitrox alone (its rule for a frame
   is `Browser`'s, which is tested), and the clipboard between two programs.
