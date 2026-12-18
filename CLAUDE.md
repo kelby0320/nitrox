@@ -195,6 +195,6 @@ If you find yourself writing one of these, stop and ask.
 
 The project is pre-v0.1. The syscall ABI, wire formats, and kernel internals are pre-stabilization. The `docs/spec/` documents are the canonical contracts within this pre-stabilization period; if a spec doc and the source disagree, the source wins and the spec is updated to match (filed against the decision log).
 
-Phases 0–8 are **complete**, the last (networking) on 2026-12-14; now 9, the browser. Phases
-are **not renumbered**. The current phase is in `docs/decision-log.md`, the slices in
+Phases 0–9 are **complete**, the last (the browser) on 2026-12-18, the last the plan sets out.
+Phases are **not renumbered**. What comes next is in `docs/decision-log.md`, the slices in
 `docs/planning/implementation-plan.md`.

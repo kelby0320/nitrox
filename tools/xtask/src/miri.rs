@@ -64,7 +64,7 @@ const LEFT_OUT: &[(Target, &str)] = &[
     (("fs-server-fat", None), "its library has none outside tests, whose images come from `mkfs.fat`"),
     (("libgpt", None), "it has no `unsafe`, and its tests check themselves with `sfdisk`"),
     (("netstack", None), "it has no `unsafe`, and smoltcp, vendored, denies its own"),
-    (("libnet", None), "it has no `unsafe`"),
+    (("libnet", None), "its only `unsafe` is its tests' wrapping the mock's handles, numbers, not memory"),
     (("fetch", None), "a port with no `unsafe`, whose TLS runs graviola's assembly, which Miri cannot"),
     (("libhttps", None), "as `fetch`, whose client it is"),
     (("blitz-render", None), "a port with no `unsafe`, whose tests run Blitz, Stylo and vello whole for a page"),

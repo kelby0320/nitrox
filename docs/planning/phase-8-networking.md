@@ -2,14 +2,16 @@
 
 Part of the [Nitrox Implementation Plan index](implementation-plan.md), which holds the
 current status, the full phase list, and the cross-cutting workstreams. This phase is
-**planned, not built** — nothing below describes current behaviour.
+**complete**; as a plan, nothing below describes current behaviour.
 
 **Status: agreed 2026-08-25; detailed 2026-12-08, on `main` at #487's merge (`0d6b6fe0`): seven
 parts, A–G, a PR each; Part A detailed 2026-12-08, A.1 built 2026-12-08, A.2 to A.4 built
 2026-12-09 — Part A built; Part B detailed 2026-12-09, B.1 built 2026-12-10, B.2, B.3 and their
 gate built 2026-12-10 — Part B built; Part C detailed 2026-12-11, C.1 to C.3 built 2026-12-11 —
 Part C built; Part D detailed 2026-12-12, D.1 to D.3 and the gate built 2026-12-12 — Part D
-built; Part E detailed 2026-12-13, E.1 to E.3 built 2026-12-13 — Part E built.**
+built; Part E detailed 2026-12-13, E.1 to E.3 built 2026-12-13 — Part E built; Part F detailed
+2026-12-13, F.3 built 2026-12-13, F.4 done 2026-12-14 — Part F built; Part G's Miri run triaged
+2026-12-14; the Definition of Done checked 2026-12-14 — Phase 8 complete.**
 
 ---
 
