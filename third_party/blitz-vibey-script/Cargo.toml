@@ -9,6 +9,8 @@ categories = ["gui"]
 edition = "2024"
 rust-version = "1.96.0"
 publish = false
+# Nitrox: a member of the ports' workspace, so its own tests run there, on the ports' lock.
+workspace = "../../ports"
 
 [features]
 default = []
@@ -48,8 +50,9 @@ tracing = { version = "0.1.40", optional = true }
 
 [dev-dependencies]
 blitz-traits = { version = "=0.3.0-beta.7", default-features = false }
-# system-fonts is needed so that text inputs shape real text in tests
-# (the selection tests depend on cursor placement within a text layout)
-blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["system-fonts", "text-transform-icu"] }
+# Nitrox: the tests that lay text out take DejaVu from the repository (`tests/common`), where they
+# took the system's fonts and ICU's case mapping, which the ports leave off.
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false }
+parley = { version = "0.14", default-features = false, features = ["std"] }
 keyboard-types = { version = "0.8" }
 url = { version = "2.5.0" }

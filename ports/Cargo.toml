@@ -26,6 +26,8 @@ members = [
     "std-stop",
     "std-threads",
     "std-window",
+    # Blitz's script layer, vendored, a member so that its own tests run on this lock.
+    "../third_party/blitz-vibey-script",
 ]
 
 # `fetch`'s, which `cargo xtask ports` builds it at: a TLS client is 3.9 MB at `release`, of the

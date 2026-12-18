@@ -16,10 +16,13 @@ and the decision log's entries of 2026-12-17.
 
   `git log -p -- third_party/blitz-vibey-script` shows each change.
 - **Its manifest names Blitz's workspace**, which is not here, so nothing builds it as it is.
-- **Files of ours beside it**: this one, and `examples/preact/vendor/LICENSE`, Preact's licence at
-  10.29.4 from its repository, as the example ships the builds without it.
+- **Files of ours beside it**: this one; `examples/preact/vendor/LICENSE`, Preact's licence at
+  10.29.4 from its repository, as the example ships the builds without it; and an empty
+  `rustfmt.toml`, so that `cargo fmt` in the ports, whose workspace this crate is a member of, holds
+  it to rustfmt's defaults, as upstream formats it, not to ours.
 
 | Change | The test |
 |---|---|
 | **Its manifest, written out**, in `Cargo.toml`: each field and dependency Blitz's workspace gave it, as `cargo package` would write them, with Blitz's crates pinned with `=`. Where it departs: Boa from crates.io, not Blitz's fork, and without Temporal, the third of its default features, which takes ICU's calendar at `~2.3`; `boa_runtime` without its `fetch()`, as this crate registers its own | The ports build it, for `x86_64-unknown-nitrox` and for the host |
 | **Its `file:` arm**, in `src/fetch.rs`: `Url::to_file_path`, which `url` offers Unix and Windows alone, is the URL's path percent-decoded elsewhere, and `percent-encoding` a dependency | The ports' build for `x86_64-unknown-nitrox`: without it, `to_file_path` is no method of `Url` there |
+| **Its own suite in the ports' workspace**, in `Cargo.toml`, `tests/common/mod.rs`, `tests/dom.rs` and `tests/preact.rs`: the crate a member of the ports' workspace, so its dev-dependencies are on their lock and its suite runs in the step of `cargo xtask test` that runs `libpage`'s. Its tests took the system's fonts and ICU's case mapping, which the ports leave off: those that lay text out take DejaVu from `assets/fonts`, and the one of ICU's Greek case mapping, `removed_combining_marks_do_not_consume_the_next_character`, is skipped by name. Its Preact example is read beside the crate | The suite: 60 tests pass. Without DejaVu, `computed_style_used_values`, `input_selection_offsets` and `synthesized_events_inherit_ui_event_timestamp_and_programmatic_uses_frame_time` fail |

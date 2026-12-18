@@ -416,8 +416,10 @@ pub(crate) fn cmd_test() -> R<()> {
         .arg("--locked")
         .arg("--lib")
         .current_dir(repo_root().join("third_party").join("smoltcp")))?;
-    // `fetch`, `libhttps` and `nxweb`, against servers of their own, and the refusals and page of
-    // `blitz-render` and `libpage`: built for the host, with the ports' lock.
+    // `fetch`, `libhttps` and `nxweb`, against servers of their own, the refusals and page of
+    // `blitz-render` and `libpage`, and Blitz's script layer's own suite, vendored: built for the
+    // host, with the ports' lock. The layer's one test of ICU's Greek case mapping is skipped, as the
+    // ports leave that off.
     run(Command::new("cargo")
         .arg("test")
         .arg("--locked")
@@ -431,8 +433,11 @@ pub(crate) fn cmd_test() -> R<()> {
         .arg("libpage")
         .arg("-p")
         .arg("nxweb")
+        .arg("-p")
+        .arg("blitz-vibey-script")
         .arg("--target")
         .arg(&host)
+        .args(["--", "--skip", "removed_combining_marks_do_not_consume_the_next_character"])
         .current_dir(repo_root().join("ports")))?;
     Ok(())
 }

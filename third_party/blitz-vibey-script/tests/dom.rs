@@ -8,8 +8,10 @@ use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::Modifiers;
 
+mod common;
+
 fn doc_from_html(html: &str) -> ScriptDocument {
-    let mut doc = ScriptDocument::from_html(html, DocumentConfig::default());
+    let mut doc = ScriptDocument::from_html(html, common::config());
     doc.execute_scripts();
     doc
 }
@@ -221,7 +223,7 @@ fn click_timestamp_is_relative_to_the_document_origin() {
         "#,
         DocumentConfig {
             time_origin,
-            ..Default::default()
+            ..common::config()
         },
     )
     .with_virtual_time();
@@ -270,7 +272,7 @@ fn synthesized_events_inherit_ui_event_timestamp_and_programmatic_uses_frame_tim
         "#,
         DocumentConfig {
             time_origin,
-            ..Default::default()
+            ..common::config()
         },
     )
     .with_virtual_time();
@@ -715,7 +717,7 @@ fn input_selection_offsets() {
                 1.0,
                 blitz_traits::shell::ColorScheme::Light,
             )),
-            ..Default::default()
+            ..common::config()
         },
     );
     doc.execute_scripts();
@@ -910,7 +912,7 @@ fn fetch_via_script_fetcher() {
         "#,
         DocumentConfig {
             base_url: Some("http://example.test/dir/page.html".to_string()),
-            ..Default::default()
+            ..common::config()
         },
     )
     .with_fetcher(MapFetcher);
@@ -1048,7 +1050,7 @@ fn remote_document_cannot_load_file_urls() {
         &html,
         DocumentConfig {
             base_url: Some("https://example.test/page.html".to_string()),
-            ..Default::default()
+            ..common::config()
         },
     );
     assert_eq!(doc.external_script_urls(), Vec::<url::Url>::new());
@@ -1074,7 +1076,7 @@ fn file_document_can_load_sibling_file_urls() {
         &html,
         DocumentConfig {
             base_url: Some(dir_url.join("page.html").unwrap().to_string()),
-            ..Default::default()
+            ..common::config()
         },
     );
     doc.execute_scripts();

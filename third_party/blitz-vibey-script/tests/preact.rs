@@ -11,7 +11,8 @@ use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use url::Url;
 
 fn preact_example_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/preact")
+    // Nitrox: the example is vendored beside the crate.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/preact")
 }
 
 fn load_todomvc() -> ScriptDocument {
