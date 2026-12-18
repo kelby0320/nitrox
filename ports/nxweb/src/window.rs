@@ -419,11 +419,15 @@ pub fn run(asked: Args) -> Result<(), String> {
         if !drawn {
             return Err(String::from("a frame not drawn"));
         }
-        for line in browser.said.drain(..) {
-            println!("{line}");
-        }
         if asked.report {
             say_where(&mut chrome, &mut session, &top, &ui, &l);
+        }
+        // The window's place is said before any page's line, as a reader takes them in order: a
+        // page can settle before the compositor has configured the window.
+        if !asked.report || !chrome.said.is_empty() {
+            for line in browser.said.drain(..) {
+                println!("{line}");
+            }
         }
         let deadline = browser
             .wake_at()
