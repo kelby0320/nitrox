@@ -41238,7 +41238,7 @@ scratchpad. One PR:
   Vendored whole with Preact's TodoMVC, then our changes.
 - **Boa's engine and parser vendored**, each pinning ICU at `~2.3` where Parley takes 2.4. Blitz's
   workspace takes an unpublished fork of Boa for this; ours moves the two pins.
-- **77 more crates and 4.78 MB**: `nxweb` 15.58 MB with the runtime linked, of the 16 MiB a spawn
+- **79 more crates and 4.78 MB**: `nxweb` 15.58 MB with the runtime linked, of the 16 MiB a spawn
   takes. `blitz-render` runs scripts on the host alone, for the gate's expected pictures.
 - **The test live image's ceiling raised to 88 MiB**, the maintainer's call: its root grows from 75
   MiB to about 82 with `nxweb` and the new crates' licences. Boa built for size saves 782,328
@@ -41253,3 +41253,21 @@ scratchpad. One PR:
 - **The gate is `check-web`'s**: a page its scripts build, fetching, storing and on a timer, held
   to the host's render with scripts and without; a script that never ends, stopped at 2 s, the
   window answering after; and Preact's TodoMVC, a todo typed and listed.
+
+**After review** (#519's: one finding blocking, six worth fixing, ten optional; each reproduced
+first where it could be run):
+- **`fetch()` is held to the page's origin at every hop**: `libhttps` followed a same-origin URL's
+  redirect to another site with that site's cookies, an `HttpOnly` session among them.
+  `libhttps::Client::send` takes a rule for each hop.
+- **One deadline for each turn of the window's loop**, not each entry, which a thousand looping
+  timers would have multiplied; past it nothing more starts in that turn.
+- **Boa ends a module stopped by a limit as a module that threw**: an `.expect` ended the program.
+- **The layer's own job executor**: Boa's cleared every queued job at one job's error, and
+  Preact's renders with them.
+- **`regress` reads the deadline too**, the maintainer's call: `/(a+)+$/` doubles its time with
+  each character.
+- **An error from another origin's script reaches the page as `Script error.`**: Boa's messages
+  quote the script's words.
+- **A script's cookie neither deletes nor pushes out an `HttpOnly` one**, and **storage is held
+  to 16 MiB a window**.
+- **A page waiting for its scripts waits as its navigation**, its history entry made when shown.
